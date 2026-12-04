@@ -77,7 +77,7 @@ The flag and setting names of the deploy tool beyond those above, its state dire
 - **Windows.** The guest job vets and tests the native set only; the key-provider tag vets leave it; `vet-cross` and `vet-tags` build nothing of the server for Windows.
 - **What still builds and runs server code natively on a Mac after plan 2:** `make check-gates-selftest` (the pre-push check `gates-selftest`), the CATS harness and its pre-commit hook, `make test-race`, and `make test-conformance` or `go test` run by hand. Plan 3 rewrites the selftest's blocks and the CATS target for Postgres and moves them to Linux then. Issue #98 is blocked until they are moved: its removal of the darwin code would break them.
 
-Controller ruling of 2026-12-04 (plan 2, Task 14; not Eric's, for him to ratify): `agentmesh-deploy up -human` also runs `admin users add -identity EMAIL`, because `create-human` alone leaves the sign-in refused ("no users entry matches") and Decision 11 requires `login -human` to work; the human is not made an administrator.
+Controller ruling of 2026-12-04 (plan 2, Task 14; ratified by Eric 2026-12-04): `agentmesh-deploy up -human` also runs `admin users add -identity EMAIL`, because `create-human` alone leaves the sign-in refused ("no users entry matches") and Decision 11 requires `login -human` to work; the human is not made an administrator.
 
 ### How tests are classified (Eric's decision 18; the rule plan 3 inherits)
 

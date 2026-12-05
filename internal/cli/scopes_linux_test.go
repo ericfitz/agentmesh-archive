@@ -1,41 +1,15 @@
 package cli
 
 import (
-	"bytes"
-	"context"
 	"encoding/json"
 	"strings"
 	"testing"
-
-	"github.com/ericfitz/agentmesh/internal/client/localmode"
-	"github.com/ericfitz/agentmesh/internal/core/identities"
 )
 
-// adminEnv makes the default profile's identity (pat) an administrator.
-func adminEnv(t *testing.T) *testEnv {
-	t.Helper()
-	e := newTestEnv(t)
-	pat := e.conn(t, "pat")
-	if err := (identities.Service{Core: localmode.Core(pat)}).MakeAdmin(context.Background(), "pat", true); err != nil {
-		t.Fatal(err)
-	}
-	return e
-}
-
-type cliRun func(args ...string) (int, string, string)
-
-func runner(e *testEnv, f runFunc) cliRun {
-	return func(args ...string) (int, string, string) {
-		var o, er bytes.Buffer
-		code := f(context.Background(), args, e.Environ, strings.NewReader(""), &o, &er)
-		return code, o.String(), er.String()
-	}
-}
-
 func TestScopesCommands(t *testing.T) {
-	e := adminEnv(t)
-	run := runner(e, RunScopes)
-	chans := runner(e, RunChannels)
+	e := adminServerEnv(t)
+	run := runner(e.testEnv, RunScopes)
+	chans := runner(e.testEnv, RunChannels)
 
 	code, out, er := run("create", "job1")
 	if code != 0 {
@@ -88,9 +62,9 @@ func TestScopesCommands(t *testing.T) {
 }
 
 func TestIdentitiesCreateCommand(t *testing.T) {
-	e := adminEnv(t)
-	scopes := runner(e, RunScopes)
-	ids := runner(e, RunIdentities)
+	e := adminServerEnv(t)
+	scopes := runner(e.testEnv, RunScopes)
+	ids := runner(e.testEnv, RunIdentities)
 	if code, _, er := scopes("create", "job1"); code != 0 {
 		t.Fatalf("scope: %d %s", code, er)
 	}
@@ -129,16 +103,16 @@ func TestIdentitiesCreateCommand(t *testing.T) {
 }
 
 func TestChannelsCreateScope(t *testing.T) {
-	e := adminEnv(t)
-	if code, _, er := runner(e, RunScopes)("create", "job1"); code != 0 {
+	e := adminServerEnv(t)
+	if code, _, er := runner(e.testEnv, RunScopes)("create", "job1"); code != 0 {
 		t.Fatalf("scope: %d %s", code, er)
 	}
-	code, out, er := runner(e, RunChannels)("create", "-scope", "job1", "job1-chat")
+	code, out, er := runner(e.testEnv, RunChannels)("create", "-scope", "job1", "job1-chat")
 	if code != 0 || !strings.Contains(out, `"scope": "job1"`) {
 		t.Fatalf("create: %d %q %s", code, out, er)
 	}
 	// An unscoped channel's output is unchanged.
-	if code, out, _ := runner(e, RunChannels)("create", "plain"); code != 0 || strings.Contains(out, "scope") {
+	if code, out, _ := runner(e.testEnv, RunChannels)("create", "plain"); code != 0 || strings.Contains(out, "scope") {
 		t.Fatalf("plain: %d %q", code, out)
 	}
 }
@@ -147,15 +121,13 @@ func TestChannelsCreateScope(t *testing.T) {
 // forbidden (exit 1) and prints nothing. The admin runs first so the
 // scope exists and the refusal is about the caller, not a missing scope.
 func TestScopesAndIdentitiesNonAdmin(t *testing.T) {
-	e := adminEnv(t)
-	if code, _, er := runner(e, RunScopes)("create", "job1"); code != 0 {
+	e := adminServerEnv(t)
+	if code, _, er := runner(e.testEnv, RunScopes)("create", "job1"); code != 0 {
 		t.Fatalf("scope: %d %s", code, er)
 	}
-	if err := (identities.Service{Core: localmode.Core(e.conn(t, "pat"))}).MakeAdmin(context.Background(), "pat", false); err != nil {
-		t.Fatal(err)
-	}
-	scopes := runner(e, RunScopes)
-	ids := runner(e, RunIdentities)
+	e.srv.MakeAdmin(t, "pat", false)
+	scopes := runner(e.testEnv, RunScopes)
+	ids := runner(e.testEnv, RunIdentities)
 	for _, tc := range []struct {
 		run  cliRun
 		args []string
@@ -173,9 +145,7 @@ func TestScopesAndIdentitiesNonAdmin(t *testing.T) {
 		}
 	}
 	// The admin still sees the one scope.
-	if err := (identities.Service{Core: localmode.Core(e.conn(t, "pat"))}).MakeAdmin(context.Background(), "pat", true); err != nil {
-		t.Fatal(err)
-	}
+	e.srv.MakeAdmin(t, "pat", true)
 	_, out, _ := scopes("list")
 	var list []struct{ Name, State string }
 	if err := json.Unmarshal([]byte(out), &list); err != nil || len(list) != 1 || list[0].Name != "job1" || list[0].State != "open" {

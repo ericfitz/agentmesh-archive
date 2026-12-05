@@ -8,9 +8,11 @@ package cli
 // test in package cli calls t.Parallel().
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -19,6 +21,7 @@ import (
 	"github.com/ericfitz/agentmesh/internal/client"
 	"github.com/ericfitz/agentmesh/internal/client/localmode"
 	"github.com/ericfitz/agentmesh/internal/core"
+	"github.com/ericfitz/agentmesh/internal/core/identities"
 	"github.com/ericfitz/agentmesh/internal/procs"
 	"github.com/ericfitz/agentmesh/internal/profile"
 	"github.com/ericfitz/agentmesh/internal/sessionstate"
@@ -181,4 +184,25 @@ type stubSessions struct {
 
 func (s stubSessions) Watch(ctx context.Context, in bus.WatchInput) (bus.WatchResult, error) {
 	return s.watch(ctx, in)
+}
+
+// adminEnv makes the default profile's identity (pat) an administrator.
+func adminEnv(t *testing.T) *testEnv {
+	t.Helper()
+	e := newTestEnv(t)
+	pat := e.conn(t, "pat")
+	if err := (identities.Service{Core: localmode.Core(pat)}).MakeAdmin(context.Background(), "pat", true); err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+type cliRun func(args ...string) (int, string, string)
+
+func runner(e *testEnv, f runFunc) cliRun {
+	return func(args ...string) (int, string, string) {
+		var o, er bytes.Buffer
+		code := f(context.Background(), args, e.Environ, strings.NewReader(""), &o, &er)
+		return code, o.String(), er.String()
+	}
 }

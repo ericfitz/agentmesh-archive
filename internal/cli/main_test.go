@@ -24,6 +24,11 @@ import (
 // finds through PATHEXT.
 func TestMain(m *testing.M) { os.Exit(runInEmptyDir(m)) }
 
+// runTests runs the tests; a Linux build replaces it with pgtest.Run
+// (serverenv_linux_test.go), which stops the Postgres container the tests
+// started.
+var runTests = func(m *testing.M) int { return m.Run() }
+
 func runInEmptyDir(m *testing.M) int {
 	dir, err := os.MkdirTemp("", "agentmesh-cli-test-")
 	if err == nil {
@@ -39,7 +44,7 @@ func runInEmptyDir(m *testing.M) int {
 		fmt.Fprintln(os.Stderr, "TestMain:", err)
 		return 1
 	}
-	code := m.Run()
+	code := runTests(m)
 	if marker != "" {
 		if calls, err := os.ReadFile(marker); err == nil {
 			fmt.Fprintf(os.Stderr, "FAIL: a test reached a real harness CLI through the default seams:\n%s", calls)

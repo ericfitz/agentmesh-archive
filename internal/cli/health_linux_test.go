@@ -7,12 +7,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ericfitz/agentmesh/internal/client/localmode"
-	"github.com/ericfitz/agentmesh/internal/core/identities"
 	"github.com/ericfitz/agentmesh/internal/version"
 )
 
-func runHealth(t *testing.T, e *testEnv, args ...string) (int, string, string) {
+func runHealth(t *testing.T, e *serverEnv, args ...string) (int, string, string) {
 	t.Helper()
 	var out, errb bytes.Buffer
 	code := RunHealth(context.Background(), args, e.Environ, strings.NewReader(""), &out, &errb)
@@ -20,8 +18,7 @@ func runHealth(t *testing.T, e *testEnv, args ...string) (int, string, string) {
 }
 
 func TestHealthPrintsDocument(t *testing.T) {
-	e := newTestEnv(t)
-	pat := e.conn(t, "pat")
+	e := newServerEnv(t)
 
 	code, out, errs := runHealth(t, e, "-identity", "pat")
 	if code != 0 || errs != "" {
@@ -32,7 +29,7 @@ func TestHealthPrintsDocument(t *testing.T) {
 		t.Fatalf("stdout is not one JSON document: %v\n%s", err, out)
 	}
 	store, _ := m["store"].(map[string]any)
-	if m["tier"] != "identity" || m["status"] != "ok" || store["engine"] != "sqlite" {
+	if m["tier"] != "identity" || m["status"] != "ok" || store["engine"] != "postgres" {
 		t.Fatalf("document = %s", out)
 	}
 	if m["protocol_version"] != version.Protocol {
@@ -42,9 +39,7 @@ func TestHealthPrintsDocument(t *testing.T) {
 		t.Fatalf("a non-administrator got maintenance: %s", out)
 	}
 
-	if err := (identities.Service{Core: localmode.Core(pat)}).MakeAdmin(context.Background(), "pat", true); err != nil {
-		t.Fatal(err)
-	}
+	e.srv.MakeAdmin(t, "pat", true)
 	code, out, errs = runHealth(t, e, "-identity", "pat")
 	if code != 0 || errs != "" {
 		t.Fatalf("admin health: %d %q", code, errs)
@@ -59,7 +54,7 @@ func TestHealthPrintsDocument(t *testing.T) {
 }
 
 func TestHealthUsageErrors(t *testing.T) {
-	e := newTestEnv(t)
+	e := newServerEnv(t)
 	for _, args := range [][]string{{"extra"}, {"-nosuchflag"}, {"-profile", "nosuch"}} {
 		code, out, errs := runHealth(t, e, args...)
 		if code != 2 || out != "" || errs == "" {

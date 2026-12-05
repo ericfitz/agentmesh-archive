@@ -12,7 +12,7 @@ import (
 )
 
 func TestMemoriesLifecycle(t *testing.T) {
-	e := newTestEnv(t)
+	e := newServerEnv(t)
 	ctx := context.Background()
 	pat := e.conn(t, "pat")
 	if _, err := pat.Bus.CreateChannel(ctx, bus.CreateChannelInput{Name: "notes", Kind: bus.KindMemory}); err != nil {
@@ -128,7 +128,7 @@ func TestMemoriesLifecycle(t *testing.T) {
 }
 
 func TestMemoriesRejectsBadInput(t *testing.T) {
-	e := newTestEnv(t)
+	e := newServerEnv(t)
 	ctx := context.Background()
 	for _, args := range [][]string{
 		nil,

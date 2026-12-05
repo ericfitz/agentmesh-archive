@@ -20,9 +20,9 @@ import (
 // memoryEnv is a test environment with a memory channel "mem", an open
 // session for pat with its state file, and a tag subscription "x" so that a
 // tagged memory reaches pat.
-func memoryEnv(t *testing.T) (*testEnv, bus.Session, bus.Bus) {
+func memoryEnv(t *testing.T) (*serverEnv, bus.Session, bus.Bus) {
 	t.Helper()
-	e := newTestEnv(t)
+	e := newServerEnv(t)
 	ctx := context.Background()
 	pat := e.conn(t, "pat")
 	if _, err := pat.Bus.CreateChannel(ctx, bus.CreateChannelInput{Name: "mem", Kind: bus.KindMemory}); err != nil {

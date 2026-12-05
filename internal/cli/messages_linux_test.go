@@ -11,13 +11,12 @@ import (
 	"testing"
 
 	"github.com/ericfitz/agentmesh/internal/bus"
-	"github.com/ericfitz/agentmesh/internal/client/localmode"
 	"github.com/ericfitz/agentmesh/internal/store"
 )
 
 func TestSendReceiveAck(t *testing.T) {
 	type opCall = func(context.Context, []string, []string, io.Reader, io.Writer, io.Writer) int
-	e := newTestEnv(t)
+	e := newServerEnv(t)
 	ctx := context.Background()
 	call := func(f opCall, stdin string, args ...string) (int, string, string) {
 		var o, er bytes.Buffer
@@ -96,7 +95,7 @@ func TestSendReceiveAck(t *testing.T) {
 	// The throwaway was opened with hint "cli" and closed: its row is pat/cli
 	// with a close time.
 	var rows []store.Session
-	if err := localmode.Core(pat).Store.Read(ctx, func(ctx context.Context, tx store.Tx) error {
+	if err := e.srv.Store.Read(ctx, func(ctx context.Context, tx store.Tx) error {
 		var err error
 		rows, err = tx.ListSessions(ctx, "pat")
 		return err
@@ -160,7 +159,7 @@ func TestSendReceiveAck(t *testing.T) {
 }
 
 func TestSendFromStdin(t *testing.T) {
-	e := newTestEnv(t)
+	e := newServerEnv(t)
 	ctx := context.Background()
 	var o, er bytes.Buffer
 	if code := RunSend(ctx, []string{"general", "-"}, e.Environ, strings.NewReader("from stdin\nline 2"), &o, &er); code != 0 {
@@ -184,7 +183,7 @@ func TestSendFromStdin(t *testing.T) {
 
 func TestHistoryAndSearch(t *testing.T) {
 	type opCall = func(context.Context, []string, []string, io.Reader, io.Writer, io.Writer) int
-	e := newTestEnv(t)
+	e := newServerEnv(t)
 	ctx := context.Background()
 	call := func(f opCall, args ...string) (int, string, string) {
 		var o, er bytes.Buffer
@@ -258,7 +257,7 @@ func TestHistoryAndSearch(t *testing.T) {
 }
 
 func TestSendAttribution(t *testing.T) {
-	e := newTestEnv(t)
+	e := newServerEnv(t)
 	ctx := context.Background()
 	pat := e.conn(t, "pat")
 	if err := pat.Bus.Subscribe(ctx, bus.SubscribeInput{Channel: "general"}); err != nil {
@@ -294,7 +293,7 @@ func TestSendAttribution(t *testing.T) {
 
 func TestOperatorMessageGrammarExits2(t *testing.T) {
 	type opCall = func(context.Context, []string, []string, io.Reader, io.Writer, io.Writer) int
-	e := newTestEnv(t)
+	e := newServerEnv(t)
 	ctx := context.Background()
 	for name, c := range map[string]struct {
 		f    opCall
@@ -339,7 +338,8 @@ func TestOperatorMessageGrammarExits2(t *testing.T) {
 // after the arguments are flags, and "--" makes a dash-leading argument a
 // positional.
 func TestOperatorGrammarIsUniform(t *testing.T) {
-	e := newTestEnv(t)
+	e := newServerEnv(t)
+	e.register(t, "sam") // a server needs a registered key; local mode made the identity on first use
 	ctx := context.Background()
 	run := func(f func(context.Context, []string, []string, io.Reader, io.Writer, io.Writer) int, args ...string) (int, string, string) {
 		var o, er bytes.Buffer
@@ -367,7 +367,7 @@ func TestOperatorGrammarIsUniform(t *testing.T) {
 }
 
 func TestHistoryThreadFlag(t *testing.T) {
-	e := newTestEnv(t)
+	e := newServerEnv(t)
 	ctx := context.Background()
 	run := func(f func(context.Context, []string, []string, io.Reader, io.Writer, io.Writer) int, args ...string) (int, string, string) {
 		var o, er bytes.Buffer

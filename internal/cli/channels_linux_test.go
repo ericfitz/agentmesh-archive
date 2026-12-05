@@ -13,7 +13,7 @@ import (
 var capsEmpty = regexp.MustCompile(`"capabilities":\s*\[\]`)
 
 func TestChannelsLifecycle(t *testing.T) {
-	e := newTestEnv(t)
+	e := newServerEnv(t)
 	ctx := context.Background()
 	run := func(stdin string, args ...string) (int, string, string) {
 		var o, er bytes.Buffer
@@ -163,7 +163,7 @@ func TestChannelsLifecycle(t *testing.T) {
 }
 
 func TestChannelsUsage(t *testing.T) {
-	e := newTestEnv(t)
+	e := newServerEnv(t)
 	ctx := context.Background()
 	run := func(args ...string) int {
 		var o, er bytes.Buffer

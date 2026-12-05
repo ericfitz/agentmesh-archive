@@ -11,7 +11,7 @@ import (
 )
 
 func TestTasksLifecycle(t *testing.T) {
-	e := newTestEnv(t)
+	e := newServerEnv(t)
 	ctx := context.Background()
 	sam := e.conn(t, "sam")
 	// pat holds a live session: a task owned by an identity with none is
@@ -83,7 +83,7 @@ func TestTasksLifecycle(t *testing.T) {
 }
 
 func TestTasksClearOwnerAndSubject(t *testing.T) {
-	e := newTestEnv(t)
+	e := newServerEnv(t)
 	ctx := context.Background()
 	pat := e.conn(t, "pat")
 	if _, err := pat.Bus.CreateChannel(ctx, bus.CreateChannelInput{Name: "todo", Kind: bus.KindTasks}); err != nil {
@@ -119,7 +119,7 @@ func TestTasksClearOwnerAndSubject(t *testing.T) {
 }
 
 func TestTasksReparent(t *testing.T) {
-	e := newTestEnv(t)
+	e := newServerEnv(t)
 	ctx := context.Background()
 	pat := e.conn(t, "pat")
 	if _, err := pat.Bus.CreateChannel(ctx, bus.CreateChannelInput{Name: "todo", Kind: bus.KindTasks}); err != nil {
@@ -158,7 +158,7 @@ func TestTasksReparent(t *testing.T) {
 }
 
 func TestTasksRejectsBadInput(t *testing.T) {
-	e := newTestEnv(t)
+	e := newServerEnv(t)
 	ctx := context.Background()
 	for _, args := range [][]string{
 		nil,

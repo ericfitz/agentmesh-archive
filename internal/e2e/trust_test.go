@@ -19,15 +19,17 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/ericfitz/agentmesh/internal/pgtest"
 )
 
-// trustServer is a server over its own SQLite file and root, listening on a
+// trustServer is a server over its own Postgres schema and root, listening on a
 // loopback address (so registration is open).
 type trustServer struct {
-	url    string
-	sqlite string
-	home   string
-	p      *proc
+	url  string
+	dsn  string
+	home string
+	p    *proc
 }
 
 // freePort returns a loopback port nothing listens on now.
@@ -50,14 +52,14 @@ func freePort(t *testing.T) string {
 func startTrustServer(t *testing.T, port string, extraSets ...string) *trustServer {
 	t.Helper()
 	dir := t.TempDir()
-	s := &trustServer{sqlite: filepath.Join(dir, "server.sqlite"), home: filepath.Join(dir, "home"), url: "http://127.0.0.1:" + port}
-	sets, err := bootstrapCA(s.home, filepath.Join(dir, "trust"), s.sqlite)
+	s := &trustServer{dsn: pgtest.DSN(t), home: filepath.Join(dir, "home"), url: "http://127.0.0.1:" + port}
+	sets, err := bootstrapCA(s.home, filepath.Join(dir, "trust"), s.dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
-	args := append([]string{"-listen", "127.0.0.1:" + port, "-sqlite", s.sqlite, "-set", "maintenance_interval_seconds=3600"}, sets...)
+	args := append([]string{"-listen", "127.0.0.1:" + port, "-set", "maintenance_interval_seconds=3600"}, sets...)
 	args = append(args, extraSets...)
-	s.p = startProcBin(t, serverBin, s.home, args...)
+	s.p = startProcBin(t, serverBin, s.home, dsnEnv(s.dsn), args...)
 	deadline := time.Now().Add(30 * time.Second)
 	for !listeningRE.MatchString(s.p.out.String()) {
 		if code, done := s.p.exited(20 * time.Millisecond); done {
@@ -144,11 +146,11 @@ func TestRotateThenList(t *testing.T) {
 	t.Cleanup(h.close)
 	s := startTrustServer(t, freePort(t), "-set", h.issuers)
 	h.url = func() string { return s.url }
-	if err := h.seed(s.home, s.sqlite); err != nil {
+	if err := h.seed(s.home, s.dsn); err != nil {
 		t.Fatal(err)
 	}
 	mustRun(t, home, "register", "-profile", "lab", "-identity", "rot-admin", "-server", s.url)
-	mustRunServer(t, s.home, "admin", "-sqlite", s.sqlite, "admins", "add", "-identity", "rot-admin")
+	mustRunServer(t, s.dsn, s.home, "admin", "admins", "add", "-identity", "rot-admin")
 	mustRun(t, home, "login", "-profile", "lab", "-identity", "rot-admin")
 
 	type key struct {
@@ -201,14 +203,14 @@ func TestOneShotHistoryAfterRevocation(t *testing.T) {
 	t.Cleanup(h.close)
 	s := startTrustServer(t, freePort(t), "-set", h.issuers)
 	h.url = func() string { return s.url }
-	if err := h.seed(s.home, s.sqlite); err != nil {
+	if err := h.seed(s.home, s.dsn); err != nil {
 		t.Fatal(err)
 	}
 	homes := [2]string{filepath.Join(t.TempDir(), "home-1"), filepath.Join(t.TempDir(), "home-2")}
 	for i, home := range homes {
 		id := fmt.Sprintf("reader-%d", i+1)
 		mustRun(t, home, "register", "-profile", "lab", "-identity", id, "-server", s.url)
-		mustRunServer(t, s.home, "admin", "-sqlite", s.sqlite, "admins", "add", "-identity", id)
+		mustRunServer(t, s.dsn, s.home, "admin", "admins", "add", "-identity", id)
 	}
 	bearer := h.humanBearer(t, h.humanAdmin)
 	if status, body := authedCall(t, s.url, bearer, http.MethodPost, "/v1/channels", `{"name":"human-room"}`); status != http.StatusCreated {

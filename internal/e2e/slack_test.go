@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ericfitz/agentmesh/internal/pgtest"
 	"github.com/ericfitz/agentmesh/internal/respcheck"
 	"github.com/ericfitz/agentmesh/internal/server/cmd"
 	"github.com/ericfitz/agentmesh/internal/slackapi"
@@ -33,23 +34,30 @@ import (
 // slackFx variable is declared beside fx in e2e_test.go.
 type slackFixture struct {
 	*humanFx
-	root, sqlite, home string
-	fake               *slackfake.Fake
-	proxy              *httptest.Server
-	proxyH             atomic.Pointer[http.Handler]
-	cancel             context.CancelFunc
-	done               chan struct{}
-	code               int
-	out, errb          *testkit.LockedBuffer
+	root, dsn, home string
+	drop            func() // drops the fixture's schema
+	fake            *slackfake.Fake
+	proxy           *httptest.Server
+	proxyH          atomic.Pointer[http.Handler]
+	cancel          context.CancelFunc
+	done            chan struct{}
+	code            int
+	out, errb       *testkit.LockedBuffer
 }
 
 func (f *slackFixture) serverURL() string { return f.proxy.URL }
 
 func startSlackFixture(root string, check *respcheck.Checker, add func(error)) (*slackFixture, error) {
-	f := &slackFixture{humanFx: newHumanFx(), root: root, sqlite: filepath.Join(root, "slack.sqlite"), home: filepath.Join(root, "home-slack"),
+	f := &slackFixture{humanFx: newHumanFx(), root: root, home: filepath.Join(root, "home-slack"),
 		fake: slackfake.New(slackapi.Self{TeamID: "T1", UserID: "UBOT", BotID: "B1"}), // the team id: an empty one makes every user another workspace's
 		done: make(chan struct{}), out: &testkit.LockedBuffer{}, errb: &testkit.LockedBuffer{}}
+	dsn, drop, err := pgtest.Schema()
+	if err != nil {
+		return nil, err
+	}
+	f.dsn, f.drop = dsn, drop
 	if err := os.MkdirAll(f.home, 0o700); err != nil {
+		drop()
 		return nil, err
 	}
 	f.proxy = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -65,14 +73,14 @@ func startSlackFixture(root string, check *respcheck.Checker, add func(error)) (
 	ctx, cancel := context.WithCancel(context.Background())
 	f.cancel = cancel
 	ready := make(chan net.Addr, 1)
-	trust, err := bootstrapCA(f.home, filepath.Join(root, "slack-trust"), f.sqlite)
+	trust, err := bootstrapCA(f.home, filepath.Join(root, "slack-trust"), f.dsn)
 	if err != nil {
 		cancel()
 		return f, err
 	}
 	go func() {
-		f.code = cmd.RunWith(ctx, append([]string{"-listen", "127.0.0.1:0", "-registration", "enrollment", "-sqlite", f.sqlite,
-			"-set", "session_retention_hours=1", "-set", "issuer=" + f.proxy.URL, "-set", f.issuers}, trust...), nil, f.out, f.errb,
+		f.code = cmd.RunWith(ctx, append([]string{"-listen", "127.0.0.1:0", "-registration", "enrollment",
+			"-set", "session_retention_hours=1", "-set", "issuer=" + f.proxy.URL, "-set", f.issuers}, trust...), dsnEnv(f.dsn), f.out, f.errb,
 			func(ctx context.Context, c cmd.Config) error {
 				c.Slack = f.fake
 				c.SlackCfg.PostInterval = 100 * time.Millisecond
@@ -91,7 +99,7 @@ func startSlackFixture(root string, check *respcheck.Checker, add func(error)) (
 	case a := <-ready:
 		h := check.Proxy(&url.URL{Scheme: "http", Host: a.String()}, add)
 		f.proxyH.Store(&h)
-		if err := f.seed(f.home, f.sqlite); err != nil {
+		if err := f.seed(f.home, f.dsn); err != nil {
 			return f, err
 		}
 	case <-f.done:
@@ -103,10 +111,10 @@ func startSlackFixture(root string, check *respcheck.Checker, add func(error)) (
 }
 
 // token creates an enrollment token with the host command (a separate process
-// over the same SQLite file).
+// over the same Postgres schema).
 func (f *slackFixture) token(t testing.TB) string {
 	t.Helper()
-	r := mustRunServer(t, f.home, "admin", "-sqlite", f.sqlite, "enrollment", "create")
+	r := mustRunServer(t, f.dsn, f.home, "admin", "enrollment", "create")
 	m := tokenRE.FindStringSubmatch(r.stdout)
 	if m == nil {
 		t.Fatalf("enrollment create printed %q", r.stdout)
@@ -117,6 +125,7 @@ func (f *slackFixture) token(t testing.TB) string {
 // stop cancels the server and returns Run's exit code (-1: it did not return
 // in 70 s; Serve's shutdown is bounded at 60 s). It is safe to call twice.
 func (f *slackFixture) stop() int {
+	defer f.drop() // after the server is down
 	defer f.close()
 	defer f.proxy.Close()
 	f.cancel()
@@ -159,8 +168,8 @@ func TestSlackBridgeFixture(t *testing.T) {
 
 	// 1. Register an administrator and create the human.
 	mustRun(t, f.home, "register", "-profile", "lab", "-identity", "root", "-server", f.serverURL(), "-enrollment-token", f.token(t))
-	mustRunServer(t, f.home, "admin", "-sqlite", f.sqlite, "admins", "add", "-identity", "root")
-	hr := mustRunServer(t, f.home, "admin", "-sqlite", f.sqlite, "create-human", "ann@example.test")
+	mustRunServer(t, f.dsn, f.home, "admin", "admins", "add", "-identity", "root")
+	hr := mustRunServer(t, f.dsn, f.home, "admin", "create-human", "ann@example.test")
 	human, ok := strings.CutSuffix(strings.TrimSpace(hr.stdout), " created")
 	if !ok || human == "" {
 		t.Fatalf("create-human printed %q", hr.stdout)

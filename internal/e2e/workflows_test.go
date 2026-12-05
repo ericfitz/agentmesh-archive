@@ -138,7 +138,7 @@ func TestArazzoWorkflows(t *testing.T) {
 	}
 	one := &wfRunner{r: &arazzotest.Runner{Doc: doc, BaseURL: fx.serverURL(), Log: t.Logf}, audience: fx.serverURL()}
 	token := func() string {
-		r := mustRunServer(t, fx.homeA, "admin", "-sqlite", fx.sqlite, "enrollment", "create")
+		r := mustRunServer(t, fx.dsn, fx.homeA, "admin", "enrollment", "create")
 		m := tokenRE.FindStringSubmatch(r.stdout)
 		if m == nil {
 			t.Fatalf("enrollment create printed %q", r.stdout)
@@ -150,7 +150,7 @@ func TestArazzoWorkflows(t *testing.T) {
 	ann := one.register(t, "arazzo-ann", token())
 	bob := one.register(t, "arazzo-bob", token())
 	root := one.register(t, "arazzo-root", token())
-	mustRunServer(t, fx.homeA, "admin", "-sqlite", fx.sqlite, "admins", "add", "-identity", "arazzo-root")
+	mustRunServer(t, fx.dsn, fx.homeA, "admin", "admins", "add", "-identity", "arazzo-root")
 
 	one.run(t, "send-receive-ack", "send-receive-ack", map[string]any{"bearer": ann, "peer_bearer": bob, "channel": "arazzo-inbox"})
 	one.run(t, "memories", "memories", map[string]any{"bearer": ann, "channel": "arazzo-memories"})
@@ -173,7 +173,7 @@ func TestArazzoWorkflows(t *testing.T) {
 	// Fixture 2: the in-process server with the Slack fake.
 	two := &wfRunner{r: &arazzotest.Runner{Doc: doc, BaseURL: slackFx.serverURL(), Log: t.Logf}, audience: slackFx.serverURL(), prefix: "slack:"}
 	jroot := two.register(t, "arazzo-j9-root", slackFx.token(t))
-	mustRunServer(t, slackFx.home, "admin", "-sqlite", slackFx.sqlite, "admins", "add", "-identity", "arazzo-j9-root")
+	mustRunServer(t, slackFx.dsn, slackFx.home, "admin", "admins", "add", "-identity", "arazzo-j9-root")
 	boot := two.run(t, "admin-bootstrap", "admin-bootstrap", map[string]any{
 		"admin_bearer": jroot, "scope": "j9wf", "agent_name": "j9wf-coder", "human_email": "j9@example.test"})
 	humanID := str(t, boot, "human_identity")
@@ -232,7 +232,7 @@ func TestArazzoWorkflows(t *testing.T) {
 	// admitted on the host first (a users entry), then signs in through the
 	// fixture's fake provider.
 	const humanEmail = "arazzo-human@e2e.test"
-	if r := runServer(slackFx.home, "admin", "-sqlite", slackFx.sqlite, "-set", slackFx.issuers, "users", "add", "-issuer", "corp", "-email", humanEmail); r.code != 0 {
+	if r := runServer(slackFx.dsn, slackFx.home, "admin", "-set", slackFx.issuers, "users", "add", "-issuer", "corp", "-email", humanEmail); r.code != 0 {
 		t.Fatalf("users add %s: exit %d, stdout %q, stderr %q", humanEmail, r.code, r.stdout, r.err)
 	}
 	_, _, humanJWK := freshKeyJWK(t)

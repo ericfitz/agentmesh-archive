@@ -43,7 +43,7 @@ func runOnly(home string, args ...string) result {
 
 func newEnrollmentToken(t *testing.T) string {
 	t.Helper()
-	r := runServer(fx.homeA, "admin", "-sqlite", fx.sqlite, "enrollment", "create")
+	r := runServer(fx.dsn, fx.homeA, "admin", "enrollment", "create")
 	m := tokenRE.FindStringSubmatch(r.stdout)
 	if r.code != 0 || m == nil {
 		t.Fatalf("enrollment create: exit %d, stdout %q, stderr %q", r.code, r.stdout, r.err)

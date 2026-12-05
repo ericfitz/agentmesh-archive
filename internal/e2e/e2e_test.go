@@ -46,10 +46,10 @@ import (
 	"github.com/ericfitz/agentmesh/internal/auth/token"
 	"github.com/ericfitz/agentmesh/internal/core"
 	"github.com/ericfitz/agentmesh/internal/core/notify"
+	"github.com/ericfitz/agentmesh/internal/pgtest"
 	"github.com/ericfitz/agentmesh/internal/respcheck"
 	"github.com/ericfitz/agentmesh/internal/server"
 	"github.com/ericfitz/agentmesh/internal/sessionstate"
-	"github.com/ericfitz/agentmesh/internal/store/sqlite"
 )
 
 var (
@@ -65,7 +65,8 @@ var (
 // once in TestMain and stopped after both tests.
 type fixture struct {
 	*humanFx
-	root, sqlite  string
+	root, dsn     string
+	drop          func() // drops the fixture's schema
 	homeA, homeB  string
 	homeC         string
 	port          string
@@ -139,10 +140,15 @@ func runIn(home, stdin string, args ...string) result {
 
 // runBin runs bin to completion under home with stdin.
 func runBin(bin, home, stdin string, args ...string) result {
+	return runBinEnv(bin, home, stdin, nil, args...)
+}
+
+// runBinEnv is runBin with extra environment entries.
+func runBinEnv(bin, home, stdin string, env []string, args ...string) result {
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, args...)
-	cmd.Env = environFor(home)
+	cmd.Env = append(environFor(home), env...)
 	if stdin != "" {
 		cmd.Stdin = strings.NewReader(stdin)
 	}
@@ -155,12 +161,18 @@ func runBin(bin, home, stdin string, args ...string) result {
 func run(home string, args ...string) result { return runIn(home, "", args...) }
 
 // runServer runs agentmesh-server to completion under home.
-func runServer(home string, args ...string) result { return runBin(serverBin, home, "", args...) }
+func runServer(dsn, home string, args ...string) result {
+	return runBinEnv(serverBin, home, "", dsnEnv(dsn), args...)
+}
+
+// dsnEnv is the child's database setting. The DSN carries the password, so it
+// reaches agentmesh-server through the environment and never as an argument.
+func dsnEnv(dsn string) []string { return []string{"AGENTMESH_SERVER_POSTGRES=" + dsn} }
 
 // mustRunServer is runServer, failing the test unless the exit code is 0.
-func mustRunServer(t testing.TB, home string, args ...string) result {
+func mustRunServer(t testing.TB, dsn, home string, args ...string) result {
 	t.Helper()
-	r := runServer(home, args...)
+	r := runServer(dsn, home, args...)
 	if r.code != 0 {
 		t.Fatalf("agentmesh-server %s: exit %d, stdout %q, stderr %q", strings.Join(args, " "), r.code, r.stdout, r.err)
 	}
@@ -269,17 +281,17 @@ func runMain(m *testing.M) int {
 }
 
 var (
-	listeningRE = regexp.MustCompile(`agentmesh server listening on (\S+) \((sqlite|postgres), registration (\S+), issuer (\S+), leaf (\S+) until (\S+)\)`)
+	listeningRE = regexp.MustCompile(`agentmesh server listening on (\S+) \((postgres), registration (\S+), issuer (\S+), leaf (\S+) until (\S+)\)`)
 	tokenRE     = regexp.MustCompile(`(?m)^token: (abe_\S+)$`)
 )
 
-// bootstrapCA gives the server that will run over the SQLite file sqlite a CA,
+// bootstrapCA gives the server that will run over the Postgres database dsn a CA,
 // through the built binaries (ADR 0019 section 7): `agentmesh-deploy ca init`
 // and `ca sign` in dir, `agentmesh-server admin ca csr` and `ca install` against the
-// file. It returns the server's three trust settings as arguments. home is any
+// database (dsn goes through the child's environment). It returns the server's three trust settings as arguments. home is any
 // directory the binaries may use as their own home. The commands are not
 // idempotent: a second call for one dir fails at `ca init`.
-func bootstrapCA(home, dir, sqlite string) ([]string, error) {
+func bootstrapCA(home, dir, dsn string) ([]string, error) {
 	rootDir := filepath.Join(dir, "ca")
 	sets := []string{
 		"-set", "root_certificate_file=" + filepath.Join(rootDir, "root.pem"),
@@ -291,18 +303,19 @@ func bootstrapCA(home, dir, sqlite string) ([]string, error) {
 	type step struct {
 		bin  string
 		args []string
+		env  []string
 	}
 	admin := func(args ...string) step {
-		return step{serverBin, append(append([]string{"admin", "-sqlite", sqlite}, sets...), append([]string{"ca"}, args...)...)}
+		return step{serverBin, append(append([]string{"admin"}, sets...), append([]string{"ca"}, args...)...), dsnEnv(dsn)}
 	}
 	steps := []step{
-		{deployBin, []string{"ca", "init", "-dir", rootDir}},
+		{deployBin, []string{"ca", "init", "-dir", rootDir}, nil},
 		admin("csr", "-out", csr),
-		{deployBin, []string{"ca", "sign", "-dir", rootDir, csr}},
+		{deployBin, []string{"ca", "sign", "-dir", rootDir, csr}, nil},
 		admin("install", cert),
 	}
 	for i, st := range steps {
-		r := runBin(st.bin, home, "", st.args...)
+		r := runBinEnv(st.bin, home, "", st.env, st.args...)
 		if r.code != 0 {
 			return nil, fmt.Errorf("%s %s: exit %d, stdout %q, stderr %q", filepath.Base(st.bin), strings.Join(st.args, " "), r.code, r.stdout, r.err)
 		}
@@ -316,9 +329,14 @@ func bootstrapCA(home, dir, sqlite string) ([]string, error) {
 }
 
 func startFixture(root string) (*fixture, error) {
-	f := &fixture{humanFx: newHumanFx(), root: root, sqlite: filepath.Join(root, "server.sqlite"),
+	f := &fixture{humanFx: newHumanFx(), root: root,
 		homeA: filepath.Join(root, "home-a"), homeB: filepath.Join(root, "home-b"), homeC: filepath.Join(root, "home-c"),
 		srvOut: &testkit.LockedBuffer{}, srvErr: &testkit.LockedBuffer{}, srvDone: make(chan struct{})}
+	dsn, drop, err := pgtest.Schema()
+	if err != nil {
+		return nil, err
+	}
+	f.dsn, f.drop = dsn, drop
 	for _, h := range []string{f.homeA, f.homeB, f.homeC, filepath.Join(root, "home-server")} {
 		if err := os.MkdirAll(h, 0o700); err != nil {
 			return nil, err
@@ -341,13 +359,13 @@ func startFixture(root string) (*fixture, error) {
 	f.url = f.serverURL
 	// maintenance_interval_seconds=3600 (the maximum): no maintenance tick runs during the
 	// package, so TestRequestExamples' health row sees an empty /maintenance/jobs on every machine.
-	trust, err := bootstrapCA(filepath.Join(root, "home-server"), filepath.Join(root, "trust"), f.sqlite)
+	trust, err := bootstrapCA(filepath.Join(root, "home-server"), filepath.Join(root, "trust"), f.dsn)
 	if err != nil {
 		return f, err
 	}
-	srvArgs := append([]string{"-listen", "0.0.0.0:0", "-sqlite", f.sqlite, "-set", "session_retention_hours=1", "-set", "maintenance_interval_seconds=3600", "-set", "issuer=" + f.proxy.URL, "-set", f.issuers}, trust...)
+	srvArgs := append([]string{"-listen", "0.0.0.0:0", "-set", "session_retention_hours=1", "-set", "maintenance_interval_seconds=3600", "-set", "issuer=" + f.proxy.URL, "-set", f.issuers}, trust...)
 	f.srv = exec.Command(serverBin, srvArgs...)
-	f.srv.Env = environFor(filepath.Join(root, "home-server"))
+	f.srv.Env = append(environFor(filepath.Join(root, "home-server")), dsnEnv(f.dsn)...)
 	f.srv.Stdout, f.srv.Stderr = f.srvOut, f.srvErr
 	if err := f.srv.Start(); err != nil {
 		return nil, err
@@ -384,7 +402,7 @@ func startFixture(root string) (*fixture, error) {
 		return f, fmt.Errorf("the server is not in enrollment mode: %s", f.listening)
 	}
 	for i := range f.tokens {
-		r := runServer(f.homeA, "admin", "-sqlite", f.sqlite, "enrollment", "create")
+		r := runServer(f.dsn, f.homeA, "admin", "enrollment", "create")
 		m := tokenRE.FindStringSubmatch(r.stdout)
 		if r.code != 0 || m == nil {
 			return f, fmt.Errorf("enrollment create: exit %d, stdout %q, stderr %q", r.code, r.stdout, r.err)
@@ -407,7 +425,7 @@ func startFixture(root string) (*fixture, error) {
 	// The control: the same identity registers with a valid token, so the
 	// refusal above is the missing token and nothing else.
 	f.regKimControl = reg(f.homeC, "kim", f.tokens[2], true)
-	if err := f.seed(f.homeA, f.sqlite); err != nil {
+	if err := f.seed(f.homeA, f.dsn); err != nil {
 		return f, err
 	}
 	return f, nil
@@ -416,6 +434,9 @@ func startFixture(root string) (*fixture, error) {
 // stopServer sends SIGTERM and returns the server's exit code (-1: it had to
 // be killed). It is safe to call twice.
 func (f *fixture) stopServer() int {
+	if f.drop != nil {
+		defer f.drop() // after the server is down
+	}
 	defer f.close()
 	defer f.proxy.Close() // after the server is down; Close waits for in-flight proxy calls
 	select {
@@ -449,15 +470,15 @@ type proc struct {
 // running process belongs to the t of the test that outlives its steps.
 func startProc(t *testing.T, home string, args ...string) *proc {
 	t.Helper()
-	return startProcBin(t, binPath, home, args...)
+	return startProcBin(t, binPath, home, nil, args...)
 }
 
 // startProcBin is startProc for the binary bin.
-func startProcBin(t *testing.T, bin, home string, args ...string) *proc {
+func startProcBin(t *testing.T, bin, home string, env []string, args ...string) *proc {
 	t.Helper()
 	p := &proc{out: &testkit.LockedBuffer{}, errb: &testkit.LockedBuffer{}, done: make(chan struct{})}
 	p.cmd = exec.Command(bin, args...)
-	p.cmd.Env = environFor(home)
+	p.cmd.Env = append(environFor(home), env...)
 	p.cmd.Stdout, p.cmd.Stderr = p.out, p.errb
 	if err := p.cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -969,7 +990,7 @@ func TestSection24Sequence(t *testing.T) {
 		{"14-tampered-human-row-dropped", func(t *testing.T) {
 			secret := "human two, content that must not appear"
 			humanSeq2 = humanSend(t, fx.humanFx, "general", secret)
-			tamperSigned(t, fx.sqlite, humanSeq2)
+			tamperSigned(t, fx.dsn, humanSeq2)
 			var rc humanReceipt
 			mcp2.call(t, "receive", map[string]any{"session": mcpSess, "ack": stepBatch}, &rc)
 			if len(rc.Messages) != 0 || len(rc.Dropped) != 1 || rc.Dropped[0].Seq != humanSeq2 || rc.Dropped[0].Reason != "bad_signature" || rc.Batch == "" {
@@ -1261,15 +1282,11 @@ func TestExitCodeTable(t *testing.T) {
 }
 
 // foreignIssuer is an issuer at url over a leaf of its own root and its own
-// throwaway database, on the real clock: it mints bearers the server under
+// throwaway schema, on the real clock: it mints bearers the server under
 // test does not know.
 func foreignIssuer(t *testing.T, url string) *token.Issuer {
 	t.Helper()
-	st, err := sqlite.Open(context.Background(), filepath.Join(t.TempDir(), "foreign.sqlite"), sqlite.Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
+	st := pgtest.Open(t)
 	c, err := core.New(st, core.Defaults(), core.Options{Notifier: notify.NewMemory()})
 	if err != nil {
 		t.Fatal(err)

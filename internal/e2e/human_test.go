@@ -56,16 +56,16 @@ func humanSend(t *testing.T, h *humanFx, channel, content string) int64 {
 }
 
 // tamperSigned changes the signature of the signed column of message seq in
-// the server's SQLite file through a handle of the test's own.
-func tamperSigned(t *testing.T, sqlitePath string, seq int64) {
+// the server's Postgres schema through a handle of the test's own.
+func tamperSigned(t *testing.T, dsn string, seq int64) {
 	t.Helper()
-	db, err := sql.Open("sqlite", sqlitePath)
+	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = db.Close() }()
 	var signed string
-	if err := db.QueryRow(`SELECT signed FROM messages WHERE seq = ?`, seq).Scan(&signed); err != nil {
+	if err := db.QueryRow(`SELECT signed FROM messages WHERE seq = $1`, seq).Scan(&signed); err != nil {
 		t.Fatal(err)
 	}
 	i := strings.LastIndex(signed, ".")
@@ -78,7 +78,7 @@ func tamperSigned(t *testing.T, sqlitePath string, seq int64) {
 		repl = "B"
 	}
 	tampered := signed[:pos] + repl + signed[pos+1:]
-	if _, err := db.Exec(`UPDATE messages SET signed = ? WHERE seq = ?`, tampered, seq); err != nil {
+	if _, err := db.Exec(`UPDATE messages SET signed = $1 WHERE seq = $2`, tampered, seq); err != nil {
 		t.Fatal(err)
 	}
 }

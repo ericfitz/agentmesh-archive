@@ -49,9 +49,9 @@ import (
 
 // exTarget is one fixture's server.
 type exTarget struct {
-	url, sqlite, home string
-	bearer            string
-	hx                *humanFx // the fixture's human administrator (ADR 0019 spec 2 section 9)
+	url, dsn, home string
+	bearer         string
+	hx             *humanFx // the fixture's human administrator (ADR 0019 spec 2 section 9)
 }
 
 // replay is the state the rows share.
@@ -188,7 +188,7 @@ func memberStr(t testing.TB, v any, name string) string {
 
 func (c *replay) enrollmentToken(tg *exTarget) string {
 	c.t.Helper()
-	r := mustRunServer(c.t, tg.home, "admin", "-sqlite", tg.sqlite, "enrollment", "create")
+	r := mustRunServer(c.t, tg.dsn, tg.home, "admin", "enrollment", "create")
 	m := tokenRE.FindStringSubmatch(r.stdout)
 	if m == nil {
 		c.t.Fatalf("enrollment create printed %q", r.stdout)
@@ -207,7 +207,7 @@ func (c *replay) signAssertion(key crypto.Signer, kid, identity, audience string
 
 func (c *replay) makeAdmin(tg *exTarget, identity string) {
 	c.t.Helper()
-	mustRunServer(c.t, tg.home, "admin", "-sqlite", tg.sqlite, "admins", "add", "-identity", identity)
+	mustRunServer(c.t, tg.dsn, tg.home, "admin", "admins", "add", "-identity", identity)
 }
 
 // registerAndLogin registers identity on tg by hand (a fresh key, a fresh
@@ -915,8 +915,8 @@ func TestRequestExamples(t *testing.T) {
 	}
 
 	c := &replay{
-		one: &exTarget{url: fx.serverURL(), sqlite: fx.sqlite, home: fx.homeA, hx: fx.humanFx},
-		two: &exTarget{url: slackFx.serverURL(), sqlite: slackFx.sqlite, home: slackFx.home, hx: slackFx.humanFx},
+		one: &exTarget{url: fx.serverURL(), dsn: fx.dsn, home: fx.homeA, hx: fx.humanFx},
+		two: &exTarget{url: slackFx.serverURL(), dsn: slackFx.dsn, home: slackFx.home, hx: slackFx.humanFx},
 	}
 	for i, row := range rows {
 		s := ops[row.op]

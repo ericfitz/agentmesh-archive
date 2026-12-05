@@ -597,7 +597,10 @@ done
 
 # SIGTERM to --run alone must not wait for the foreground runner (up to the 5400 s bound): the runner is
 # killed, the gates lock and the guard are released.
-for tc in windows-test:TIPB:C0:3137 gates-selftest:TIPG:TIPB:3138; do
+# The sleep values are per instance (derived from this shell's PID), so two instances never see each
+# other's runners through pgrep (#103).
+SLEEP_BASE=$((200000 + $$))
+for tc in windows-test:TIPB:C0:$SLEEP_BASE gates-selftest:TIPG:TIPB:$((SLEEP_BASE + 1)); do
   IFS=: read -r chk tipv basev secs <<<"$tc"
   setup_hook "run-term-$chk"
   svar=PP_SLEEP_${chk//-/_}
@@ -620,12 +623,39 @@ for tc in windows-test:TIPB:C0:3137 gates-selftest:TIPG:TIPB:3138; do
   done
   wait "$runpid" || RC=$?
   [ "$RC" = 143 ] || fail "exit $RC after SIGTERM, want 143"
-  ! pgrep -f "sleep $secs" >/dev/null || { fail "the runner was left running"; pkill -f "sleep $secs" || true; }
+  ! pgrep -f "^sleep $secs\$" >/dev/null || { fail "the runner was left running"; pkill -f "^sleep $secs\$" || true; }
   expect_no_lock
   [ ! -e "$STATE/gates-selftest.lock.d.clearing" ] || fail "the .clearing guard is left behind"
   expect_no_pass "$chk" "${!tipv}"
   finish
 done
+
+# A TERM can be lost between a background job's fork and its exec (#103), and stop_child's own watcher is
+# such a job: the seam makes the watcher deaf to TERM for 2 s, so the first kill of stop_watcher is lost on
+# purpose. Without the repeat, `wait` on the watcher holds --run for its 150 s bound.
+setup_hook run-term-watcher-deaf
+RC=0
+(cd "$HREPO" && exec env AGENTMESH_DEV_STATE="$STATE" AGENTMESH_PREPUSH_RUNNERS="$RUNNERS" PP_CALLS="$CALLS" \
+  AGENTMESH_PREPUSH_WATCHER_DEAF_MS=2000 "PP_SLEEP_windows_test=$((SLEEP_BASE + 3))" bash "$SCRIPT" --run "$TIPB" "$C0") >"$OUT" 2>&1 &
+runpid=$!
+n=0
+until [ -s "$CALLS" ]; do
+  n=$((n + 1))
+  if [ "$n" -gt 150 ]; then fail "the runner never started"; break; fi
+  sleep 0.1
+done
+kill -TERM "$runpid" 2>/dev/null || true
+n=0
+while kill -0 "$runpid" 2>/dev/null; do
+  n=$((n + 1))
+  if [ "$n" -gt 100 ]; then fail "still running 10 s after SIGTERM (watcher deaf for 2 s)"; kill -KILL "$runpid" 2>/dev/null || true; break; fi
+  sleep 0.1
+done
+wait "$runpid" || RC=$?
+[ "$RC" = 143 ] || fail "exit $RC after SIGTERM, want 143"
+! pgrep -f "^sleep $((SLEEP_BASE + 3))\$" >/dev/null || { fail "the runner was left running"; pkill -f "^sleep $((SLEEP_BASE + 3))\$" || true; }
+expect_no_lock
+finish
 
 # A runner that ignores SIGTERM must not hang --run on a signal: stop_child sends TERM, waits
 # AGENTMESH_PREPUSH_STOP_GRACE seconds, then KILL (issue #72). Without the bound `wait` never returns.
@@ -637,7 +667,7 @@ for chk in windows-test gates-selftest; do
   [ "$chk" = gates-selftest ] && tipv=TIPG basev=TIPB
   RC=0
   (cd "$HREPO" && exec env AGENTMESH_DEV_STATE="$STATE" AGENTMESH_PREPUSH_RUNNERS="$RUNNERS" PP_CALLS="$CALLS" \
-    AGENTMESH_PREPUSH_STOP_GRACE=2 "$svar=3141" "$ivar=1" bash "$SCRIPT" --run "${!tipv}" "${!basev}") >"$OUT" 2>&1 &
+    AGENTMESH_PREPUSH_STOP_GRACE=2 "$svar=$((SLEEP_BASE + 2))" "$ivar=1" bash "$SCRIPT" --run "${!tipv}" "${!basev}") >"$OUT" 2>&1 &
   runpid=$!
   n=0
   until [ -s "$CALLS" ]; do
@@ -654,7 +684,7 @@ for chk in windows-test gates-selftest; do
   done
   wait "$runpid" || RC=$?
   [ "$RC" = 143 ] || fail "exit $RC after SIGTERM, want 143"
-  ! pgrep -f "sleep 3141" >/dev/null || { fail "the runner was left running"; pkill -KILL -f "sleep 3141" || true; }
+  ! pgrep -f "^sleep $((SLEEP_BASE + 2))\$" >/dev/null || { fail "the runner was left running"; pkill -KILL -f "^sleep $((SLEEP_BASE + 2))\$" || true; }
   expect_no_lock
   expect_no_pass "$chk" "${!tipv}"
   finish

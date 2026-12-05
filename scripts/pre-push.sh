@@ -341,11 +341,29 @@ stop_child() {
   local pid=$CHILD_PID watcher
   CHILD_PID=""
   kill -TERM "$pid" 2>/dev/null || true
-  perl -e 'sleep shift; kill 9, shift' "$STOP_GRACE" "$pid" &
+  # test seam: AGENTMESH_PREPUSH_WATCHER_DEAF_MS makes the watcher ignore TERM that long (and the first kill
+  # wait for it to be up), like a TERM lost between its fork and exec (#103); the selftest checks that
+  # stop_watcher repeats the kill
+  perl -e '$SIG{TERM} = "IGNORE"; select(undef, undef, undef, shift() / 1000); $SIG{TERM} = "DEFAULT"; sleep shift; kill 9, shift' \
+    "${AGENTMESH_PREPUSH_WATCHER_DEAF_MS:-0}" "$STOP_GRACE" "$pid" &
   watcher=$!
+  [ -z "${AGENTMESH_PREPUSH_WATCHER_DEAF_MS:-}" ] || sleep 0.5 # the watcher is up and deaf before the first kill
   wait "$pid" 2>/dev/null || true
-  kill "$watcher" 2>/dev/null || true
-  wait "$watcher" 2>/dev/null || true
+  stop_watcher "$watcher"
+}
+# stop_watcher PID: terminate a background helper and reap it. A TERM that reaches a background job between
+# its fork and its exec is lost (the forked shell only marks the trap pending; the exec then drops it), and a
+# runner that dies at once makes the kill come that early: the helper then sleeps out its STOP_GRACE and `wait`
+# hangs with it (issue #103). So repeat the kill until the helper is gone.
+stop_watcher() {
+  local w=$1 i=0
+  while kill -0 "$w" 2>/dev/null; do
+    kill "$w" 2>/dev/null || true
+    i=$((i + 1))
+    [ "$i" -lt 200 ] || break # 10 s; the helper then ends at its own deadline
+    sleep 0.05
+  done
+  wait "$w" 2>/dev/null || true
 }
 
 # pass_dir CHECK: <state>/passes/CHECK (the pass files and their .base files).

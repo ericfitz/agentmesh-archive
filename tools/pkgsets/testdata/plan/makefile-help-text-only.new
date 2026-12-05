@@ -1,0 +1,13 @@
+.PHONY: build spec-lint cats-run
+define NATIVE
+pk="$$(go run ./tools/pkgsets native)"
+endef
+
+# A different comment.
+build:       ## Build the binary
+
+	go build .
+
+spec-lint:   ## The vacuum lint of the spec
+	@# another comment in the recipe
+	vacuum lint api/openapi.yaml

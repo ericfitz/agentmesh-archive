@@ -1,0 +1,1 @@
+-gate verify -old-makefile testdata/plan/makefile-prerequisite.old

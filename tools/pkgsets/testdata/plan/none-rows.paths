@@ -1,0 +1,14 @@
+release/release.sh
+.github/workflows/ci.yml
+install.sh
+install.ps1
+LICENSE
+.gitignore
+.gitattributes
+.githooks/pre-commit
+scripts/docker-smoke.sh
+scripts/m3-exit-counts.sh
+scripts/m9-exit-checks.sh
+scripts/pen-gate-selftest.sh
+scripts/cats-harness-selftest.sh
+scripts/testdata/cats-fake/cats

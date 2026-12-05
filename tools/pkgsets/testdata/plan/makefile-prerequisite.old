@@ -1,0 +1,15 @@
+.PHONY: generate generate-check deploy-e2e docker-image vet-cross vet-tags
+generate:
+	go tool oapi-codegen api/openapi.yaml
+generate-check: generate
+	git status
+docker-image:
+	docker build .
+deploy-e2e:
+	$(MAKE) docker-image
+	go test ./internal/deploy
+vet-tags:
+	bash scripts/vet-tags.sh
+vet-cross:
+	go vet ./...
+	$(MAKE) vet-tags

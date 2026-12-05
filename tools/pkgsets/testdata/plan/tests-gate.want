@@ -1,0 +1,7 @@
+exit 0
+run tests	tests
+skip suites	not applicable
+native github.com/ericfitz/agentmesh code
+native github.com/ericfitz/agentmesh/cmd/agentmesh-mcponly code
+native github.com/ericfitz/agentmesh/internal/client code
+native github.com/ericfitz/agentmesh/internal/deploy inputs

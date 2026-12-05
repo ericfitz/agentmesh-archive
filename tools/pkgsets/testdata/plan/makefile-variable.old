@@ -1,0 +1,4 @@
+.PHONY: build
+VACUUM_MIN_VERSION := 0.36.2
+build:       ## Build
+	go build .

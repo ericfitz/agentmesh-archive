@@ -1,0 +1,37 @@
+exit 0
+run hooks-check	make hooks-check
+skip build	not applicable
+skip build-mcponly	not applicable
+run build-deploy	make build-deploy
+skip build-server	not applicable
+run build-all	make build-all
+run vet-tagged	bash scripts/vet-tagged.sh
+run fmt-check	make fmt-check
+run vet	go vet
+run lint	golangci-lint run
+run tidy-check	make tidy-check
+skip generate-check	not applicable
+run m10	bash scripts/m10-exit-checks.sh --deps-only
+run m11	bash scripts/m11-exit-checks.sh --deps-only
+run m5	bash scripts/m5-exit-checks.sh --deps-only
+run m6	bash scripts/m6-exit-checks.sh --deps-only
+run m4	bash scripts/m4-exit-checks.sh --deps-only
+run m7	bash scripts/m7-exit-checks.sh --deps-only
+run m8	bash scripts/m8-exit-checks.sh --deps-only
+run platform-check	make platform-check
+run anchors-check	make anchors-check
+skip spec-lint	not applicable
+skip gate-selftest	not applicable
+run tests	tests
+skip suites	not applicable
+skip check-gates	not applicable
+run deploy-e2e	make deploy-e2e
+skip pen-check	not applicable
+run vet-cross	make vet-cross
+skip pre-push-selftest	not applicable
+skip check-gates-signal-selftest	not applicable
+skip check-gates-anchors-selftest	not applicable
+skip verify-linux-selftest	not applicable
+skip windows-test-selftest	not applicable
+native github.com/ericfitz/agentmesh/cmd/agentmesh-deploy code
+native github.com/ericfitz/agentmesh/internal/deploy code

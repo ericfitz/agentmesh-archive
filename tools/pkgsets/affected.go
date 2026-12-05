@@ -108,8 +108,16 @@ func ownerOf(p string, dirs map[string]bool) string {
 	return ""
 }
 
-// affected maps changed repository paths to `<list> <import path> <how>` lines, sorted (see Task 2.1 of plan 3).
+// affected is affectedSet without the package directories.
 func affected(ls lister, host string, paths []string) ([]string, error) {
+	out, _, err := affectedSet(ls, host, paths)
+	return out, err
+}
+
+// affectedSet maps changed repository paths to `<list> <import path> <how>` lines, sorted (see Task 2.1 of plan 3),
+// and returns the module-relative directories of every package (with or without the tags of taggedTests, for Linux
+// and the host), which plan uses to tell a path that selects a package from one that does not.
+func affectedSet(ls lister, host string, paths []string) ([]string, map[string]bool, error) {
 	paths = cleanPaths(paths)
 	systems := []string{"linux"}
 	if host != "linux" {
@@ -121,12 +129,12 @@ func affected(ls lister, host string, paths []string) ([]string, error) {
 	for _, g := range systems {
 		plain, err := listPackages(ls, g, "")
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		testFiles[g] = plain
 		tagged, err := listPackages(ls, g, allTags())
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		for _, m := range []pkgFiles{plain, tagged} {
 			for p := range m {
@@ -136,18 +144,18 @@ func affected(ls lister, host string, paths []string) ([]string, error) {
 	}
 	only, err := serverOnly(ls)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	onlySet := setOf(only)
 	links := map[string]map[string][]string{}
 	for _, g := range systems {
 		if links[g], err = linkSets(ls, g); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	nat, err := nativeOf(links[host], only, host)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	natSet := setOf(nat)
 
@@ -199,7 +207,7 @@ func affected(ls lister, host string, paths []string) ([]string, error) {
 		if row.Binaries && len(direct) > 0 {
 			if linkedByBinary == nil {
 				if linkedByBinary, err = binaryLinked(ls, systems); err != nil {
-					return nil, err
+					return nil, nil, err
 				}
 			}
 			for p := range direct {
@@ -236,7 +244,7 @@ func affected(ls lister, host string, paths []string) ([]string, error) {
 		}
 	}
 	sort.Strings(out)
-	return out, nil
+	return out, dirs, nil
 }
 
 func sortedKeysIn(m map[string]inputs) []string {

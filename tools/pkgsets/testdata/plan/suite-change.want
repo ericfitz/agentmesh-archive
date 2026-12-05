@@ -1,0 +1,36 @@
+exit 0
+run hooks-check	make hooks-check
+skip build	not applicable
+skip build-mcponly	not applicable
+skip build-deploy	not applicable
+skip build-server	not applicable
+run build-all	make build-all
+skip vet-tagged	not applicable
+run fmt-check	make fmt-check
+run vet	go vet
+run lint	golangci-lint run
+run tidy-check	make tidy-check
+skip generate-check	not applicable
+run m10	bash scripts/m10-exit-checks.sh --deps-only
+run m11	bash scripts/m11-exit-checks.sh --deps-only
+run m5	bash scripts/m5-exit-checks.sh --deps-only
+run m6	bash scripts/m6-exit-checks.sh --deps-only
+run m4	bash scripts/m4-exit-checks.sh --deps-only
+run m7	bash scripts/m7-exit-checks.sh --deps-only
+run m8	bash scripts/m8-exit-checks.sh --deps-only
+run platform-check	make platform-check
+run anchors-check	make anchors-check
+skip spec-lint	not applicable
+skip gate-selftest	not applicable
+skip tests	not applicable
+run suites	suites
+run check-gates	make check-gates
+skip deploy-e2e	not applicable
+skip pen-check	not applicable
+run vet-cross	make vet-cross
+skip pre-push-selftest	not applicable
+skip check-gates-signal-selftest	not applicable
+skip check-gates-anchors-selftest	not applicable
+skip verify-linux-selftest	not applicable
+skip windows-test-selftest	not applicable
+suite github.com/ericfitz/agentmesh/internal/conformance/bus code

@@ -1,0 +1,36 @@
+exit 0
+run hooks-check	make hooks-check
+skip build	not applicable
+skip build-mcponly	not applicable
+skip build-deploy	not applicable
+skip build-server	not applicable
+skip build-all	not applicable
+skip vet-tagged	not applicable
+skip fmt-check	not applicable
+skip vet	not applicable
+skip lint	not applicable
+skip tidy-check	not applicable
+run generate-check	make generate-check
+skip m10	not applicable
+skip m11	not applicable
+skip m5	not applicable
+skip m6	not applicable
+skip m4	not applicable
+skip m7	not applicable
+skip m8	not applicable
+skip platform-check	not applicable
+run anchors-check	make anchors-check
+run spec-lint	make spec-lint
+skip gate-selftest	not applicable
+run tests	tests
+skip suites	not applicable
+run check-gates	make check-gates
+skip deploy-e2e	not applicable
+skip pen-check	not applicable
+skip vet-cross	not applicable
+skip pre-push-selftest	not applicable
+skip check-gates-signal-selftest	not applicable
+run check-gates-anchors-selftest	make check-gates-anchors-selftest
+skip verify-linux-selftest	not applicable
+skip windows-test-selftest	not applicable
+native github.com/ericfitz/agentmesh/internal/gen inputs

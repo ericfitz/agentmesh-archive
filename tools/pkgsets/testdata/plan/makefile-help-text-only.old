@@ -1,0 +1,12 @@
+.PHONY: build spec-lint
+define NATIVE
+pk="$$(go run ./tools/pkgsets native)"
+endef
+
+# A comment.
+build:       ## Build
+	go build .
+
+spec-lint:   ## Lint the spec
+	@# a comment in the recipe
+	vacuum lint api/openapi.yaml

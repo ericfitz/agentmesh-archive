@@ -3,9 +3,12 @@
 //	pkgsets server-only [-dirs]
 //	pkgsets native [-goos G] [-dirs]
 //	pkgsets affected [-goos G]   (changed paths on standard input, one per line; prints `native|linux|suite <import path> code|inputs`)
+//	pkgsets plan -gate check|verify|tests [-full] [-old-makefile FILE] [-goos G]   (changed paths on standard input; prints `run|skip <step>` rows of the table in gates.go, then the affected lines)
+//	pkgsets tagged [-goos G]   (prints `<dir> <tags> <goos>` for each package of taggedTests)
 //	pkgsets check   (client packages native, nativeDespite not stale, scripts/pre-push.sh SERVER_ONLY_DIRS current)
 //
-// Exit 0; 1 a violation (check), or a .go file, go.mod or go.sum in the input of affected and no line printed; 2 usage, a go list failure or an empty set.
+// Exit 0; 1 a violation (check), or a .go file, go.mod or go.sum in the input of affected and no line printed, or (plan) an
+// uncovered path, a stale row under -full or no changed path; 2 usage, a go list failure or an empty set.
 package main
 
 import (
@@ -57,11 +60,17 @@ func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr, goList)) }
 
 func run(args []string, stdout, stderr io.Writer, ls lister) int {
 	usage := func(msg string) int {
-		_, _ = fmt.Fprintf(stderr, "pkgsets: %s\nusage: pkgsets server-only [-dirs] | native [-goos G] [-dirs] | affected [-goos G] | check\n", msg)
+		_, _ = fmt.Fprintf(stderr, "pkgsets: %s\nusage: pkgsets server-only [-dirs] | native [-goos G] [-dirs] | affected [-goos G] | plan -gate check|verify|tests [-full] [-old-makefile FILE] [-goos G] | tagged [-goos G] | check\n", msg)
 		return 2
 	}
 	if len(args) == 0 {
 		return usage("no command")
+	}
+	switch args[0] {
+	case "plan":
+		return runPlan(args[1:], stdout, stderr, ls)
+	case "tagged":
+		return runTagged(args[1:], stdout, stderr)
 	}
 	fs := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	fs.SetOutput(stderr)

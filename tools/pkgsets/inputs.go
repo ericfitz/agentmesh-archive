@@ -103,8 +103,10 @@ var testInputs = map[string]inputs{
 	// committed_rules_test.go reads api/cats-false-positives.yaml; normalize_test.go reads api/openapi.yaml.
 	"tools/catscheck": {Paths: []string{"api/cats-false-positives.yaml", "api/openapi.yaml"}},
 	// inputs_test.go walks the module and runs the scanner on it; sets_test.go runs the real `go list` over every
-	// package and reads scripts/m11-exit-checks.sh and scripts/pre-push.sh.
-	"tools/pkgsets": {Paths: []string{"**/*.go", "go.mod", "scripts/m11-exit-checks.sh", "scripts/pre-push.sh"}},
+	// package and reads scripts/m11-exit-checks.sh and scripts/pre-push.sh; plan_test.go reads the Makefile and
+	// checks that the scripts the table runs exist. (TestRowsCoverTrackedPaths also reads the whole tree, which is
+	// not declared: the gate asks that question of every change, and `**` would select the package on a docs change.)
+	"tools/pkgsets": {Paths: []string{"**/*.go", "go.mod", "Makefile", "scripts/*.sh"}},
 }
 
 // inputHit is the first reason one test file reads outside its directory.

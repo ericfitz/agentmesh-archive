@@ -1,5 +1,5 @@
 // Package gen holds code generated from api/openapi.yaml by make generate.
-// gen.go must not be edited; this file, smoke_test.go and openapi31_test.go
+// gen.go must not be edited; this file, smoke_test.go and openapi31_linux_test.go
 // are the only hand-written files in the directory.
 //
 // Path parameters (Milestone 4 choice 17): the client percent-encodes every

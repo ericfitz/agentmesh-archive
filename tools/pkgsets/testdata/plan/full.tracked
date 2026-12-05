@@ -761,9 +761,9 @@ internal/filelock/filelock_windows.go
 internal/filelock/filelock.go
 internal/gen/doc.go
 internal/gen/gen.go
-internal/gen/openapi31_test.go
+internal/gen/openapi31_linux_test.go
 internal/gen/smoke_test.go
-internal/gen/spec_docs_test.go
+internal/gen/spec_docs_linux_test.go
 internal/gen/spec_enum_test.go
 internal/gen/spec/doc.go
 internal/gen/spec/spec.go

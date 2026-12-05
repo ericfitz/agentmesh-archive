@@ -2,27 +2,46 @@ package mcpcli
 
 import (
 	"context"
-	"path/filepath"
 	"regexp"
 	"testing"
 	"time"
 
+	"github.com/ericfitz/agentmesh/internal/pgtest"
 	"github.com/ericfitz/agentmesh/internal/server/cmd"
+	"github.com/ericfitz/agentmesh/internal/store/postgres"
 	"github.com/ericfitz/agentmesh/internal/testkit"
 	"github.com/ericfitz/agentmesh/internal/trusttest"
 )
 
 var listeningRE = regexp.MustCompile(`listening on (\S+) `)
 
-// startServer runs `agentmesh-server` on a loopback port over a temp SQLite
-// file (open registration unless extra says otherwise) and returns its base URL.
-func startServer(t *testing.T, extra ...string) string {
+// pgServer is a schema of the test Postgres with the trust fixture's
+// intermediate installed.
+type pgServer struct {
+	DSN   string
+	Trust *trusttest.Fixture
+}
+
+// newPGServer makes the database and installs the fixture's intermediate; it
+// serves nothing yet, so a test can run host commands first (see admin).
+func newPGServer(t *testing.T) *pgServer {
+	t.Helper()
+	dsn := pgtest.DSN(t)
+	st := pgtest.OpenDSN(t, dsn, postgres.Options{})
+	fx := trusttest.New(t, time.Time{})
+	fx.InstallStore(t, st)
+	return &pgServer{DSN: dsn, Trust: fx}
+}
+
+// start runs `agentmesh-server` on a loopback port over the database until
+// the test ends (the cleanup runs before the store closes and the schema
+// drops) and returns its base URL.
+func (p *pgServer) start(t *testing.T, extra ...string) string {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	out, errb := &testkit.LockedBuffer{}, &testkit.LockedBuffer{}
 	done := make(chan int, 1)
-	db := filepath.Join(t.TempDir(), "srv.sqlite")
-	args := append([]string{"-listen", "127.0.0.1:0", "-sqlite", db}, trusttest.SQLiteSets(t, db)...)
+	args := append([]string{"-listen", "127.0.0.1:0", "-postgres", p.DSN}, p.Trust.Sets()...)
 	args = append(args, extra...)
 	go func() { done <- cmd.Run(ctx, args, nil, out, errb) }()
 	t.Cleanup(func() {
@@ -46,4 +65,12 @@ func startServer(t *testing.T, extra ...string) string {
 	}
 	t.Fatalf("no listening line: %s %s", out.String(), errb.String())
 	return ""
+}
+
+// startServer runs `agentmesh-server` on a loopback port over a fresh
+// Postgres schema (open registration unless extra says otherwise) and returns
+// its base URL.
+func startServer(t *testing.T, extra ...string) string {
+	t.Helper()
+	return newPGServer(t).start(t, extra...)
 }

@@ -20,7 +20,6 @@ import (
 	"github.com/ericfitz/agentmesh/internal/profile"
 	"github.com/ericfitz/agentmesh/internal/server/cmd"
 	"github.com/ericfitz/agentmesh/internal/testkit"
-	"github.com/ericfitz/agentmesh/internal/trusttest"
 )
 
 // startHumanServer runs `agentmesh-server` with prov as the issuer "corp" and
@@ -32,40 +31,12 @@ func startHumanServer(t *testing.T, prov *oidctest.Provider) string {
 		t.Fatal(err)
 	}
 	set := "issuers=" + string(issuers)
-	ctx, cancel := context.WithCancel(context.Background())
-	out, errb := &testkit.LockedBuffer{}, &testkit.LockedBuffer{}
-	done := make(chan int, 1)
-	// Made before the stop cleanup is registered, so its RemoveAll runs after
-	// the server has closed the database (Windows refuses to delete an open file).
-	db := filepath.Join(t.TempDir(), "srv.sqlite")
+	p := newPGServer(t)
 	var so, se bytes.Buffer
-	if code := cmd.RunAdmin(ctx, []string{"-sqlite", db, "-set", set, "users", "add", "-issuer", "corp", "-email", "eric@corp.example"}, nil, &so, &se); code != 0 {
+	if code := cmd.RunAdmin(context.Background(), []string{"-postgres", p.DSN, "-set", set, "users", "add", "-issuer", "corp", "-email", "eric@corp.example"}, nil, &so, &se); code != 0 {
 		t.Fatalf("users add: %d %s%s", code, so.String(), se.String())
 	}
-	go func() {
-		done <- cmd.Run(ctx, append([]string{"-listen", "127.0.0.1:0", "-sqlite", db, "-set", set}, trusttest.SQLiteSets(t, db)...), nil, out, errb)
-	}()
-	t.Cleanup(func() {
-		cancel()
-		select {
-		case <-done:
-		case <-time.After(15 * time.Second):
-			t.Error("server did not stop")
-		}
-	})
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
-		if m := listeningRE.FindStringSubmatch(out.String()); m != nil {
-			return "http://" + m[1]
-		}
-		select {
-		case code := <-done:
-			t.Fatalf("server exited %d: %s %s", code, out.String(), errb.String())
-		case <-time.After(10 * time.Millisecond):
-		}
-	}
-	t.Fatalf("no listening line: %s %s", out.String(), errb.String())
-	return ""
+	return p.start(t, "-set", set)
 }
 
 func TestOpenServerHumanSignIn(t *testing.T) {

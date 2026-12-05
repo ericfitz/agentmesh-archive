@@ -4,7 +4,7 @@
 # and docker first on PATH (each records its arguments in a calls file; the fake `go run ./tools/pkgsets
 # plan` answers from the case's recorded plan and records the paths it was given on standard input), runs
 # scripts/gate.sh there and compares the exit code, the output and the calls with
-# scripts/testdata/gate/<case>.txt. Nothing real is called: no Docker, no Go build.
+# scripts/testdata/gate/<case>.txt. Nothing real is called: no Docker, no build; the one real call is a `go run ./tools/pkgsets plan` at the start that lists the step names.
 # Prints `cases: N passed: N failed: N`; exit 1 on a failure, 2 on a usage error.
 # --record writes the expected files from the run instead of comparing (read the diff before committing).
 # State (Definition of Done D): everything lives in one temporary directory that an exit trap removes; a
@@ -61,6 +61,7 @@ run)
 	;;
 env) echo "${FAKE_GOHOSTOS:-darwin}" ;;
 list)
+	[ -z "${FAKE_GOLIST_FAIL:-}" ] || { echo "go list: boom" >&2; exit 1; }
 	for a in "$@"; do
 		case "$a" in
 		github.com/*) if grep -Fxq "$a" "$FAKE_TESTPKGS"; then echo "$a"; fi ;;
@@ -157,7 +158,7 @@ mkrepo() { # DIR
 printf 'container: %s\n' "$*" >>"$CALLS"
 for a in "$@"; do
 	case "$a" in
-	github.com/*) printf 'ok  \t%s\t0.01s\n' "$a" ;;
+	github.com/*) [ "$a" = "${FAKE_CONTAINER_OMIT:-}" ] || printf 'ok  \t%s\t0.01s\n' "$a" ;;
 	esac
 done
 exit "${FAKE_CONTAINER_EXIT:-0}"
@@ -296,6 +297,55 @@ case_tests-ran-nothing() {
 	echo "$NATIVE_A" >"$TESTPKGS"
 }
 
+case_tests-fail-native() {
+	echo '// x' >>internal/client/client.go
+	echo '// x' >>internal/core/access/decide.go
+	export FAKE_GOTEST_EXIT=1
+	mkplan "$PLAN" tests
+	printf 'native %s code\nlinux %s code\n' "$NATIVE_A" "$LINUX_A" >>"$PLAN"
+	printf '%s\n%s\n' "$NATIVE_A" "$LINUX_A" >"$TESTPKGS"
+}
+
+case_tests-fail-container() {
+	echo '// x' >>internal/core/access/decide.go
+	export FAKE_CONTAINER_EXIT=1
+	mkplan "$PLAN" tests
+	printf 'linux %s code\n' "$LINUX_A" >>"$PLAN"
+	echo "$LINUX_A" >"$TESTPKGS"
+}
+
+case_tests-missing-ok-container() {
+	echo '// x' >>internal/core/access/decide.go
+	export FAKE_CONTAINER_OMIT="$LINUX_B"
+	mkplan "$PLAN" tests
+	printf 'linux %s code\nlinux %s code\n' "$LINUX_A" "$LINUX_B" >>"$PLAN"
+	printf '%s\n%s\n' "$LINUX_A" "$LINUX_B" >"$TESTPKGS"
+}
+
+case_tests-go-list-fails() {
+	echo '// x' >>internal/client/client.go
+	export FAKE_GOLIST_FAIL=1
+	mkplan "$PLAN" tests
+	printf 'native %s code\n' "$NATIVE_A" >>"$PLAN"
+	echo "$NATIVE_A" >"$TESTPKGS"
+}
+
+case_plan-empty() {
+	echo more >>docs/a.md
+	: >"$PLAN"
+}
+
+case_plan-unknown-kind() {
+	echo more >>docs/a.md
+	mkplan "$PLAN"
+	printf 'bogus %s\n' "$NATIVE_A" >>"$PLAN"
+}
+
+case_base-starts-with-dash() {
+	echo more >>docs/a.md
+	ARGS=(--base --all)
+}
+
 case_docker-missing-for-linux-list() {
 	echo '// x' >>internal/core/access/decide.go
 	export AGENTMESH_DOCKER=docker-is-not-installed
@@ -349,7 +399,7 @@ case_tag-not-in-table() {
 	printf 'internal/deploy deploye2e darwin\n' >"$W/tagged"
 }
 
-CASES="nothing-changed docs-only docs-ops-only client-change server-change both-lists linux-host-union untracked-go-file staged-only base-override base-not-a-commit no-merge-base uncovered-path plan-fails tests-selected-but-empty tests-ran-nothing docker-missing-for-linux-list step-fails-fast skipped-step-format old-makefile-reaches-plan list-runs-nothing stream-copies-output tag-not-in-table"
+CASES="nothing-changed docs-only docs-ops-only client-change server-change both-lists linux-host-union untracked-go-file staged-only base-override base-not-a-commit no-merge-base uncovered-path plan-fails tests-selected-but-empty tests-ran-nothing tests-fail-native tests-fail-container tests-missing-ok-container tests-go-list-fails plan-empty plan-unknown-kind base-starts-with-dash docker-missing-for-linux-list step-fails-fast skipped-step-format old-makefile-reaches-plan list-runs-nothing stream-copies-output tag-not-in-table"
 
 # ---- the runner
 

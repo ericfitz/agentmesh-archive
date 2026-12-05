@@ -1,0 +1,9 @@
+exit 1
+--- output
+check: the plan has a line of an unknown kind: bogus github.com/ericfitz/agentmesh/internal/client
+check: FAILED plan
+--- calls
+go run ./tools/pkgsets plan -gate check -old-makefile <old-makefile>
+  stdin: docs/a.md
+  old Makefile: base makefile|
+--- log directory: absent

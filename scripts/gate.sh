@@ -18,8 +18,10 @@
 # `ok` line for a named package that has test files.
 #
 # A step's output goes to <state dir>/logs/gate/<pid>/<step>.log only; --stream (VERBOSE=1 in make) also
-# copies it to standard output as it comes. A failed step prints that path and the last 20 lines of the
-# log and ends the run. A pass removes the log directory.
+# copies it to standard output as it comes (tee). A failed step prints that path and the last 20 lines of the
+# log and ends the run. A pass removes the log directory; a failed
+# run's directory is kept (nothing prunes it: delete old <pid> directories by hand), and a reused process id's
+# stale logs are cleared when the first step starts.
 #
 # Exit codes: 0 every selected step passed (or --list); 1 a step failed, a path is covered by no row, the
 # plan could not be computed, or nothing changed; 2 usage, BASE is not a commit, or there is no merge-base.
@@ -72,6 +74,12 @@ done
 
 # ---- the base and the change
 
+case "$BASE_ARG" in
+-*)
+	echo "check: BASE=$BASE_ARG is not a commit (a revision cannot start with -)" >&2
+	exit 2
+	;;
+esac
 if [ -n "$BASE_ARG" ]; then
 	BASE=$(git rev-parse --verify --quiet "$BASE_ARG^{commit}") || {
 		echo "check: BASE=$BASE_ARG is not a commit" >&2
@@ -90,10 +98,15 @@ LOGDIR=
 cleanup() { rm -rf "$WORK"; }
 trap cleanup EXIT
 
-{
-	git -c core.quotepath=off diff --no-renames --name-only "$BASE"
-	git -c core.quotepath=off ls-files -o --exclude-standard
-} | sort -u | sed '/^$/d' >"$WORK/paths"
+git -c core.quotepath=off diff --no-renames --name-only "$BASE" >"$WORK/diff.paths" || {
+	echo "check: git diff against $SHORT failed" >&2
+	exit 2
+}
+git -c core.quotepath=off ls-files -o --exclude-standard >"$WORK/untracked.paths" || {
+	echo "check: git ls-files -o failed" >&2
+	exit 2
+}
+sort -u "$WORK/diff.paths" "$WORK/untracked.paths" | sed '/^$/d' >"$WORK/paths"
 NPATHS=$(wc -l <"$WORK/paths" | tr -d ' ')
 if [ "$NPATHS" -eq 0 ]; then
 	echo "check: nothing changed between $SHORT and the working tree (name a base: make check BASE=<rev>)"
@@ -130,7 +143,9 @@ LINUX=()
 STEPS=()
 while IFS= read -r l; do
 	case "$l" in
+	"") ;;
 	run\ * | skip\ *) STEPS+=("$l") ;;
+	suite\ *) ;;
 	native\ *)
 		read -r _ pkg _ <<<"$l"
 		NATIVE+=("$pkg")
@@ -139,8 +154,18 @@ while IFS= read -r l; do
 		read -r _ pkg _ <<<"$l"
 		LINUX+=("$pkg")
 		;;
+	*)
+		echo "check: the plan has a line of an unknown kind: $l"
+		echo "check: FAILED plan"
+		exit 1
+		;;
 	esac
 done <"$WORK/plan"
+if [ "${#STEPS[@]}" -eq 0 ]; then
+	echo "check: the plan holds no step (an empty plan is a failure, not a pass)"
+	echo "check: FAILED plan"
+	exit 1
+fi
 
 SUMMARY_TESTS="tests: ${#NATIVE[@]} native, ${#LINUX[@]} linux packages"
 
@@ -222,9 +247,9 @@ need_ok() {
 run_capture() {
 	local out=$1 rc=0
 	shift
-	"$@" >"$out" 2>&1 || rc=$?
-	cat "$out"
-	return $rc
+	"$@" 2>&1 | tee "$out"
+	rc=${PIPESTATUS[0]}
+	return "$rc"
 }
 
 step_tests() {
@@ -268,6 +293,7 @@ run_step() {
 	shift
 	if [ -z "$LOGDIR" ]; then
 		LOGDIR="$(devstate_dir)/logs/gate/$$"
+		rm -rf "$LOGDIR"
 		mkdir -p "$LOGDIR"
 	fi
 	log="$LOGDIR/$name.log"
@@ -316,7 +342,7 @@ for l in "${STEPS[@]}"; do
 		echo "check: $name FAILED"
 		if [ -n "$LOGDIR" ]; then
 			echo "check: log: $LOGDIR/$name.log (last 20 lines)"
-			tail -n 20 "$LOGDIR/$name.log"
+			if [ -f "$LOGDIR/$name.log" ]; then tail -n 20 "$LOGDIR/$name.log"; fi
 		fi
 		echo "check: FAILED $name"
 		exit 1

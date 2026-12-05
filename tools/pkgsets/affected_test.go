@@ -345,7 +345,9 @@ func TestAffectedTaggedOnlyFile(t *testing.T) {
 		{dir: "internal/zsrv", server: true},
 	}}
 	_, got, _ := runAffected(t, w.fake("darwin"), "internal/tagged/x_sometag.go")
-	want(t, got, "linux "+module+"/internal/tagged code")
+	// A package whose every file is tagged is in neither the native nor the Linux list (a plain go vet, lint or test
+	// cannot name it); the tagged list keeps it selected for the vet-tagged row.
+	want(t, got, "tagged "+module+"/internal/tagged code")
 }
 
 func TestAffectedListFailure(t *testing.T) {

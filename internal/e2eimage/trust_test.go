@@ -1,104 +1,79 @@
-//go:build !windows
+//go:build e2eimage
 
-package e2e_test
+package e2eimage_test
 
 // The certificate hierarchy end to end (ADR 0019 section 7), through the built
-// binary and servers of their own: first contact and a changed root, and a
-// forced renewal followed by a list in one home, and a one-shot history after a
-// revocation. They are not part of the section 2.4 sequence, so its pinned
-// counts do not move.
+// client binary and deployments of their own: first contact and a changed root,
+// a forced renewal followed by a list in one home, and a one-shot history after
+// a revocation. They are not part of the section 2.4 sequence, so its pinned
+// counts do not move. Each test starts its own deployment (e2e-<pid>-t<n>) on
+// a loopback address, so registration is open, and removes it when it ends.
 
 import (
 	"encoding/json"
 	"fmt"
-	"net"
 	"net/http"
 	"path/filepath"
 	"regexp"
 	"strings"
-	"syscall"
 	"testing"
-	"time"
 
 	"github.com/ericfitz/agentmesh/internal/e2ekit"
-
-	"github.com/ericfitz/agentmesh/internal/pgtest"
 )
 
-// trustServer is a server over its own Postgres schema and root, listening on a
-// loopback address (so registration is open).
-type trustServer struct {
-	url  string
-	dsn  string
-	home string
-	p    *proc
-}
+// trustHuman is the human of the deployments that need one.
+const trustHuman = "trust-admin@e2e.test"
 
-// freePort returns a loopback port nothing listens on now.
-func freePort(t *testing.T) string {
+// startTrust starts a deployment of its own on port (0: a free one) under a
+// directory of t and removes it when t ends. human names the Dex human ("": none).
+func startTrust(t *testing.T, port int, human string) *deployment {
 	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
+	d, err := newDeployment(t.TempDir(), nextSuffix(), human)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = l.Close() }()
-	_, port, err := net.SplitHostPort(l.Addr().String())
-	if err != nil {
-		t.Fatal(err)
+	if port != 0 {
+		d.port = port
 	}
-	return port
-}
-
-// startTrustServer builds a CA with the binary's own commands (bootstrapCA),
-// starts `agentmesh-server` on 127.0.0.1:port and waits for its listening line.
-func startTrustServer(t *testing.T, port string, extraSets ...string) *trustServer {
-	t.Helper()
-	dir := t.TempDir()
-	s := &trustServer{dsn: pgtest.DSN(t), home: filepath.Join(dir, "home"), url: "http://127.0.0.1:" + port}
-	sets, err := bootstrapCA(s.home, filepath.Join(dir, "trust"), s.dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	args := append([]string{"-listen", "127.0.0.1:" + port, "-set", "maintenance_interval_seconds=3600"}, sets...)
-	args = append(args, extraSets...)
-	s.p = e2ekit.StartProcEnv(t, serverBin, s.home, dsnEnv(s.dsn), args...)
-	deadline := time.Now().Add(30 * time.Second)
-	for !listeningRE.MatchString(s.p.Out.String()) {
-		if code, done := s.p.Exited(20 * time.Millisecond); done {
-			t.Fatalf("the server exited %d before listening: %s", code, s.p.Errb.String())
+	t.Cleanup(func() {
+		if err := d.purge(); err != nil {
+			t.Errorf("purge: %v", err)
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("no listening line within 30 s: %s", s.p.Errb.String())
-		}
+	})
+	if err := d.up("-set", "maintenance_interval_seconds=3600"); err != nil {
+		t.Fatal(err)
 	}
-	return s
+	return d
 }
 
-func (s *trustServer) stop(t *testing.T) {
-	t.Helper()
-	s.p.Signal(syscall.SIGTERM)
-	if code, ok := s.p.Exited(30 * time.Second); !ok || code != 0 {
-		t.Fatalf("the server did not stop cleanly: exit %d, stopped %v, stderr %s", code, ok, s.p.Errb.String())
-	}
+// trustHumanFx is d's human as a provider; its server is d itself (no proxy).
+func trustHumanFx(d *deployment) *e2ekit.HumanFx {
+	h := e2ekit.NewMintedHumanFx(trustHuman, d.mintHuman)
+	h.URL = d.url
+	return h
 }
 
 var pinRE = regexp.MustCompile(`pinned root (\S+), installation (\S+), for profile lab \((\S+)\)`)
 
 // TestFirstContactEndToEnd: register on a fresh home prints what it pinned on
-// standard error; the same profile against a server of another root is refused
-// (exit 2, both thumbprints, -accept-new-root) before anything is registered; and
-// register -accept-new-root replaces the pin and says so.
+// standard error; the same profile against a deployment of another root (the
+// same name and address, removed and started again) is refused (exit 2, both
+// thumbprints, -accept-new-root) before anything is registered; and register
+// -accept-new-root replaces the pin and says so.
 func TestFirstContactEndToEnd(t *testing.T) {
 	home := filepath.Join(t.TempDir(), "home")
-	port := freePort(t)
-	a := startTrustServer(t, port)
+	port, err := freePort()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := startTrust(t, port, "")
 
-	r := run(home, "register", "-profile", "lab", "-identity", "pin-pat", "-server", a.url)
+	r := run(home, "register", "-profile", "lab", "-identity", "pin-pat", "-server", d.url())
 	if r.Code != 0 {
 		t.Fatalf("first contact: exit %d, stdout %q, stderr %q", r.Code, r.Stdout, r.Stderr)
 	}
 	m := pinRE.FindStringSubmatch(r.Stderr)
-	if m == nil || m[2] != "e2e-installation" || m[3] != a.url {
+	if m == nil || m[2] != "deploy-"+d.name || m[3] != d.url() {
 		t.Fatalf("stderr %q does not say what was pinned", r.Stderr)
 	}
 	thumbA := m[1]
@@ -109,11 +84,15 @@ func TestFirstContactEndToEnd(t *testing.T) {
 	if r2 := run(home, "login", "-profile", "lab", "-identity", "pin-pat"); r2.Code != 0 || strings.Contains(r2.Stderr, "pinned root") {
 		t.Fatalf("login on the pinned root: exit %d, stderr %q", r2.Code, r2.Stderr)
 	}
-	a.stop(t)
 
-	// Another server, another root, the same address.
-	b := startTrustServer(t, port)
-	r = run(home, "register", "-profile", "lab", "-identity", "pin-pat", "-server", b.url)
+	// Another root, the same name (so the same installation) and the same address: purged, then started again.
+	if err := d.purge(); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.up("-set", "maintenance_interval_seconds=3600"); err != nil {
+		t.Fatal(err)
+	}
+	r = run(home, "register", "-profile", "lab", "-identity", "pin-pat", "-server", d.url())
 	if r.Code != 2 || r.Stdout != "" || !strings.Contains(r.Stderr, thumbA) || !strings.Contains(r.Stderr, "-accept-new-root") {
 		t.Fatalf("a changed root: exit %d, stdout %q, stderr %q, want exit 2 naming %s and -accept-new-root", r.Code, r.Stdout, r.Stderr, thumbA)
 	}
@@ -126,7 +105,7 @@ func TestFirstContactEndToEnd(t *testing.T) {
 		t.Fatalf("the identity is known to the second server before -accept-new-root: stdout %q", got.Stdout)
 	}
 
-	r = run(home, "register", "-profile", "lab", "-identity", "pin-pat", "-server", b.url, "-accept-new-root")
+	r = run(home, "register", "-profile", "lab", "-identity", "pin-pat", "-server", d.url(), "-accept-new-root")
 	if r.Code != 0 || !strings.Contains(r.Stderr, "replaced pinned root "+thumbA+", ") || !strings.Contains(r.Stderr, ", with root ") {
 		t.Fatalf("-accept-new-root: exit %d, stdout %q, stderr %q", r.Code, r.Stdout, r.Stderr)
 	}
@@ -139,20 +118,16 @@ func TestFirstContactEndToEnd(t *testing.T) {
 // own former leaf, so the bearer the home cached is signed by a leaf that is now
 // revoked; the list that follows in the same home must still succeed (after the
 // agent's one refresh) and show the leaf the rotation made current. The
-// rotation is a human administrator's (ADR 0019 Decision 28), made over HTTP:
-// the binary cannot take the test browser hook (the CLI sign-in is
-// TestRotateSignsIn in internal/cli).
+// rotation is a human administrator's (ADR 0019 Decision 28), made over HTTP
+// with a bearer from the deployment's Dex: the binary cannot take the test
+// browser hook (the CLI sign-in is TestRotateSignsIn in internal/cli).
 func TestRotateThenList(t *testing.T) {
 	home := filepath.Join(t.TempDir(), "home")
-	h := e2ekit.NewHumanFx()
-	t.Cleanup(h.Close)
-	s := startTrustServer(t, freePort(t), "-set", h.Issuers)
-	h.URL = func() string { return s.url }
-	if err := h.Seed(func(args ...string) result { return runServer(s.dsn, s.home, append([]string{"admin"}, args...)...) }); err != nil {
-		t.Fatal(err)
-	}
-	mustRun(t, home, "register", "-profile", "lab", "-identity", "rot-admin", "-server", s.url)
-	mustRunServer(t, s.dsn, s.home, "admin", "admins", "add", "-identity", "rot-admin")
+	d := startTrust(t, 0, trustHuman)
+	h := trustHumanFx(d)
+	d.mustAdmin(t, "admins", "add", "-identity", trustHuman)
+	mustRun(t, home, "register", "-profile", "lab", "-identity", "rot-admin", "-server", d.url())
+	d.mustAdmin(t, "admins", "add", "-identity", "rot-admin")
 	mustRun(t, home, "login", "-profile", "lab", "-identity", "rot-admin")
 
 	type key struct {
@@ -165,7 +140,7 @@ func TestRotateThenList(t *testing.T) {
 			Thumbprint string `json:"thumbprint"`
 		} `json:"revoked"`
 	}
-	status, body := authedCall(t, s.url, h.HumanBearer(t, h.HumanAdmin), http.MethodPost, "/v1/admin/signing-keys/rotate", "")
+	status, body := authedCall(t, d.url(), h.HumanBearer(t, h.HumanAdmin), http.MethodPost, "/v1/admin/signing-keys/rotate", "")
 	raw, err := json.Marshal(body)
 	if err != nil || status != http.StatusOK {
 		t.Fatalf("rotate: %d %v (%v)", status, body, err)
@@ -201,21 +176,17 @@ func TestRotateThenList(t *testing.T) {
 // from that directory prints the message under dropped with revoked and none of
 // its content.
 func TestOneShotHistoryAfterRevocation(t *testing.T) {
-	h := e2ekit.NewHumanFx()
-	t.Cleanup(h.Close)
-	s := startTrustServer(t, freePort(t), "-set", h.Issuers)
-	h.URL = func() string { return s.url }
-	if err := h.Seed(func(args ...string) result { return runServer(s.dsn, s.home, append([]string{"admin"}, args...)...) }); err != nil {
-		t.Fatal(err)
-	}
+	d := startTrust(t, 0, trustHuman)
+	h := trustHumanFx(d)
+	d.mustAdmin(t, "admins", "add", "-identity", trustHuman)
 	homes := [2]string{filepath.Join(t.TempDir(), "home-1"), filepath.Join(t.TempDir(), "home-2")}
 	for i, home := range homes {
 		id := fmt.Sprintf("reader-%d", i+1)
-		mustRun(t, home, "register", "-profile", "lab", "-identity", id, "-server", s.url)
-		mustRunServer(t, s.dsn, s.home, "admin", "admins", "add", "-identity", id)
+		mustRun(t, home, "register", "-profile", "lab", "-identity", id, "-server", d.url())
+		d.mustAdmin(t, "admins", "add", "-identity", id)
 	}
 	bearer := h.HumanBearer(t, h.HumanAdmin)
-	if status, body := authedCall(t, s.url, bearer, http.MethodPost, "/v1/channels", `{"name":"human-room"}`); status != http.StatusCreated {
+	if status, body := authedCall(t, d.url(), bearer, http.MethodPost, "/v1/channels", `{"name":"human-room"}`); status != http.StatusCreated {
 		t.Fatalf("create channel: %d %v", status, body)
 	}
 	const secret = "a human message the second directory must not show"
@@ -239,7 +210,7 @@ func TestOneShotHistoryAfterRevocation(t *testing.T) {
 	}
 
 	// A forced renewal the second directory has not seen.
-	if status, body := authedCall(t, s.url, h.HumanBearer(t, h.HumanAdmin), http.MethodPost, "/v1/admin/signing-keys/rotate", ""); status != http.StatusOK {
+	if status, body := authedCall(t, d.url(), h.HumanBearer(t, h.HumanAdmin), http.MethodPost, "/v1/admin/signing-keys/rotate", ""); status != http.StatusOK {
 		t.Fatalf("rotate: %d %v", status, body)
 	}
 

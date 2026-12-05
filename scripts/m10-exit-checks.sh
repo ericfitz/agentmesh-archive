@@ -2,7 +2,7 @@
 # Milestone 10 exit evidence: the MCP-only binary (issue #12).
 #   usage: m10-exit-checks.sh <e2e.log>     the TestMCPOnly counts, then --deps-only
 #          m10-exit-checks.sh --deps-only   dependency rules alone (Docker-free)
-# <e2e.log> is a `go test -count=1 -v ./internal/e2e/` log. It must exist and be
+# <e2e.log> is the -v log of `make e2e-image` (`go test -tags e2eimage -count=1 -v ./internal/e2eimage/`). It must exist and be
 # non-empty (exit 2 naming the path). The script prints
 #   mcponly=<n>  the nine leaves with a `--- PASS: TestMCPOnly/<name> (` line,
 #                each name counted once
@@ -56,11 +56,11 @@ ALLOWED_MODULES=(
 
 usage() { echo "usage: $0 <e2e.log> | --deps-only" >&2; }
 
-# The leaf names of internal/e2e's TestHelpExamples, one per help text with an
+# The leaf names of internal/e2eimage's TestHelpExamples, one per help text with an
 # example (scripts/check-gates-selftest.sh block 33 keeps the same list).
 HELP_LEAVES=(overview connect register configure verify troubleshoot)
 
-# The leaf names of internal/e2e's TestMCPOnly (scripts/check-gates-selftest.sh
+# The leaf names of internal/e2eimage's TestMCPOnly (scripts/check-gates-selftest.sh
 # block 33 keeps the same list).
 LEAVES=(1-check-reach 2-register-from-token-file 3-register-again 4-check-identity 5-config 6-serve-stdio 7-register-without-token 8-check-unregistered-key 9-local-profile-refused)
 
@@ -88,7 +88,7 @@ if [ "$1" != "--deps-only" ]; then
 	done
 	fail="$(grep -c -E '^[[:space:]]*--- FAIL' "$log" || true)"
 	pkg_ok=0
-	if grep -qE '^ok[[:space:]]+github\.com/ericfitz/agentmesh/internal/e2e([[:space:]]|$)' "$log" && ! grep -qE '^FAIL([[:space:]]|$)' "$log"; then
+	if grep -qE '^ok[[:space:]]+github\.com/ericfitz/agentmesh/internal/e2eimage([[:space:]]|$)' "$log" && ! grep -qE '^FAIL([[:space:]]|$)' "$log"; then
 		pkg_ok=1
 	fi
 	echo "mcponly=$mcponly"

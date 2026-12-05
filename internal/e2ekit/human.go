@@ -20,7 +20,10 @@ import (
 // provider starts in TestMain, where there is no *testing.T, so mainTB stands
 // in for it.
 type HumanFx struct {
-	Prov       *oidctest.Provider
+	Prov *oidctest.Provider
+	// Mint, when set, replaces the fake provider: it returns a provider access
+	// token for email (the image suite's deployment has its own Dex).
+	Mint       func(t testing.TB, email string) string
 	Issuers    string // the value of the issuers setting
 	HumanAdmin string // the email on the admins and users lists
 	URL        func() string
@@ -56,9 +59,19 @@ func (h *HumanFx) Seed(admin func(args ...string) Result) error {
 	return nil
 }
 
+// NewMintedHumanFx is a HumanFx whose provider tokens come from mint (a sign-in
+// to the deployment's own provider) and whose administrator is admin. It has no
+// fake provider and no issuers setting: the server already trusts the provider.
+func NewMintedHumanFx(admin string, mint func(t testing.TB, email string) string) *HumanFx {
+	return &HumanFx{Mint: mint, HumanAdmin: admin, tb: &mainTB{}}
+}
+
 // ProviderToken is a provider access token for email.
 func (h *HumanFx) ProviderToken(t testing.TB, email string) string {
 	t.Helper()
+	if h.Mint != nil {
+		return h.Mint(t, email)
+	}
 	return h.Prov.Mint(map[string]any{"email": email, "sub": "sub-" + email})
 }
 

@@ -1,4 +1,4 @@
-.PHONY: build build-mcponly build-server build-deploy build-all vet fmt-check lint test test-linux test-server test-conformance test-race tidy-check generate generate-check check-gates deploy-e2e check-gates-selftest platform-check verify docker-image docker-smoke vet-cross release-check release-lint release-install-check vet-tags spec-lint cats-run cats-selftest pen-check pen-selftest windows-test windows-test-selftest verify-linux verify-linux-selftest hooks-check pre-push-selftest check-gates-signal-selftest pre-push-checks anchors-check check-gates-anchors-selftest check vet-tagged gate-selftest
+.PHONY: build build-mcponly build-server build-deploy build-all vet fmt-check lint test test-linux test-server test-conformance test-race tidy-check generate generate-check check-gates deploy-e2e e2e-image check-gates-selftest platform-check verify docker-image docker-smoke vet-cross release-check release-lint release-install-check vet-tags spec-lint cats-run cats-selftest pen-check pen-selftest windows-test windows-test-selftest verify-linux verify-linux-selftest hooks-check pre-push-selftest check-gates-signal-selftest pre-push-checks anchors-check check-gates-anchors-selftest check vet-tagged gate-selftest
 export CGO_ENABLED=0
 
 # The packages that build and test on this host (every package on Linux; elsewhere those whose tests link no
@@ -60,6 +60,10 @@ deploy-e2e: ## agentmesh-deploy against real Docker: builds agentmesh-server:loc
 	$(MAKE) docker-image
 	go vet -tags deploye2e ./internal/deploy/
 	go test -tags deploye2e -count=1 -timeout 30m -run '^TestDeployEndToEnd$$' -v ./internal/deploy/
+e2e-image: ## The black-box suite (internal/e2eimage): the client binaries against the image agentmesh-deploy starts (RUN=regexp narrows it; the release preflight runs it, not verify or the pre-push hook; needs Docker and the pinned Postgres and Dex images; minutes)
+	$(MAKE) docker-image
+	go vet -tags e2eimage ./internal/e2eimage/
+	go test -tags e2eimage -count=1 -timeout 30m -v $(if $(RUN),-run '$(RUN)') ./internal/e2eimage/
 docker-image: ## Build the agentmesh-server:local Docker image (not part of verify)
 	docker build -t agentmesh-server:local .
 docker-smoke: ## Build the image and smoke-test it with Docker (not part of verify; a dispatch-only ci.yml job)

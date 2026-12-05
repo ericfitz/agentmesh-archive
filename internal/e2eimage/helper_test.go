@@ -1,6 +1,6 @@
-//go:build !windows
+//go:build e2eimage
 
-package e2e_test
+package e2eimage_test
 
 import (
 	"io"
@@ -12,9 +12,6 @@ import (
 
 	"github.com/ericfitz/agentmesh/internal/e2ekit"
 )
-
-// helperEnv marks the child process of startHelper.
-const helperEnv = "AGENTMESH_E2E_HELPER"
 
 // TestHelperHarness is not a test of its own: it is the harness process of the
 // harness-gone cells. startHelper runs the test binary with

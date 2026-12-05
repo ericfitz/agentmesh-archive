@@ -692,6 +692,7 @@ preflight() {
     preflight_step tagged-tests go -C "$SRC" test -tags awskms,gcpkms,azurekms,hashivault ./internal/server/cmd/ ./internal/keyprovider/...
     preflight_step pen-check make -C "$SRC" pen-check
     preflight_step docker-smoke make -C "$SRC" docker-smoke
+    preflight_step e2e-image make -C "$SRC" e2e-image
     preflight_step m9-exit-checks bash "$SRC/scripts/m9-exit-checks.sh"
     devstate_record_pass release-preflight "$commit"
 }

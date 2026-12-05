@@ -36,7 +36,6 @@ type wfRunner struct {
 	r        *arazzotest.Runner
 	audience string
 	prefix   string // "" or "slack:"
-	ran      map[string]bool
 }
 
 // run runs one workflow as a subtest named name; a failure ends the sequence,
@@ -44,10 +43,6 @@ type wfRunner struct {
 func (w *wfRunner) run(t *testing.T, name, id string, in map[string]any) map[string]any {
 	t.Helper()
 	var out map[string]any
-	if w.ran == nil {
-		w.ran = map[string]bool{}
-	}
-	w.ran[id] = true
 	ok := t.Run(w.prefix+name, func(t *testing.T) {
 		res, err := w.r.Run(context.Background(), id, in)
 		if err != nil {
@@ -285,8 +280,10 @@ func Workflows() []Workflow {
 }
 
 // RunWorkflows runs ws against targets (a name, "image" or "seam", to a
-// server) as the subtests of t, in order, and fails when a workflow of
-// api/arazzo.yaml is in neither ws nor run.
+// server) as the subtests of t, in order. A workflow runs on each of its
+// targets the caller supplies; the others are another package's (the
+// coverage of the document by Workflows is TestWorkflowsCoverage). It logs
+// "workflows: N distinct" for the exit sums.
 func RunWorkflows(t *testing.T, ws []Workflow, targets map[string]*Target) {
 	t.Helper()
 	root, err := RepoRoot()
@@ -305,22 +302,20 @@ func RunWorkflows(t *testing.T, ws []Workflow, targets map[string]*Target) {
 		}
 		c.runners[name] = w
 	}
+	ran, distinct := 0, 0
 	for _, wf := range ws {
+		onTarget := false
 		for _, name := range wf.Targets {
 			if targets[name] == nil {
-				t.Fatalf("workflow %s names target %q, which the caller did not supply", wf.ID, name)
+				continue // another package's target
 			}
 			wf.run(c, name)
+			ran++
+			onTarget = true
+		}
+		if onTarget {
+			distinct++
 		}
 	}
-	// Every workflow of the document ran against some target.
-	for _, wf := range doc.Workflows {
-		ran := false
-		for _, w := range c.runners {
-			ran = ran || w.ran[wf.ID]
-		}
-		if !ran {
-			t.Errorf("workflow %s of api/arazzo.yaml was run against no target", wf.ID)
-		}
-	}
+	t.Logf("workflows: %d distinct, %d runs", distinct, ran)
 }

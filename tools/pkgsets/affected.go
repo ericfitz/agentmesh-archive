@@ -11,6 +11,7 @@ import (
 // them still has a package. scripts/vet-tagged.sh (plan 3 Task 2.3) reads the same table.
 var taggedTests = map[string]string{
 	"internal/deploy":     "deploye2e",
+	"internal/e2eimage":   "e2eimage",
 	"internal/server/cmd": serverTags,
 }
 
@@ -227,6 +228,14 @@ func affectedSet(ls lister, host string, paths []string) ([]string, map[string]b
 		}
 		// linux: the package is server-only, its Linux test files differ from the host's, or it is not native on the
 		// host (its tests link server-only code on every system, as internal/e2e's do): only the container runs it.
+		// tagged: every file of the package builds only with a tag of taggedTests (the image suite), so no plain
+		// go vet, golangci-lint or go test can name it; make vet-tagged compiles it with its tag.
+		if _, plain := testFiles["linux"][pkg]; !plain {
+			if _, plain = testFiles[host][pkg]; !plain {
+				out = append(out, fmt.Sprintf("tagged %s %s", pkg, how))
+				return
+			}
+		}
 		differs := testFiles["linux"][pkg] != testFiles[host][pkg]
 		if onlySet[pkg] || differs || !natSet[pkg] {
 			out = append(out, fmt.Sprintf("linux %s %s", pkg, how))

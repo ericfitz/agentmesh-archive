@@ -2,7 +2,7 @@
 # Milestone 6 exit evidence.
 #   usage: m6-exit-checks.sh <e2e.log>     counts, word check, import rule
 #          m6-exit-checks.sh --deps-only   import rule alone (Docker-free)
-# <e2e.log> is a `go test -count=1 -v ./internal/e2e/` log. It must exist and be
+# <e2e.log> is the -v log of `make e2e-image` (`go test -tags e2eimage -count=1 -v ./internal/e2eimage/`). It must exist and be
 # non-empty (exit 2 naming the path). The script prints
 #   sequence=<n>   the expected steps with a leaf `--- PASS: TestSection24Sequence/<step>` line
 #   exitcodes=<n>  the expected cells with a leaf `--- PASS: TestExitCodeTable/<cell>` line
@@ -49,7 +49,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MOD=github.com/ericfitz/agentmesh
 WANT_SEQUENCE=16
 WANT_EXITCODES=11
-# The names of internal/e2e's TestSection24Sequence steps and TestExitCodeTable
+# The names of internal/e2eimage's TestSection24Sequence steps and TestExitCodeTable
 # cells (scripts/check-gates-selftest.sh keeps the same lists).
 STEPS=(0-server 1-register 2-token 3-open-session 4-watch 5-send-from-another-identity 6-wake 7-receive 8-ack 9-stale-bearer-refreshes 10-mcp-over-stdio 11-stop-hook 12-watch-ends-only-by-signal 13-human-message-verified 14-tampered-human-row-dropped 15-rewound-human-message-silent)
 CELLS=(wait-0-woke wait-1-timeout wait-2-error wait-3-replaced wait-3-signal wait-4-harness-gone watch-2-error watch-3-replaced watch-3-signal watch-4-harness-gone watch-never-0-or-1)
@@ -119,7 +119,7 @@ sequence="$(passed TestSection24Sequence "${STEPS[@]}")"
 exitcodes="$(passed TestExitCodeTable "${CELLS[@]}")"
 fail="$(grep -c -E '^[[:space:]]*--- FAIL' "$log" || true)"
 pkg_ok=0
-if grep -qE '^ok[[:space:]]+github\.com/ericfitz/agentmesh/internal/e2e([[:space:]]|$)' "$log" && ! grep -qE '^FAIL([[:space:]]|$)' "$log"; then
+if grep -qE '^ok[[:space:]]+github\.com/ericfitz/agentmesh/internal/e2eimage([[:space:]]|$)' "$log" && ! grep -qE '^FAIL([[:space:]]|$)' "$log"; then
 	pkg_ok=1
 fi
 echo "sequence=$sequence"

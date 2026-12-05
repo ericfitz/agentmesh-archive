@@ -1,6 +1,6 @@
-//go:build !windows
+//go:build e2eimage
 
-package e2e_test
+package e2eimage_test
 
 import (
 	"bytes"
@@ -45,7 +45,7 @@ func runOnly(home string, args ...string) result {
 
 func newEnrollmentToken(t *testing.T) string {
 	t.Helper()
-	r := runServer(fx.dsn, fx.homeA, "admin", "enrollment", "create")
+	r := fx.dep.admin("enrollment", "create")
 	m := e2ekit.TokenFrom(r.Stdout)
 	if r.Code != 0 || m == "" {
 		t.Fatalf("enrollment create: exit %d, stdout %q, stderr %q", r.Code, r.Stdout, r.Stderr)

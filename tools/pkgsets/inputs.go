@@ -66,9 +66,9 @@ var testInputs = map[string]inputs{
 	"internal/deploy": {Paths: []string{"deploy/docker-compose.yml"}, Binaries: true},
 	// diaglog_test.go: "../x" is an invalid Kind to refuse.
 	"internal/diaglog": {None: "uses \"../x\" only as an invalid name to refuse", Files: []string{"diaglog_test.go"}},
-	// e2e_test.go runs go build for the four binaries; workflows_test.go runs the workflows of api/arazzo.yaml (loaded by
-	// e2ekit) and, through its source description, api/openapi.yaml; mcponly_test.go walks a temporary directory.
-	"internal/e2e": {Paths: []string{"api/arazzo.yaml", "api/openapi.yaml"}, Binaries: true},
+	// main_test.go runs go build for the three client binaries (tag e2eimage) and fixture_test.go loads
+	// api/openapi.yaml through e2ekit; workflows_test.go runs the workflows of api/arazzo.yaml.
+	"internal/e2eimage": {Paths: []string{"api/arazzo.yaml", "api/openapi.yaml"}, Binaries: true},
 	// spec_enum_test.go reads ../../api/openapi.yaml.
 	"internal/gen": {Paths: []string{"api/openapi.yaml"}},
 	// hashivault_test.go: ".." is an invalid mount name to refuse.

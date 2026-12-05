@@ -54,7 +54,6 @@ type exTarget struct {
 // replay is the state the rows share.
 type replay struct {
 	t         *testing.T
-	one, two  *exTarget // the image and the seam target
 	tg        *exTarget // the row's target
 	key       crypto.Signer
 	kid       string
@@ -78,7 +77,11 @@ type exRow struct {
 	op, example string
 	// Target names the row's server: "image" (the default) or "seam".
 	Target string
-	status int
+	// AlsoSeam replays an image row on the seam target too, in a package that
+	// supplies the seam only (selftest detectors run there: ADR 0030 plan
+	// ruling 27). The image keeps its own run, since later rows read its state.
+	AlsoSeam bool
+	status   int
 	// emptyOK lists JSON pointers into the answer whose array may be empty
 	// although the example's is not; each needs a reason in the row's comment.
 	emptyOK []string
@@ -300,7 +303,7 @@ func ExampleRows() []ExampleRow {
 		// answers 200 with keys_removed 0. The replay identity
 		// acme-coder-1 is never reset (it would lose its key).
 		{op: "resetCredential", status: 200},
-		{op: "createChannel", status: 201, emptyOK: []string{"/capabilities"}}, // capabilities appear only on a bridged channel
+		{op: "createChannel", status: 201, AlsoSeam: true, emptyOK: []string{"/capabilities"}}, // capabilities appear only on a bridged channel
 		{op: "listChannels", status: 200},
 		{op: "setACL", status: 204},
 		{op: "getACL", status: 200},
@@ -378,7 +381,7 @@ func ExampleRows() []ExampleRow {
 			live: with(idPath(memoryID), "/body/if_revision", func(c *replay) any { return c.revision })},
 		{op: "listMemoryRevisions", status: 200, live: idPath(memoryID)},
 		{op: "deleteMemory", status: 204, live: idPath(memoryID)},
-		{op: "createTask", status: 201,
+		{op: "createTask", status: 201, AlsoSeam: true,
 			setup: func(c *replay) {
 				c.must(http.MethodPost, "/v1/channels", map[string]any{"name": tasksChannel, "kind": "tasks"}, http.StatusCreated)
 				out := c.must(http.MethodPost, "/v1/channels/"+tasksChannel+"/tasks", map[string]any{"subject": "Tag the release candidate"}, http.StatusCreated)
@@ -423,8 +426,6 @@ func ExampleRows() []ExampleRow {
 		{op: "createBridge", Target: "seam", status: 200,
 			emptyOK: []string{"/not_invited"}, // the replay registers dana in the Slack fake, so every invite succeeds
 			setup: func(c *replay) {
-				c.registerAndLogin(c.tg, replayName)
-				c.makeAdmin(c.tg, replayName)
 				c.must(http.MethodPost, "/v1/admin/scopes", map[string]any{"name": "acme"}, http.StatusOK)
 				out := c.must(http.MethodPost, "/v1/admin/identities/by-email", map[string]any{"email": "dana@example.com"}, http.StatusOK)
 				human := memberStr(c.t, out, "identity")
@@ -880,8 +881,23 @@ func responseExample(t testing.TB, s specOp, status int) any {
 	return ex
 }
 
-// ReplayExamples replays rows against targets (a name, "image" or "seam", to
-// a server) as the subtests of t: first "coverage", then one per row.
+// rowTargets names the targets row runs on among targets: its own, and the
+// seam for an AlsoSeam row when the image is not supplied.
+func rowTargets(row exRow, targets map[string]*Target) []string {
+	var names []string
+	if targets[row.Target] != nil {
+		names = append(names, row.Target)
+	} else if row.AlsoSeam && targets["seam"] != nil {
+		names = append(names, "seam")
+	}
+	return names
+}
+
+// ReplayExamples replays the rows that target one of targets (a name, "image"
+// or "seam", to a server) as the subtests of t, one per row. The rows of
+// another package's target are skipped; the coverage of the table over the
+// document is TestExampleRowsCoverage. It logs "example rows: N" for the exit
+// sums.
 func ReplayExamples(t *testing.T, rows []ExampleRow, targets map[string]*Target) {
 	t.Helper()
 	root, err := RepoRoot()
@@ -894,53 +910,35 @@ func ReplayExamples(t *testing.T, rows []ExampleRow, targets map[string]*Target)
 	}
 	ops := specOps(doc)
 	for _, r := range rows {
-		if targets[r.Target] == nil {
-			t.Fatalf("row %s names target %q, which the caller did not supply", rowKey(r.op, r.example), r.Target)
+		if r.Target != "image" && r.Target != "seam" {
+			t.Fatalf("row %s names target %q, want image or seam", rowKey(r.op, r.example), r.Target)
 		}
-	}
-
-	if !t.Run("coverage", func(t *testing.T) {
-		have := map[string]int{}
-		for _, r := range rows {
-			have[rowKey(r.op, r.example)]++
-		}
-		want := coverageKeys(t, doc)
-		wantSet := map[string]bool{}
-		for _, k := range want {
-			wantSet[k] = true
-			if have[k] == 0 {
-				op, _, _ := strings.Cut(k, "/")
-				t.Errorf("no row for %s (operation %s)", k, op)
-			}
-		}
-		var extra []string
-		for k, n := range have {
-			if !wantSet[k] {
-				extra = append(extra, k)
-			}
-			if n > 1 {
-				t.Errorf("%d rows for %s", n, k)
-			}
-		}
-		sort.Strings(extra)
-		for _, k := range extra {
-			t.Errorf("row %s names no operation or request example of the document", k)
-		}
-	}) {
-		t.FailNow()
 	}
 
 	byName := map[string]*exTarget{}
 	for name, tg := range targets {
 		byName[name] = &exTarget{Target: tg}
 	}
-	c := &replay{one: byName["image"], two: byName["seam"]}
+	c := &replay{}
+	ran := 0
 	for i, row := range rows {
+		names := rowTargets(row, targets)
+		if len(names) == 0 {
+			continue
+		}
+		name := names[0]
+		ran++
 		s := ops[row.op]
 		n := i + 1
 		ok := t.Run(rowKey(row.op, row.example), func(t *testing.T) {
 			c.t = t
-			c.tg = byName[row.Target]
+			c.tg = byName[name]
+			if name == "seam" && c.tg.bearer == "" {
+				// The seam target runs no register or token row: its replay
+				// identity is registered by hand, once, before its first row.
+				c.registerAndLogin(c.tg, replayName)
+				c.makeAdmin(c.tg, replayName)
+			}
 			if row.setup != nil {
 				row.setup(c)
 			}
@@ -980,4 +978,5 @@ func ReplayExamples(t *testing.T, rows []ExampleRow, targets map[string]*Target)
 			t.FailNow() // later rows depend on earlier state
 		}
 	}
+	t.Logf("example rows: %d", ran)
 }

@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ericfitz/agentmesh/internal/arazzotest"
 	"github.com/ericfitz/agentmesh/internal/respcheck"
 )
 
@@ -23,10 +24,85 @@ func TestExampleRowsTotal(t *testing.T) {
 	if len(rows) != 58 {
 		t.Fatalf("%d example rows, want 58", len(rows))
 	}
+	var also []string
 	for _, r := range rows {
 		if r.Target != "image" && r.Target != "seam" {
 			t.Errorf("row %s names target %q, want image or seam", rowKey(r.op, r.example), r.Target)
 		}
+		if r.AlsoSeam {
+			also = append(also, r.op)
+			if r.Target != "image" {
+				t.Errorf("row %s is AlsoSeam but targets %s", rowKey(r.op, r.example), r.Target)
+			}
+		}
+	}
+	// The selftest detectors (plan ruling 27) that a routine package replays on the seam.
+	if !slices.Equal(also, []string{"createChannel", "createTask"}) {
+		t.Errorf("AlsoSeam rows %v, want createChannel and createTask", also)
+	}
+}
+
+// TestExampleRowsCoverage: every request example of the document has a row and every row names one (the check
+// ReplayExamples ran as its "coverage" subtest before the image suite split off; it needs no server).
+func TestExampleRowsCoverage(t *testing.T) {
+	root, err := RepoRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := LoadSpec(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	have := map[string]int{}
+	for _, r := range ExampleRows() {
+		have[rowKey(r.op, r.example)]++
+	}
+	wantSet := map[string]bool{}
+	for _, k := range coverageKeys(t, doc) {
+		wantSet[k] = true
+		if have[k] == 0 {
+			op, _, _ := strings.Cut(k, "/")
+			t.Errorf("no row for %s (operation %s)", k, op)
+		}
+	}
+	var extra []string
+	for k, n := range have {
+		if !wantSet[k] {
+			extra = append(extra, k)
+		}
+		if n > 1 {
+			t.Errorf("%d rows for %s", n, k)
+		}
+	}
+	slices.Sort(extra)
+	for _, k := range extra {
+		t.Errorf("row %s names no operation or request example of the document", k)
+	}
+}
+
+// TestWorkflowsCoverage: every workflow of api/arazzo.yaml is in Workflows (RunWorkflows no longer checks it, since
+// each package runs the workflows of its own targets).
+func TestWorkflowsCoverage(t *testing.T) {
+	root, err := RepoRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := arazzotest.Load(filepath.Join(root, "api", "arazzo.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	have := map[string]bool{}
+	for _, w := range Workflows() {
+		have[w.ID] = true
+	}
+	for _, wf := range doc.Workflows {
+		if !have[wf.ID] {
+			t.Errorf("workflow %s of api/arazzo.yaml is in no Workflows entry", wf.ID)
+		}
+		delete(have, wf.ID)
+	}
+	for id := range have {
+		t.Errorf("Workflows names %s, which api/arazzo.yaml lacks", id)
 	}
 }
 

@@ -22,6 +22,7 @@ type fake struct {
 	links   map[string]string // goos -> `go list -test` output
 	clDeps  map[string]string // goos -> client deps override (default: clients)
 	failOn  string            // a goos whose every call fails
+	tagged  map[string]string // goos -> `go list -tags T -test` output (default: links)
 }
 
 func (f fake) ls(goos string, args ...string) ([]byte, error) {
@@ -32,6 +33,8 @@ func (f fake) ls(goos string, args ...string) ([]byte, error) {
 	switch {
 	case strings.Contains(joined, serverBinary):
 		return []byte(f.server), nil
+	case slices.Contains(args, "-test") && slices.Contains(args, "-tags") && f.tagged != nil:
+		return []byte(f.tagged[goos]), nil
 	case slices.Contains(args, "-test"):
 		return []byte(f.links[goos]), nil
 	default:
@@ -45,9 +48,15 @@ func (f fake) ls(goos string, args ...string) ([]byte, error) {
 func lines(s ...string) string { return strings.Join(s, "\n") + "\n" }
 
 func withDespite(t *testing.T, v map[string][]string) {
-	old := nativeDespite
-	nativeDespite = v
-	t.Cleanup(func() { nativeDespite = old })
+	old, oldTagged := nativeDespite, taggedNative
+	nativeDespite, taggedNative = v, nil // the tagged packages have a test of their own
+	t.Cleanup(func() { nativeDespite, taggedNative = old, oldTagged })
+}
+
+func withTagged(t *testing.T, v map[string]string) {
+	old := taggedNative
+	taggedNative = v
+	t.Cleanup(func() { taggedNative = old })
 }
 
 func TestServerOnlyIsServerMinusClients(t *testing.T) {
@@ -440,5 +449,50 @@ func TestRealCheckPasses(t *testing.T) {
 			t.Fatal(err)
 		}
 		hasAll(t, got, "internal/cli", "internal/client", "internal/mcpcli")
+	}
+}
+
+// TestTaggedPackageMustBeClientClean: a package of taggedNative whose tagged test binary links a server-only package
+// is one violation naming the package, the tag and the server-only package; a clean one is none.
+func TestTaggedPackageMustBeClientClean(t *testing.T) {
+	withDespite(t, nil)
+	f := sample()
+	f.server = lines(m+"b", m+"cmd/agentmesh-server")
+	withTagged(t, map[string]string{"p": "t"})
+	dirty := lines(m+"p\t"+m+"a", m+"p.test\t"+m+"a;"+m+"b", m+"a\t", m+"b\t")
+	clean := lines(m+"p\t"+m+"a", m+"p.test\t"+m+"a", m+"a\t", m+"b\t")
+	// The untagged listing is clean for darwin and windows (p is client-clean without the tag).
+	f.links["darwin"] = lines(m+"p\t"+m+"a", m+"p.test\t"+m+"a", m+"a\t", m+"q\t"+m+"a", m+"b\t")
+	f.links["windows"] = f.links["darwin"]
+	f.tagged = map[string]string{"darwin": dirty, "windows": dirty}
+	v, err := check(f.ls)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "platform_violation=" + m + "p [tag t] its tests link " + m + "b"
+	if len(v) != 1 || v[0] != want {
+		t.Fatalf("got %v, want exactly %q", v, want)
+	}
+	f.tagged = map[string]string{"darwin": clean, "windows": clean}
+	if v, err := check(f.ls); err != nil || len(v) != 0 {
+		t.Fatalf("clean tagged package: %v, %v", v, err)
+	}
+	// A tagged package the listing does not know is an error, never a pass.
+	f.tagged = map[string]string{"darwin": "", "windows": ""}
+	if _, err := check(f.ls); err == nil || !strings.Contains(err.Error(), "not in the package list") {
+		t.Fatalf("unknown tagged package: %v", err)
+	}
+}
+
+// TestTaggedNativeTable pins the table of ADR 0030 plan 3 Task 28.
+func TestTaggedNativeTable(t *testing.T) {
+	want := map[string]string{"internal/e2eimage": "e2eimage", "internal/deploy": "deploye2e"}
+	if len(taggedNative) != len(want) {
+		t.Fatalf("taggedNative = %v, want %v", taggedNative, want)
+	}
+	for d, tag := range want {
+		if taggedNative[d] != tag {
+			t.Fatalf("taggedNative[%s] = %q, want %q", d, taggedNative[d], tag)
+		}
 	}
 }

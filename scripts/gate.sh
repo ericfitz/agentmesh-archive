@@ -357,6 +357,7 @@ while IFS= read -r l; do
 		read -r _ pkg _ <<<"$l"
 		SUITES+=("$pkg")
 		;;
+	tagged\ *) ;; # every file builds only with a tag: make vet-tagged compiles it, no plain step can name it
 	native\ *)
 		read -r _ pkg _ <<<"$l"
 		NATIVE+=("$pkg")

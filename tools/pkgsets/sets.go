@@ -24,6 +24,12 @@ const serverTags = "awskms,gcpkms,azurekms,hashivault"
 // needs an excuse; the mechanism stays for the next exception, which must carry a reason and an end.
 var nativeDespite = map[string][]string{}
 
+// taggedNative lists the packages whose tests build only with a tag and still run on the developer's host (the
+// black-box suites, which reach a server through its image). Their tagged test binaries must link no server-only
+// package, on any host system: check fails with a platform_violation line naming the package, the tag and the
+// package it links (ADR 0030 plan 3 Task 28, plan ruling 16).
+var taggedNative = map[string]string{"internal/e2eimage": "e2eimage", "internal/deploy": "deploye2e"}
+
 // inModule reports whether an import path belongs to this module.
 func inModule(p string) bool { return p == module || strings.HasPrefix(p, module+"/") }
 
@@ -91,7 +97,16 @@ func serverOnly(ls lister) ([]string, error) {
 // linkSets: for every package of `./...` under goos, the module packages its test binary links (`go list -deps -test`),
 // itself included; a package without tests links its own dependencies.
 func linkSets(ls lister, goos string) (map[string][]string, error) {
-	out, err := ls(goos, "list", "-test", "-f", "{{.ImportPath}}\t{{join .Deps \";\"}}", "./...")
+	return linkSetsOf(ls, goos, "", "./...")
+}
+
+// linkSetsOf is linkSets for one package pattern, built with the tags when not empty.
+func linkSetsOf(ls lister, goos, tags, pattern string) (map[string][]string, error) {
+	args := []string{"list", "-test"}
+	if tags != "" {
+		args = append(args, "-tags", tags)
+	}
+	out, err := ls(goos, append(args, "-f", "{{.ImportPath}}\t{{join .Deps \";\"}}", pattern)...)
 	if err != nil {
 		return nil, err
 	}
@@ -237,6 +252,11 @@ func check(ls lister) ([]string, error) {
 			}
 		}
 	}
+	tagged, err := checkTagged(ls, onlySet)
+	if err != nil {
+		return nil, err
+	}
+	out = append(out, tagged...)
 	var keys []string
 	for k := range nativeDespite {
 		keys = append(keys, k)
@@ -294,4 +314,37 @@ func format(pkgs []string, dirs bool) []string {
 		}
 	}
 	return out
+}
+
+// checkTagged returns one line per package of taggedNative whose test binary, built with its tag for darwin or windows,
+// links a server-only package (a line once, however many systems show it).
+func checkTagged(ls lister, onlySet map[string]bool) ([]string, error) {
+	dirs := make([]string, 0, len(taggedNative))
+	for d := range taggedNative {
+		dirs = append(dirs, d)
+	}
+	sort.Strings(dirs)
+	var out []string
+	seen := map[string]bool{}
+	for _, d := range dirs {
+		tag := taggedNative[d]
+		for _, goos := range []string{"darwin", "windows"} {
+			sets, err := linkSetsOf(ls, goos, tag, "./"+d)
+			if err != nil {
+				return nil, err
+			}
+			links, ok := sets[importOf(d)]
+			if !ok {
+				return nil, fmt.Errorf("pkgsets: %s with tag %s is not in the package list for %s", d, tag, goos)
+			}
+			for _, h := range linked(links, onlySet) {
+				line := fmt.Sprintf("platform_violation=%s [tag %s] its tests link %s", importOf(d), tag, h)
+				if !seen[line] {
+					seen[line] = true
+					out = append(out, line)
+				}
+			}
+		}
+	}
+	return out, nil
 }

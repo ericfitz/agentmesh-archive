@@ -562,7 +562,7 @@ pf() { # pf <state-dir> <fail-step|-> <body>
         run_preflight_step() { echo \"\$1\" >>'$1/steps.log'; [[ \"\$1\" != '$2' ]]; }
         $3"
 }
-pf_names="verify verify-linux check-gates-selftest windows-test release-check release-lint release-install-check tagged-tests pen-check docker-smoke m9-exit-checks"
+pf_names="verify verify-linux check-gates-selftest windows-test release-check release-lint release-install-check tagged-tests pen-check docker-smoke e2e-image m9-exit-checks"
 pfsha="$(git -C "$WORK/repo" rev-parse HEAD)"
 mkdir -p "$WORK/pf1" "$WORK/pf2" "$WORK/pf3"
 check release-preflight-all-pass 0 "" -- pf "$WORK/pf1" - preflight

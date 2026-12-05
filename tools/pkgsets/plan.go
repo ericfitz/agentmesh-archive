@@ -210,6 +210,7 @@ type planCtx struct {
 	paths     []string
 	any       map[string]bool // every affected package, however it is affected
 	code      map[string]bool // the packages affected by code
+	plain     bool            // a package other than a tagged-only one is affected by code
 	testable  bool            // a package that is not a suite is affected by code or inputs
 	dirs      map[string]bool
 	mkChanged bool
@@ -258,7 +259,7 @@ func (c *planCtx) applies(g gate) bool {
 		if g.Run == "tests" {
 			return c.testable
 		}
-		return len(c.code) > 0
+		return c.plain
 	}
 	return false
 }
@@ -424,8 +425,11 @@ func runPlan(args []string, stdout, stderr io.Writer, ls lister) int {
 		c.any[pkg] = true
 		if how == "code" {
 			c.code[pkg] = true
+			if list != "tagged" {
+				c.plain = true
+			}
 		}
-		if list != "suite" {
+		if list != "suite" && list != "tagged" {
 			c.testable = true
 		}
 	}

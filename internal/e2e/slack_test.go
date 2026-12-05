@@ -28,7 +28,7 @@ import (
 // the bridges journey runs against a live bridge. The binary's main calls
 // cmd.Run; nothing but Go code selects the fake. Its requests cross the same
 // validating proxy as fixture 1's (one checker, one violation tally). The
-// slackFx variable is declared beside fx in e2e_test.go.
+// slackFx variable is declared in e2e_test.go.
 type slackFixture struct {
 	*e2ekit.HumanFx
 	root, dsn, home string
@@ -139,7 +139,7 @@ func (f *slackFixture) stop() int {
 
 // TestSlackBridgeFixture proves fixture 2 without an Arazzo document: a bridge
 // goes live over the fake, a message crosses each way, removal archives the
-// Slack channel, and fixture 1 (no Slack) still answers unavailable.
+// Slack channel, (the control, a server with no Slack, is internal/e2eimage's TestBridgesUnavailableWithoutSlack).
 func TestSlackBridgeFixture(t *testing.T) {
 	f := slackFx
 	ctx := context.Background()
@@ -255,11 +255,6 @@ func TestSlackBridgeFixture(t *testing.T) {
 		t.Errorf("bridges get after remove: exit %d, stderr %q; want exit 1, not_found, 'has no bridge'", r.Code, r.Stderr)
 	}
 
-	// 9. The control: fixture 1 has no Slack, so the same call is unavailable.
-	r := run(fx.homeA, "bridges", "list", "-profile", "lab", "-identity", "pat")
-	if r.Code != 1 || !strings.Contains(r.Stderr, "agentmesh: unavailable:") || !strings.Contains(r.Stderr, "the Slack bridge is not configured") {
-		t.Errorf("fixture 1 bridges list: exit %d, stderr %q; want exit 1, unavailable, 'the Slack bridge is not configured'", r.Code, r.Stderr)
-	}
 	if n := f.fake.Calls("AuthTest"); n < 1 {
 		t.Errorf("AuthTest calls = %d, want at least 1 (the bridge started over the fake)", n)
 	}

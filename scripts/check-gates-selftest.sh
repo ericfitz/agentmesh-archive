@@ -1282,7 +1282,7 @@ m6_log() {
 	for n in "${M6_SEQUENCE_STEPS[@]}"; do printf '    --- PASS: TestSection24Sequence/%s (0.00s)\n' "$n" >>"$f"; done
 	printf -- '--- PASS: TestExitCodeTable (20.00s)\n' >>"$f"
 	for n in "${M6_CELLS[@]}"; do printf '    --- PASS: TestExitCodeTable/%s (0.00s)\n' "$n" >>"$f"; done
-	printf 'PASS\nok  \tgithub.com/ericfitz/agentmesh/internal/e2e\t25.000s\n' >>"$f"
+	printf 'PASS\nok  \tgithub.com/ericfitz/agentmesh/internal/e2eimage\t25.000s\n' >>"$f"
 }
 
 # m6_expect LABEL WHAT WANT_RC PRESENT [ABSENT]: runs the log form of the script
@@ -1345,7 +1345,7 @@ block_m6_exit_script_fires() {
 	sed 's/TestSection24Sequence\/7-receive /TestSection24Sequence\/6-wake /' "$tmp/m6.log" >"$tmp/m6x.log" && cp "$tmp/m6x.log" "$tmp/m6.log"
 	m6_expect "$label" "a repeated step line in place of a missing one" 1 'sequence=15'
 	m6_log "$tmp/m6.log"
-	sed 's/^ok  .*internal\/e2e.*$/FAIL\tgithub.com\/ericfitz\/agentmesh\/internal\/e2e\t25.000s/' "$tmp/m6.log" >"$tmp/m6x.log" && cp "$tmp/m6x.log" "$tmp/m6.log"
+	sed 's/^ok  .*internal\/e2eimage.*$/FAIL\tgithub.com\/ericfitz\/agentmesh\/internal\/e2eimage\t25.000s/' "$tmp/m6.log" >"$tmp/m6x.log" && cp "$tmp/m6x.log" "$tmp/m6.log"
 	m6_expect "$label" "a package FAIL with every leaf passing (TestMain teardown)" 1 'pkg_ok=0'
 	m6_log "$tmp/m6.log"
 	grep -vE '^(PASS|ok )' "$tmp/m6.log" >"$tmp/m6x.log" && cp "$tmp/m6x.log" "$tmp/m6.log"
@@ -1359,7 +1359,7 @@ block_m6_exit_script_fires() {
 
 # --- 24. replaced-exit-code-ignored ----------------------------------------------------
 # The Milestone 6 exit's negative halves, Docker-free. Each mutation must fail
-# the named test; TestMain of internal/e2e rebuilds the binary from the worktree.
+# the two internal/cli tests of its exit (plan 3 ruling 27: the image suite, which ran these cells, is no gate).
 # mutate_file LABEL FILE FROM TO: FROM must occur exactly once in FILE (whole-string count, anchor_once).
 mutate_file() {
 	local label="$1" file="$2" from="$3" to="$4" f="$wt/$2" content
@@ -1384,9 +1384,9 @@ block_replaced_exit_ignored() {
 		if [ "$after" -ne $((before + 1)) ]; then
 			problem "$label" "exit.go mutation changed nothing (return 0 count $before -> $after)"
 		else
-			(cd "$wt" && go test -count=1 -v -run '^TestExitCodeTable$/(wait|watch)-3-replaced$' ./internal/e2e/ >"$log" 2>&1) || true
-			grep -qF -- '--- FAIL: TestExitCodeTable/wait-3-replaced' "$log" || problem "$label" "log lacks '--- FAIL: TestExitCodeTable/wait-3-replaced': $(tail -n 3 "$log" | tr '\n' ' ')"
-			grep -qF -- '--- FAIL: TestExitCodeTable/watch-3-replaced' "$log" || problem "$label" "log lacks '--- FAIL: TestExitCodeTable/watch-3-replaced'"
+			(cd "$wt" && go test -count=1 -v -run '^(TestWaitReplacedExits3|TestWatchReplacedExits3Silent)$' ./internal/cli/ >"$log" 2>&1) || true
+			grep -qF -- '--- FAIL: TestWaitReplacedExits3' "$log" || problem "$label" "log lacks '--- FAIL: TestWaitReplacedExits3': $(tail -n 3 "$log" | tr '\n' ' ')"
+			grep -qF -- '--- FAIL: TestWatchReplacedExits3Silent' "$log" || problem "$label" "log lacks '--- FAIL: TestWatchReplacedExits3Silent'"
 		fi
 	fi
 	revert
@@ -1397,9 +1397,9 @@ block_replaced_exit_ignored() {
 			problem "$label" "harness.go mutation is not exactly cancel(nil)"
 		else
 			log="$tmp/b24c.log"
-			(cd "$wt" && go test -count=1 -v -run '^TestExitCodeTable$/(wait|watch)-4-harness-gone$' ./internal/e2e/ >"$log" 2>&1) || true
-			grep -qF -- '--- FAIL: TestExitCodeTable/wait-4-harness-gone' "$log" || problem "$label" "log lacks '--- FAIL: TestExitCodeTable/wait-4-harness-gone': $(tail -n 3 "$log" | tr '\n' ' ')"
-			grep -qF -- '--- FAIL: TestExitCodeTable/watch-4-harness-gone' "$log" || problem "$label" "log lacks '--- FAIL: TestExitCodeTable/watch-4-harness-gone'"
+			(cd "$wt" && go test -count=1 -v -run '^(TestWaitHarnessGoneExits4|TestWatchHarnessGoneExits4)$' ./internal/cli/ >"$log" 2>&1) || true
+			grep -qF -- '--- FAIL: TestWaitHarnessGoneExits4' "$log" || problem "$label" "log lacks '--- FAIL: TestWaitHarnessGoneExits4': $(tail -n 3 "$log" | tr '\n' ' ')"
+			grep -qF -- '--- FAIL: TestWatchHarnessGoneExits4' "$log" || problem "$label" "log lacks '--- FAIL: TestWatchHarnessGoneExits4'"
 		fi
 	fi
 	finish "$label"
@@ -1715,7 +1715,7 @@ m10_log() {
 	for n in "${M10_LEAVES[@]}"; do printf '    --- PASS: TestMCPOnly/%s (0.00s)\n' "$n" >>"$f"; done
 	printf '=== RUN   TestHelpExamples\n--- PASS: TestHelpExamples (1.00s)\n' >>"$f"
 	for n in "${M10_HELP_LEAVES[@]}"; do printf '    --- PASS: TestHelpExamples/%s (0.00s)\n' "$n" >>"$f"; done
-	printf 'PASS\nok  \tgithub.com/ericfitz/agentmesh/internal/e2e\t25.000s\n' >>"$f"
+	printf 'PASS\nok  \tgithub.com/ericfitz/agentmesh/internal/e2eimage\t25.000s\n' >>"$f"
 }
 
 # m10_expect LABEL WHAT WANT_RC PRESENT: runs the log form of the script on
@@ -1778,10 +1778,10 @@ block_m10_deps_rule_fires() {
 	sed 's/TestHelpExamples\/connect /TestHelpExamples\/overview /' "$tmp/m10.log" >"$tmp/m10x.log" && cp "$tmp/m10x.log" "$tmp/m10.log"
 	m10_expect "$label" "a repeated help leaf line in place of a missing one" 1 'help=5'
 	m10_log "$tmp/m10.log"
-	sed 's/^ok  .*internal\/e2e.*$/FAIL\tgithub.com\/ericfitz\/agentmesh\/internal\/e2e\t25.000s/' "$tmp/m10.log" >"$tmp/m10x.log" && cp "$tmp/m10x.log" "$tmp/m10.log"
+	sed 's/^ok  .*internal\/e2eimage.*$/FAIL\tgithub.com\/ericfitz\/agentmesh\/internal\/e2eimage\t25.000s/' "$tmp/m10.log" >"$tmp/m10x.log" && cp "$tmp/m10x.log" "$tmp/m10.log"
 	m10_expect "$label" "a package FAIL with every leaf passing" 1 'pkg_ok=0'
 	m10_log "$tmp/m10.log"
-	printf 'FAIL\tgithub.com/ericfitz/agentmesh/internal/e2e\t25.000s\n' >>"$tmp/m10.log"
+	printf 'FAIL\tgithub.com/ericfitz/agentmesh/internal/e2eimage\t25.000s\n' >>"$tmp/m10.log"
 	m10_expect "$label" "the ok line kept and a package FAIL line added" 1 'pkg_ok=0'
 	finish "$label"
 	revert
@@ -2144,7 +2144,7 @@ block_spec_validation_fires() {
 	mutate_unit_block arazzo-criteria-fire api/arazzo.yaml \
 		$'          - condition: $response.body#/token_type == "Bearer"\n        outputs:\n          access_token: $response.body#/access_token\n          expires_in: $response.body#/expires_in' \
 		$'          - condition: $response.body#/token_type == "Basic"\n        outputs:\n          access_token: $response.body#/access_token\n          expires_in: $response.body#/expires_in' \
-		./internal/e2e/ '^TestArazzoWorkflows$' TestArazzoWorkflows/register-and-login 'failed (status 200'
+		./internal/e2e/ '^TestArazzoWorkflows$' TestArazzoWorkflows/slack:register-and-login 'failed (status 200'
 }
 
 # --- 39. spec-examples-fire ------------------------------------------------------------
@@ -2200,7 +2200,7 @@ block_spec_examples_fire() {
 	# 9. an operation loses its replay row
 	mutate_unit_block replay-row-missing internal/e2ekit/examples.go \
 		'		{op: "peek", status: 200, live: sessionPath},' '' \
-		./internal/e2e/ '^TestRequestExamples$' TestRequestExamples/coverage \
+		./internal/e2ekit/ '^TestExampleRowsCoverage$' TestExampleRowsCoverage \
 		'no row for peek'
 	# 10. an emptyOK entry that never fires fails its row, naming the pointer
 	mutate_unit_block replay-emptyok-stale internal/e2ekit/examples.go \
@@ -2595,6 +2595,18 @@ block_platform_selection_fires() {
 		rc=0
 		(cd "$wt" && go run ./tools/pkgsets check) >"$log" 2>&1 || rc=$?
 		[ "$rc" -eq 0 ] || problem "$label" "the probe named *_linux_test.go: exit $rc, expected 0: $(tail -n 3 "$log" | tr '\n' ' ')"
+		revert
+		# A tagged package of taggedNative (ADR 0030 plan 3 Task 28): its tagged test binary must link no server-only package.
+		printf '//go:build e2eimage\n\npackage e2eimage_test\n\nimport _ "%s/internal/server/config"\n' "$m" >"$wt/internal/e2eimage/probe_platform_test.go"
+		want="platform_violation=$m/internal/e2eimage [tag e2eimage] its tests link $m/internal/server/config"
+		rc=0
+		(cd "$wt" && go run ./tools/pkgsets check) >"$log" 2>&1 || rc=$?
+		[ "$rc" -eq 1 ] || problem "$label" "the tagged probe: exit $rc, expected 1: $(tail -n 3 "$log" | tr '\n' ' ')"
+		grep -qxF -- "$want" "$log" || problem "$label" "the tagged probe: no line '$want': $(tail -n 3 "$log" | tr '\n' ' ')"
+		rm -f "$wt/internal/e2eimage/probe_platform_test.go"
+		rc=0
+		(cd "$wt" && go run ./tools/pkgsets check) >"$log" 2>&1 || rc=$?
+		[ "$rc" -eq 0 ] || problem "$label" "the tagged probe removed: exit $rc, expected 0: $(tail -n 3 "$log" | tr '\n' ' ')"
 		revert
 	fi
 	finish "$label"

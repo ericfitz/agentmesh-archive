@@ -45,7 +45,7 @@ func TestStatusReportServer(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("admin status: %d %q", code, errs)
 	}
-	if !regexp.MustCompile(`(?m)^usage: \d+\.\d MiB (of \d+ MiB budget )?\(disk \d+\.\d MiB, \d+\.\d\dx, normal\)$`).MatchString(out) {
+	if !regexp.MustCompile(`(?m)^usage: \d+\.\d MiB of \d+ MiB budget \(disk \d+\.\d MiB, \d+\.\d\dx, normal\)$`).MatchString(out) {
 		t.Errorf("admin report lacks the usage line:\n%s", out)
 	}
 	for _, want := range []string{"embedding backlog: ", "general [ordinary] created by "} {

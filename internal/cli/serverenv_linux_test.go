@@ -1,12 +1,18 @@
 package cli
 
 import (
+	"bytes"
 	"context"
+	"os"
+	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/ericfitz/agentmesh/internal/client"
 	"github.com/ericfitz/agentmesh/internal/pgtest"
+	"github.com/ericfitz/agentmesh/internal/procs"
+	"github.com/ericfitz/agentmesh/internal/profile"
 	"github.com/ericfitz/agentmesh/internal/servertest"
 )
 
@@ -20,6 +26,7 @@ func init() { runTests = pgtest.Run }
 type serverEnv struct {
 	*testEnv
 	srv *servertest.Server
+	now func() time.Time // servertest.Options.Now: the one clock of the server and the clients
 
 	mu         sync.Mutex
 	registered map[string]bool
@@ -44,7 +51,7 @@ func newServerEnv(t *testing.T, o ...servertest.Options) *serverEnv {
 	if err := e.Config.Save(); err != nil {
 		t.Fatal(err)
 	}
-	se := &serverEnv{testEnv: e, srv: srv, registered: map[string]bool{}}
+	se := &serverEnv{testEnv: e, srv: srv, now: so.Now, registered: map[string]bool{}}
 	se.register(t, "pat")
 	return se
 }
@@ -59,7 +66,7 @@ func (e *serverEnv) register(t *testing.T, identities ...string) {
 		if e.registered[id] {
 			continue
 		}
-		e.srv.Register(t, e.ConfigDir, e.DataDir, "default", id, nil)
+		e.srv.Register(t, e.ConfigDir, e.DataDir, "default", id, e.now)
 		e.registered[id] = true
 	}
 }
@@ -69,7 +76,7 @@ func (e *serverEnv) register(t *testing.T, identities ...string) {
 func (e *serverEnv) conn(t *testing.T, identity string, tune ...func(*client.Options)) *client.Conn {
 	t.Helper()
 	e.register(t, identity)
-	o := client.Options{Environ: e.Environ, Cwd: e.Home, Identity: identity}
+	o := client.Options{Environ: e.Environ, Cwd: e.Home, Identity: identity, Now: e.now}
 	for _, f := range tune {
 		f(&o)
 	}
@@ -94,4 +101,37 @@ func adminServerEnv(t *testing.T) *serverEnv {
 	e := newServerEnv(t)
 	e.srv.MakeAdmin(t, "pat", true)
 	return e
+}
+
+// TestServerEnvFixture: pat is registered at start, a second register is a
+// no-op (the key file is not rewritten), conn opens any registered identity, and
+// the package globals newTestEnv pinned are restored after the cleanup.
+func TestServerEnvFixture(t *testing.T) {
+	prevPoll, prevSelf := procs.HarnessPollInterval, selfPID()
+	t.Run("inner", func(t *testing.T) {
+		e := newServerEnv(t)
+		key := filepath.Join(profile.CredentialDir(e.ConfigDir, "default"), "pat")
+		before, err := os.ReadFile(key)
+		if err != nil {
+			t.Fatalf("pat has no key after newServerEnv: %v", err)
+		}
+		e.register(t, "pat", "pat")
+		after, err := os.ReadFile(key)
+		if err != nil || !bytes.Equal(before, after) {
+			t.Fatalf("a second register rewrote the key: %v", err)
+		}
+		pat, sam := e.conn(t, "pat"), e.conn(t, "sam")
+		if pat.Resolved.Identity != "pat" || sam.Resolved.Identity != "sam" || pat.Resolved.Profile.Mode != profile.ModeServer {
+			t.Fatalf("resolved %+v %+v", pat.Resolved, sam.Resolved)
+		}
+		if _, err := sam.Bus.ListChannels(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if testClientOptions == nil || selfPID() != 42 {
+			t.Fatal("the globals are not pinned inside the test")
+		}
+	})
+	if testClientOptions != nil || procs.HarnessPollInterval != prevPoll || selfPID() != prevSelf {
+		t.Fatal("the globals were not restored after the cleanup")
+	}
 }

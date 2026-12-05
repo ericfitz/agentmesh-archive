@@ -83,10 +83,11 @@ func TestPrintJSON(t *testing.T) {
 	}
 }
 
-func TestOpenUsageVersusRuntimeExit(t *testing.T) {
+// TestOpenUsageExits: a profile that is not defined and a server profile with
+// no credential are usage errors (exit 2); neither depends on local mode.
+func TestOpenUsageExits(t *testing.T) {
 	e := newTestEnv(t)
 	ctx := context.Background()
-
 	// A profile that is not defined is a usage error.
 	var stderr bytes.Buffer
 	c, code := open(ctx, client.Options{Environ: e.Environ, Cwd: e.Home, Profile: "nope"}, &stderr)
@@ -101,17 +102,25 @@ func TestOpenUsageVersusRuntimeExit(t *testing.T) {
 		!strings.Contains(stderr.String(), "run agentmesh register") {
 		t.Fatalf("no credential: code %d, stderr %q", code, stderr.String())
 	}
+}
+
+// TestOpenUsageVersusRuntimeExit keeps the local-mode parts of open's exit codes
+// (rule 2: a broken SQLite path, a good local profile). The usage exits are
+// TestOpenUsageExits.
+func TestOpenUsageVersusRuntimeExit(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	var stderr bytes.Buffer
 
 	// A failure to open the store is a runtime error.
-	stderr.Reset()
 	e.writeProfile(t, profile.Profile{Name: "broken", Mode: profile.ModeLocal, Identity: "pat", SQLite: e.DataDir + "/no/such/dir/x.sqlite"})
-	if c, code = open(ctx, client.Options{Environ: e.Environ, Cwd: e.Home, Profile: "broken"}, &stderr); c != nil || code != 1 {
+	if c, code := open(ctx, client.Options{Environ: e.Environ, Cwd: e.Home, Profile: "broken"}, &stderr); c != nil || code != 1 {
 		t.Fatalf("store failure: code %d, stderr %q", code, stderr.String())
 	}
 
 	// A good local profile opens.
 	stderr.Reset()
-	c, code = open(ctx, client.Options{Environ: e.Environ, Cwd: e.Home}, &stderr)
+	c, code := open(ctx, client.Options{Environ: e.Environ, Cwd: e.Home}, &stderr)
 	if c == nil || code != 0 || stderr.Len() != 0 {
 		t.Fatalf("good profile: code %d, stderr %q", code, stderr.String())
 	}
@@ -169,7 +178,9 @@ func TestOpenAppliesTestClientOptions(t *testing.T) {
 	}
 }
 
-func TestTestEnvFixture(t *testing.T) {
+// TestTestEnvFixtureLocalConn is the local-profile conn part of the fixture
+// check (rule 2: Task 17 deletes it with newTestEnv's local opener).
+func TestTestEnvFixtureLocalConn(t *testing.T) {
 	ctx := context.Background()
 	e := newTestEnv(t)
 
@@ -181,6 +192,13 @@ func TestTestEnvFixture(t *testing.T) {
 	if _, err := sam.Bus.ListChannels(ctx); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// TestTestEnvFixture checks the harness fixture: writeState, the fake process
+// table and stubSessions.
+func TestTestEnvFixture(t *testing.T) {
+	ctx := context.Background()
+	e := newTestEnv(t)
 
 	// writeState, then ForHarness finds it.
 	e.writeState(t, sessionstate.File{Session: "s1", Identity: "pat", Profile: "default", HarnessPID: testHarness.Pid, HarnessStart: testHarness.Start, MCPPID: 99, Primary: true, OpenedAt: 1})

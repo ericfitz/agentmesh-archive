@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/ericfitz/agentmesh/internal/e2ekit"
 )
 
 // humanReceipt is an MCP receive result with the provenance members (ADR 0019
@@ -40,13 +42,13 @@ func (r *humanReceipt) UnmarshalJSON(b []byte) error {
 
 // humanSend sends content to channel as the fixture's human administrator and
 // returns the seq.
-func humanSend(t *testing.T, h *humanFx, channel, content string) int64 {
+func humanSend(t *testing.T, h *e2ekit.HumanFx, channel, content string) int64 {
 	t.Helper()
 	body, err := json.Marshal(map[string]string{"content": content})
 	if err != nil {
 		t.Fatal(err)
 	}
-	status, res := authedCall(t, h.url(), h.humanBearer(t, h.humanAdmin), http.MethodPost, "/v1/channels/"+channel+"/messages", string(body))
+	status, res := authedCall(t, h.URL(), h.HumanBearer(t, h.HumanAdmin), http.MethodPost, "/v1/channels/"+channel+"/messages", string(body))
 	m, _ := res.(map[string]any)
 	seq, _ := m["seq"].(float64)
 	if status != http.StatusCreated || seq == 0 {
@@ -94,7 +96,7 @@ func authedCall(t *testing.T, base, bearer, method, path, body string) (int, any
 		req.Header.Set("Content-Type", "application/json")
 	}
 	req.Header.Set("Authorization", "Bearer "+bearer)
-	return exchange(t, req)
+	return e2ekit.Do(t, req)
 }
 
 // TestHumanSignIn proves both fixtures' human administrator: its provider
@@ -109,13 +111,13 @@ func TestHumanSignIn(t *testing.T) {
 	// check here would only repeat it.
 	servers := []struct {
 		name string
-		h    *humanFx
+		h    *e2ekit.HumanFx
 		send bool
-	}{{"binary", fx.humanFx, false}, {"in-process", slackFx.humanFx, true}}
+	}{{"binary", fx.HumanFx, false}, {"in-process", slackFx.HumanFx, true}}
 	for _, s := range servers {
 		t.Run(s.name, func(t *testing.T) {
-			bearer := s.h.humanBearer(t, s.h.humanAdmin)
-			base := s.h.url()
+			bearer := s.h.HumanBearer(t, s.h.HumanAdmin)
+			base := s.h.URL()
 			if status, body := authedCall(t, base, bearer, http.MethodGet, "/v1/admin/signing-keys", ""); status != http.StatusOK {
 				t.Fatalf("list signing keys: %d %v, want 200", status, body)
 			}
@@ -128,7 +130,7 @@ func TestHumanSignIn(t *testing.T) {
 					t.Fatalf("send: %d %v, want 201", status, body)
 				}
 			}
-			if _, err := s.h.exchange(t, "outsider@e2e.test"); err == nil {
+			if _, err := s.h.Exchange(t, "outsider@e2e.test"); err == nil {
 				t.Fatal("the exchange for an email on neither list succeeded, want a refusal")
 			}
 		})

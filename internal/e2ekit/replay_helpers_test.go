@@ -1,9 +1,7 @@
-//go:build !windows
-
-package e2e_test
+package e2ekit
 
 // TestReplayHelpers (issue #35) tests the replay's own logic in
-// zz_examples_test.go over fabricated JSON: no fixture, no server, no Docker.
+// examples.go over fabricated JSON: no fixture, no server, no Docker.
 // Without it the helpers would be exercised only by the live rows.
 
 import (

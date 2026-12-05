@@ -20,6 +20,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ericfitz/agentmesh/internal/e2ekit"
+
 	"github.com/ericfitz/agentmesh/internal/pgtest"
 )
 
@@ -59,14 +61,14 @@ func startTrustServer(t *testing.T, port string, extraSets ...string) *trustServ
 	}
 	args := append([]string{"-listen", "127.0.0.1:" + port, "-set", "maintenance_interval_seconds=3600"}, sets...)
 	args = append(args, extraSets...)
-	s.p = startProcBin(t, serverBin, s.home, dsnEnv(s.dsn), args...)
+	s.p = e2ekit.StartProcEnv(t, serverBin, s.home, dsnEnv(s.dsn), args...)
 	deadline := time.Now().Add(30 * time.Second)
-	for !listeningRE.MatchString(s.p.out.String()) {
-		if code, done := s.p.exited(20 * time.Millisecond); done {
-			t.Fatalf("the server exited %d before listening: %s", code, s.p.errb.String())
+	for !listeningRE.MatchString(s.p.Out.String()) {
+		if code, done := s.p.Exited(20 * time.Millisecond); done {
+			t.Fatalf("the server exited %d before listening: %s", code, s.p.Errb.String())
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("no listening line within 30 s: %s", s.p.errb.String())
+			t.Fatalf("no listening line within 30 s: %s", s.p.Errb.String())
 		}
 	}
 	return s
@@ -74,9 +76,9 @@ func startTrustServer(t *testing.T, port string, extraSets ...string) *trustServ
 
 func (s *trustServer) stop(t *testing.T) {
 	t.Helper()
-	s.p.signal(syscall.SIGTERM)
-	if code, ok := s.p.exited(30 * time.Second); !ok || code != 0 {
-		t.Fatalf("the server did not stop cleanly: exit %d, stopped %v, stderr %s", code, ok, s.p.errb.String())
+	s.p.Signal(syscall.SIGTERM)
+	if code, ok := s.p.Exited(30 * time.Second); !ok || code != 0 {
+		t.Fatalf("the server did not stop cleanly: exit %d, stopped %v, stderr %s", code, ok, s.p.Errb.String())
 	}
 }
 
@@ -92,44 +94,44 @@ func TestFirstContactEndToEnd(t *testing.T) {
 	a := startTrustServer(t, port)
 
 	r := run(home, "register", "-profile", "lab", "-identity", "pin-pat", "-server", a.url)
-	if r.code != 0 {
-		t.Fatalf("first contact: exit %d, stdout %q, stderr %q", r.code, r.stdout, r.err)
+	if r.Code != 0 {
+		t.Fatalf("first contact: exit %d, stdout %q, stderr %q", r.Code, r.Stdout, r.Stderr)
 	}
-	m := pinRE.FindStringSubmatch(r.err)
+	m := pinRE.FindStringSubmatch(r.Stderr)
 	if m == nil || m[2] != "e2e-installation" || m[3] != a.url {
-		t.Fatalf("stderr %q does not say what was pinned", r.err)
+		t.Fatalf("stderr %q does not say what was pinned", r.Stderr)
 	}
 	thumbA := m[1]
-	if strings.Contains(r.stdout, thumbA) {
-		t.Fatalf("the pin went to standard output: %q", r.stdout)
+	if strings.Contains(r.Stdout, thumbA) {
+		t.Fatalf("the pin went to standard output: %q", r.Stdout)
 	}
 	// A second call on the same root pins nothing new and says nothing about it.
-	if r2 := run(home, "login", "-profile", "lab", "-identity", "pin-pat"); r2.code != 0 || strings.Contains(r2.err, "pinned root") {
-		t.Fatalf("login on the pinned root: exit %d, stderr %q", r2.code, r2.err)
+	if r2 := run(home, "login", "-profile", "lab", "-identity", "pin-pat"); r2.Code != 0 || strings.Contains(r2.Stderr, "pinned root") {
+		t.Fatalf("login on the pinned root: exit %d, stderr %q", r2.Code, r2.Stderr)
 	}
 	a.stop(t)
 
 	// Another server, another root, the same address.
 	b := startTrustServer(t, port)
 	r = run(home, "register", "-profile", "lab", "-identity", "pin-pat", "-server", b.url)
-	if r.code != 2 || r.stdout != "" || !strings.Contains(r.err, thumbA) || !strings.Contains(r.err, "-accept-new-root") {
-		t.Fatalf("a changed root: exit %d, stdout %q, stderr %q, want exit 2 naming %s and -accept-new-root", r.code, r.stdout, r.err, thumbA)
+	if r.Code != 2 || r.Stdout != "" || !strings.Contains(r.Stderr, thumbA) || !strings.Contains(r.Stderr, "-accept-new-root") {
+		t.Fatalf("a changed root: exit %d, stdout %q, stderr %q, want exit 2 naming %s and -accept-new-root", r.Code, r.Stdout, r.Stderr, thumbA)
 	}
-	if got := run(home, "login", "-profile", "lab", "-identity", "pin-pat"); got.code != 2 {
-		t.Fatalf("login against the changed root: exit %d, stderr %q, want 2", got.code, got.err)
+	if got := run(home, "login", "-profile", "lab", "-identity", "pin-pat"); got.Code != 2 {
+		t.Fatalf("login against the changed root: exit %d, stderr %q, want 2", got.Code, got.Stderr)
 	}
 
 	// Nothing was registered with the second server: the identity is unknown to it.
-	if got := run(home, "channels", "list", "-profile", "lab", "-identity", "pin-pat"); got.code == 0 {
-		t.Fatalf("the identity is known to the second server before -accept-new-root: stdout %q", got.stdout)
+	if got := run(home, "channels", "list", "-profile", "lab", "-identity", "pin-pat"); got.Code == 0 {
+		t.Fatalf("the identity is known to the second server before -accept-new-root: stdout %q", got.Stdout)
 	}
 
 	r = run(home, "register", "-profile", "lab", "-identity", "pin-pat", "-server", b.url, "-accept-new-root")
-	if r.code != 0 || !strings.Contains(r.err, "replaced pinned root "+thumbA+", ") || !strings.Contains(r.err, ", with root ") {
-		t.Fatalf("-accept-new-root: exit %d, stdout %q, stderr %q", r.code, r.stdout, r.err)
+	if r.Code != 0 || !strings.Contains(r.Stderr, "replaced pinned root "+thumbA+", ") || !strings.Contains(r.Stderr, ", with root ") {
+		t.Fatalf("-accept-new-root: exit %d, stdout %q, stderr %q", r.Code, r.Stdout, r.Stderr)
 	}
-	if got := run(home, "login", "-profile", "lab", "-identity", "pin-pat"); got.code != 0 {
-		t.Fatalf("login after accepting the new root: exit %d, stderr %q", got.code, got.err)
+	if got := run(home, "login", "-profile", "lab", "-identity", "pin-pat"); got.Code != 0 {
+		t.Fatalf("login after accepting the new root: exit %d, stderr %q", got.Code, got.Stderr)
 	}
 }
 
@@ -142,11 +144,11 @@ func TestFirstContactEndToEnd(t *testing.T) {
 // TestRotateSignsIn in internal/cli).
 func TestRotateThenList(t *testing.T) {
 	home := filepath.Join(t.TempDir(), "home")
-	h := newHumanFx()
-	t.Cleanup(h.close)
-	s := startTrustServer(t, freePort(t), "-set", h.issuers)
-	h.url = func() string { return s.url }
-	if err := h.seed(s.home, s.dsn); err != nil {
+	h := e2ekit.NewHumanFx()
+	t.Cleanup(h.Close)
+	s := startTrustServer(t, freePort(t), "-set", h.Issuers)
+	h.URL = func() string { return s.url }
+	if err := h.Seed(func(args ...string) result { return runServer(s.dsn, s.home, append([]string{"admin"}, args...)...) }); err != nil {
 		t.Fatal(err)
 	}
 	mustRun(t, home, "register", "-profile", "lab", "-identity", "rot-admin", "-server", s.url)
@@ -163,7 +165,7 @@ func TestRotateThenList(t *testing.T) {
 			Thumbprint string `json:"thumbprint"`
 		} `json:"revoked"`
 	}
-	status, body := authedCall(t, s.url, h.humanBearer(t, h.humanAdmin), http.MethodPost, "/v1/admin/signing-keys/rotate", "")
+	status, body := authedCall(t, s.url, h.HumanBearer(t, h.HumanAdmin), http.MethodPost, "/v1/admin/signing-keys/rotate", "")
 	raw, err := json.Marshal(body)
 	if err != nil || status != http.StatusOK {
 		t.Fatalf("rotate: %d %v (%v)", status, body, err)
@@ -179,8 +181,8 @@ func TestRotateThenList(t *testing.T) {
 	var list struct {
 		Keys []key `json:"keys"`
 	}
-	if err := json.Unmarshal([]byte(r.stdout), &list); err != nil || len(list.Keys) == 0 {
-		t.Fatalf("list output %q (%v)", r.stdout, err)
+	if err := json.Unmarshal([]byte(r.Stdout), &list); err != nil || len(list.Keys) == 0 {
+		t.Fatalf("list output %q (%v)", r.Stdout, err)
 	}
 	if list.Keys[0].Thumbprint != rot.Current.Thumbprint {
 		t.Fatalf("the list's first leaf %s is not the rotation's current %s", list.Keys[0].Thumbprint, rot.Current.Thumbprint)
@@ -199,11 +201,11 @@ func TestRotateThenList(t *testing.T) {
 // from that directory prints the message under dropped with revoked and none of
 // its content.
 func TestOneShotHistoryAfterRevocation(t *testing.T) {
-	h := newHumanFx()
-	t.Cleanup(h.close)
-	s := startTrustServer(t, freePort(t), "-set", h.issuers)
-	h.url = func() string { return s.url }
-	if err := h.seed(s.home, s.dsn); err != nil {
+	h := e2ekit.NewHumanFx()
+	t.Cleanup(h.Close)
+	s := startTrustServer(t, freePort(t), "-set", h.Issuers)
+	h.URL = func() string { return s.url }
+	if err := h.Seed(func(args ...string) result { return runServer(s.dsn, s.home, append([]string{"admin"}, args...)...) }); err != nil {
 		t.Fatal(err)
 	}
 	homes := [2]string{filepath.Join(t.TempDir(), "home-1"), filepath.Join(t.TempDir(), "home-2")}
@@ -212,7 +214,7 @@ func TestOneShotHistoryAfterRevocation(t *testing.T) {
 		mustRun(t, home, "register", "-profile", "lab", "-identity", id, "-server", s.url)
 		mustRunServer(t, s.dsn, s.home, "admin", "admins", "add", "-identity", id)
 	}
-	bearer := h.humanBearer(t, h.humanAdmin)
+	bearer := h.HumanBearer(t, h.HumanAdmin)
 	if status, body := authedCall(t, s.url, bearer, http.MethodPost, "/v1/channels", `{"name":"human-room"}`); status != http.StatusCreated {
 		t.Fatalf("create channel: %d %v", status, body)
 	}
@@ -231,23 +233,23 @@ func TestOneShotHistoryAfterRevocation(t *testing.T) {
 			Reason string `json:"reason"`
 		} `json:"dropped"`
 	}
-	decode(t, r.stdout, &got)
+	decode(t, r.Stdout, &got)
 	if len(got.Messages) != 1 || got.Messages[0].Seq != seq || got.Messages[0].SenderKind != "human" || len(got.Dropped) != 0 {
-		t.Fatalf("history before the renewal: %s", r.stdout)
+		t.Fatalf("history before the renewal: %s", r.Stdout)
 	}
 
 	// A forced renewal the second directory has not seen.
-	if status, body := authedCall(t, s.url, h.humanBearer(t, h.humanAdmin), http.MethodPost, "/v1/admin/signing-keys/rotate", ""); status != http.StatusOK {
+	if status, body := authedCall(t, s.url, h.HumanBearer(t, h.HumanAdmin), http.MethodPost, "/v1/admin/signing-keys/rotate", ""); status != http.StatusOK {
 		t.Fatalf("rotate: %d %v", status, body)
 	}
 
 	r = mustRun(t, homes[1], "history", "-profile", "lab", "-identity", "reader-2", "human-room")
 	got.Messages, got.Dropped = nil, nil
-	decode(t, r.stdout, &got)
+	decode(t, r.Stdout, &got)
 	if len(got.Messages) != 0 || len(got.Dropped) != 1 || got.Dropped[0].Seq != seq || got.Dropped[0].Reason != "revoked" {
-		t.Fatalf("history after the renewal: %s, want no messages and seq %d dropped as revoked", r.stdout, seq)
+		t.Fatalf("history after the renewal: %s, want no messages and seq %d dropped as revoked", r.Stdout, seq)
 	}
-	if strings.Contains(r.stdout, secret) {
-		t.Fatalf("the dropped message's content is in the output: %s", r.stdout)
+	if strings.Contains(r.Stdout, secret) {
+		t.Fatalf("the dropped message's content is in the output: %s", r.Stdout)
 	}
 }

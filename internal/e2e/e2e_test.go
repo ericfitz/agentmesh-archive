@@ -18,26 +18,23 @@
 package e2e_test
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
 	"net/http"
-	"net/http/httptest"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/ericfitz/agentmesh/internal/e2ekit"
 	"github.com/ericfitz/agentmesh/internal/testkit"
 	"github.com/ericfitz/agentmesh/internal/trusttest"
 
@@ -52,6 +49,9 @@ import (
 	"github.com/ericfitz/agentmesh/internal/sessionstate"
 )
 
+// result is the outcome of one finished command (e2ekit.Result).
+type result = e2ekit.Result
+
 var (
 	binPath    string
 	serverBin  string // the built agentmesh-server
@@ -64,7 +64,7 @@ var (
 // fixture is the server of step 0 and the registrations of step 1, started
 // once in TestMain and stopped after both tests.
 type fixture struct {
-	*humanFx
+	*e2ekit.HumanFx
 	root, dsn     string
 	drop          func() // drops the fixture's schema
 	homeA, homeB  string
@@ -82,14 +82,15 @@ type fixture struct {
 	regKimNoToken result
 	regKimControl result
 
-	// proxy is the validating reverse proxy every client call crosses (issue
+	// proxyURL is the validating reverse proxy every client call crosses (issue
 	// #33, ruling 9): the issuer the server advertises is the proxy's URL, so
-	// the token exchange crosses it too. proxyH is built once, when the
-	// server's listening line gives the port.
-	proxy      *httptest.Server
-	check      *respcheck.Checker
-	proxyH     atomic.Pointer[http.Handler] // the validating ReverseProxy to the server
-	violations violationLog
+	// the token exchange crosses it too. setUpstream points it at the server
+	// once the server's listening line gives the port.
+	proxyURL    string
+	setUpstream func(upstream string)
+	closeProxy  func()
+	check       *respcheck.Checker
+	violations  violationLog
 }
 
 // violationLog is a mutex-guarded list of response-validation failures.
@@ -110,59 +111,32 @@ func (v *violationLog) all() []string {
 	return append([]string(nil), v.list...)
 }
 
-// result is the outcome of one finished command.
-type result struct {
-	code        int
-	stdout, err string
-}
-
-func (f *fixture) serverURL() string { return f.proxy.URL }
-
-func environFor(home string) []string {
-	return []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home}
-}
-
-func exitCodeOf(err error) int {
-	if err == nil {
-		return 0
+// target is the fixture as a replay and workflow target (the image: a server
+// reached from outside, with no Slack fake).
+func (f *fixture) target() *e2ekit.Target {
+	return &e2ekit.Target{
+		URL: f.serverURL(), Home: f.homeA, Human: f.HumanFx,
+		Admin: func(args ...string) result { return runServer(f.dsn, f.homeA, append([]string{"admin"}, args...)...) },
 	}
-	var ee *exec.ExitError
-	if errors.As(err, &ee) {
-		return ee.ExitCode()
-	}
-	return -2
 }
+
+// fixtureTargets names both fixtures' servers for e2ekit's rows and workflows.
+func fixtureTargets() map[string]*e2ekit.Target {
+	return map[string]*e2ekit.Target{"image": fx.target(), "seam": slackFx.target()}
+}
+
+func (f *fixture) serverURL() string { return f.proxyURL }
 
 // runIn runs the agentmesh binary to completion under home with stdin.
 func runIn(home, stdin string, args ...string) result {
-	return runBin(binPath, home, stdin, args...)
-}
-
-// runBin runs bin to completion under home with stdin.
-func runBin(bin, home, stdin string, args ...string) result {
-	return runBinEnv(bin, home, stdin, nil, args...)
-}
-
-// runBinEnv is runBin with extra environment entries.
-func runBinEnv(bin, home, stdin string, env []string, args ...string) result {
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, bin, args...)
-	cmd.Env = append(environFor(home), env...)
-	if stdin != "" {
-		cmd.Stdin = strings.NewReader(stdin)
-	}
-	var o, e bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &o, &e
-	err := cmd.Run()
-	return result{code: exitCodeOf(err), stdout: o.String(), err: e.String()}
+	return e2ekit.RunBinEnv(binPath, home, stdin, nil, args...)
 }
 
 func run(home string, args ...string) result { return runIn(home, "", args...) }
 
 // runServer runs agentmesh-server to completion under home.
 func runServer(dsn, home string, args ...string) result {
-	return runBinEnv(serverBin, home, "", dsnEnv(dsn), args...)
+	return e2ekit.RunBinEnv(serverBin, home, "", dsnEnv(dsn), args...)
 }
 
 // dsnEnv is the child's database setting. The DSN carries the password, so it
@@ -173,8 +147,8 @@ func dsnEnv(dsn string) []string { return []string{"AGENTMESH_SERVER_POSTGRES=" 
 func mustRunServer(t testing.TB, dsn, home string, args ...string) result {
 	t.Helper()
 	r := runServer(dsn, home, args...)
-	if r.code != 0 {
-		t.Fatalf("agentmesh-server %s: exit %d, stdout %q, stderr %q", strings.Join(args, " "), r.code, r.stdout, r.err)
+	if r.Code != 0 {
+		t.Fatalf("agentmesh-server %s: exit %d, stdout %q, stderr %q", strings.Join(args, " "), r.Code, r.Stdout, r.Stderr)
 	}
 	return r
 }
@@ -183,8 +157,8 @@ func mustRunServer(t testing.TB, dsn, home string, args ...string) result {
 func mustRun(t testing.TB, home string, args ...string) result {
 	t.Helper()
 	r := run(home, args...)
-	if r.code != 0 {
-		t.Fatalf("agentmesh %s: exit %d, stdout %q, stderr %q", strings.Join(args, " "), r.code, r.stdout, r.err)
+	if r.Code != 0 {
+		t.Fatalf("agentmesh %s: exit %d, stdout %q, stderr %q", strings.Join(args, " "), r.Code, r.Stdout, r.Stderr)
 	}
 	return r
 }
@@ -203,38 +177,17 @@ func runMain(m *testing.M) int {
 		return 1
 	}
 	defer func() { _ = os.RemoveAll(root) }()
-	binPath = filepath.Join(root, "agentmesh")
-	build := exec.Command("go", "build", "-trimpath", "-o", binPath, ".")
-	build.Dir = filepath.Join("..", "..")
-	build.Env = append(os.Environ(), "CGO_ENABLED=0")
-	if out, err := build.CombinedOutput(); err != nil {
-		fmt.Fprintf(os.Stderr, "e2e: go build failed: %v\n%s", err, out)
+	bins, err := e2ekit.BuildBinaries(root, map[string]string{
+		"agentmesh":         ".",
+		"agentmesh-mcponly": "./cmd/agentmesh-mcponly",
+		"agentmesh-server":  "./cmd/agentmesh-server",
+		"agentmesh-deploy":  "./cmd/agentmesh-deploy",
+	})
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "e2e:", err)
 		return 1
 	}
-	mcpOnlyBin = filepath.Join(root, "agentmesh-mcponly")
-	buildOnly := exec.Command("go", "build", "-trimpath", "-o", mcpOnlyBin, "./cmd/agentmesh-mcponly")
-	buildOnly.Dir = filepath.Join("..", "..")
-	buildOnly.Env = append(os.Environ(), "CGO_ENABLED=0")
-	if out, err := buildOnly.CombinedOutput(); err != nil {
-		fmt.Fprintf(os.Stderr, "e2e: go build agentmesh-mcponly failed: %v\n%s", err, out)
-		return 1
-	}
-	serverBin = filepath.Join(root, "agentmesh-server")
-	buildServer := exec.Command("go", "build", "-trimpath", "-o", serverBin, "./cmd/agentmesh-server")
-	buildServer.Dir = filepath.Join("..", "..")
-	buildServer.Env = append(os.Environ(), "CGO_ENABLED=0")
-	if out, err := buildServer.CombinedOutput(); err != nil {
-		fmt.Fprintf(os.Stderr, "e2e: go build agentmesh-server failed: %v\n%s", err, out)
-		return 1
-	}
-	deployBin = filepath.Join(root, "agentmesh-deploy")
-	buildDeploy := exec.Command("go", "build", "-trimpath", "-o", deployBin, "./cmd/agentmesh-deploy")
-	buildDeploy.Dir = filepath.Join("..", "..")
-	buildDeploy.Env = append(os.Environ(), "CGO_ENABLED=0")
-	if out, err := buildDeploy.CombinedOutput(); err != nil {
-		fmt.Fprintf(os.Stderr, "e2e: go build agentmesh-deploy failed: %v\n%s", err, out)
-		return 1
-	}
+	binPath, mcpOnlyBin, serverBin, deployBin = bins["agentmesh"], bins["agentmesh-mcponly"], bins["agentmesh-server"], bins["agentmesh-deploy"]
 	fx, err = startFixture(root)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "e2e: fixture:", err)
@@ -282,7 +235,6 @@ func runMain(m *testing.M) int {
 
 var (
 	listeningRE = regexp.MustCompile(`agentmesh server listening on (\S+) \((postgres), registration (\S+), issuer (\S+), leaf (\S+) until (\S+)\)`)
-	tokenRE     = regexp.MustCompile(`(?m)^token: (abe_\S+)$`)
 )
 
 // bootstrapCA gives the server that will run over the Postgres database dsn a CA,
@@ -315,12 +267,12 @@ func bootstrapCA(home, dir, dsn string) ([]string, error) {
 		admin("install", cert),
 	}
 	for i, st := range steps {
-		r := runBinEnv(st.bin, home, "", st.env, st.args...)
-		if r.code != 0 {
-			return nil, fmt.Errorf("%s %s: exit %d, stdout %q, stderr %q", filepath.Base(st.bin), strings.Join(st.args, " "), r.code, r.stdout, r.err)
+		r := e2ekit.RunBinEnv(st.bin, home, "", st.env, st.args...)
+		if r.Code != 0 {
+			return nil, fmt.Errorf("%s %s: exit %d, stdout %q, stderr %q", filepath.Base(st.bin), strings.Join(st.args, " "), r.Code, r.Stdout, r.Stderr)
 		}
 		if i == 2 {
-			if err := os.WriteFile(cert, []byte(r.stdout), 0o600); err != nil {
+			if err := os.WriteFile(cert, []byte(r.Stdout), 0o600); err != nil {
 				return nil, err
 			}
 		}
@@ -329,7 +281,7 @@ func bootstrapCA(home, dir, dsn string) ([]string, error) {
 }
 
 func startFixture(root string) (*fixture, error) {
-	f := &fixture{humanFx: newHumanFx(), root: root,
+	f := &fixture{HumanFx: e2ekit.NewHumanFx(), root: root,
 		homeA: filepath.Join(root, "home-a"), homeB: filepath.Join(root, "home-b"), homeC: filepath.Join(root, "home-c"),
 		srvOut: &testkit.LockedBuffer{}, srvErr: &testkit.LockedBuffer{}, srvDone: make(chan struct{})}
 	dsn, drop, err := pgtest.Schema()
@@ -347,32 +299,24 @@ func startFixture(root string) (*fixture, error) {
 		return nil, err
 	}
 	f.check = check
-	f.proxy = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		h := f.proxyH.Load()
-		if h == nil {
-			http.Error(w, "the server is not listening yet", http.StatusServiceUnavailable)
-			return
-		}
-		(*h).ServeHTTP(w, r)
-	}))
-	f.proxy.Start()
-	f.url = f.serverURL
+	f.proxyURL, f.setUpstream, f.closeProxy = e2ekit.NewLateProxy(f.check, f.violations.add)
+	f.URL = f.serverURL
 	// maintenance_interval_seconds=3600 (the maximum): no maintenance tick runs during the
 	// package, so TestRequestExamples' health row sees an empty /maintenance/jobs on every machine.
 	trust, err := bootstrapCA(filepath.Join(root, "home-server"), filepath.Join(root, "trust"), f.dsn)
 	if err != nil {
 		return f, err
 	}
-	srvArgs := append([]string{"-listen", "0.0.0.0:0", "-set", "session_retention_hours=1", "-set", "maintenance_interval_seconds=3600", "-set", "issuer=" + f.proxy.URL, "-set", f.issuers}, trust...)
+	srvArgs := append([]string{"-listen", "0.0.0.0:0", "-set", "session_retention_hours=1", "-set", "maintenance_interval_seconds=3600", "-set", "issuer=" + f.proxyURL, "-set", f.Issuers}, trust...)
 	f.srv = exec.Command(serverBin, srvArgs...)
-	f.srv.Env = append(environFor(filepath.Join(root, "home-server")), dsnEnv(f.dsn)...)
+	f.srv.Env = append(e2ekit.Environ(filepath.Join(root, "home-server")), dsnEnv(f.dsn)...)
 	f.srv.Stdout, f.srv.Stderr = f.srvOut, f.srvErr
 	if err := f.srv.Start(); err != nil {
 		return nil, err
 	}
 	go func() {
 		err := f.srv.Wait()
-		f.srvCode = exitCodeOf(err)
+		f.srvCode = e2ekit.ExitCodeOf(err)
 		close(f.srvDone)
 	}()
 	deadline := time.Now().Add(30 * time.Second)
@@ -384,9 +328,7 @@ func startFixture(root string) (*fixture, error) {
 				return f, fmt.Errorf("listening address %q: %w", m[1], err)
 			}
 			f.port = port
-			tu := &url.URL{Scheme: "http", Host: "127.0.0.1:" + port}
-			ph := f.check.Proxy(tu, f.violations.add)
-			f.proxyH.Store(&ph)
+			f.setUpstream("http://127.0.0.1:" + port)
 			break
 		}
 		select {
@@ -403,11 +345,11 @@ func startFixture(root string) (*fixture, error) {
 	}
 	for i := range f.tokens {
 		r := runServer(f.dsn, f.homeA, "admin", "enrollment", "create")
-		m := tokenRE.FindStringSubmatch(r.stdout)
-		if r.code != 0 || m == nil {
-			return f, fmt.Errorf("enrollment create: exit %d, stdout %q, stderr %q", r.code, r.stdout, r.err)
+		m := e2ekit.TokenFrom(r.Stdout)
+		if r.Code != 0 || m == "" {
+			return f, fmt.Errorf("enrollment create: exit %d, stdout %q, stderr %q", r.Code, r.Stdout, r.Stderr)
 		}
-		f.tokens[i] = m[1]
+		f.tokens[i] = m
 	}
 	reg := func(home, identity, tok string, withServer bool) result {
 		args := []string{"register", "-profile", "lab", "-identity", identity}
@@ -425,7 +367,7 @@ func startFixture(root string) (*fixture, error) {
 	// The control: the same identity registers with a valid token, so the
 	// refusal above is the missing token and nothing else.
 	f.regKimControl = reg(f.homeC, "kim", f.tokens[2], true)
-	if err := f.seed(f.homeA, f.dsn); err != nil {
+	if err := f.Seed(func(args ...string) result { return runServer(f.dsn, f.homeA, append([]string{"admin"}, args...)...) }); err != nil {
 		return f, err
 	}
 	return f, nil
@@ -437,8 +379,8 @@ func (f *fixture) stopServer() int {
 	if f.drop != nil {
 		defer f.drop() // after the server is down
 	}
-	defer f.close()
-	defer f.proxy.Close() // after the server is down; Close waits for in-flight proxy calls
+	defer f.Close()
+	defer f.closeProxy() // after the server is down; Close waits for in-flight proxy calls
 	select {
 	case <-f.srvDone:
 		return f.srvCode
@@ -457,88 +399,14 @@ func (f *fixture) stopServer() int {
 
 // --- background processes ------------------------------------------------
 
-// proc is an agentmesh command that is still running.
-type proc struct {
-	cmd  *exec.Cmd
-	out  *testkit.LockedBuffer
-	errb *testkit.LockedBuffer
-	done chan struct{}
-	code int
-}
+// proc is a command that is still running (e2ekit.Proc).
+type proc = e2ekit.Proc
 
 // startProc starts the agentmesh binary under home. It is killed when t ends, so a long
 // running process belongs to the t of the test that outlives its steps.
 func startProc(t *testing.T, home string, args ...string) *proc {
 	t.Helper()
-	return startProcBin(t, binPath, home, nil, args...)
-}
-
-// startProcBin is startProc for the binary bin.
-func startProcBin(t *testing.T, bin, home string, env []string, args ...string) *proc {
-	t.Helper()
-	p := &proc{out: &testkit.LockedBuffer{}, errb: &testkit.LockedBuffer{}, done: make(chan struct{})}
-	p.cmd = exec.Command(bin, args...)
-	p.cmd.Env = append(environFor(home), env...)
-	p.cmd.Stdout, p.cmd.Stderr = p.out, p.errb
-	if err := p.cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	go func() {
-		err := p.cmd.Wait()
-		p.code = exitCodeOf(err)
-		close(p.done)
-	}()
-	t.Cleanup(func() {
-		select {
-		case <-p.done:
-		default:
-			_ = p.cmd.Process.Kill()
-			<-p.done
-		}
-	})
-	return p
-}
-
-// exited waits up to d for the process to end and returns its exit code.
-func (p *proc) exited(d time.Duration) (int, bool) {
-	select {
-	case <-p.done:
-		return p.code, true
-	case <-time.After(d):
-		return 0, false
-	}
-}
-
-func (p *proc) running() bool {
-	select {
-	case <-p.done:
-		return false
-	default:
-		return true
-	}
-}
-
-func (p *proc) signal(s os.Signal) {
-	_ = p.cmd.Process.Signal(s)
-}
-
-// waitLines waits up to d until p.out holds n complete lines.
-func (p *proc) waitLines(n int, d time.Duration) []string {
-	deadline := time.Now().Add(d)
-	for {
-		lines := completeLines(p.out.String())
-		if len(lines) >= n || time.Now().After(deadline) {
-			return lines
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-}
-
-func completeLines(s string) []string {
-	if i := strings.LastIndex(s, "\n"); i >= 0 {
-		return strings.Split(s[:i], "\n")
-	}
-	return nil
+	return e2ekit.StartProc(t, binPath, home, args...)
 }
 
 // --- helpers over the commands -------------------------------------------
@@ -560,9 +428,9 @@ func openSession(t testing.TB, home, identity string) sessionInfo {
 	t.Helper()
 	r := mustRun(t, home, "session", "open", "-profile", "lab", "-identity", identity)
 	var s sessionInfo
-	decode(t, r.stdout, &s)
+	decode(t, r.Stdout, &s)
 	if s.Session == "" || s.DisplayName == "" {
-		t.Fatalf("session open printed %q", r.stdout)
+		t.Fatalf("session open printed %q", r.Stdout)
 	}
 	return s
 }
@@ -576,9 +444,9 @@ func sendAs(t testing.TB, home, identity, content string, flags ...string) int64
 	var res struct {
 		Seq int64 `json:"seq"`
 	}
-	decode(t, r.stdout, &res)
+	decode(t, r.Stdout, &res)
 	if res.Seq == 0 {
-		t.Fatalf("send printed %q", r.stdout)
+		t.Fatalf("send printed %q", r.Stdout)
 	}
 	return res.Seq
 }
@@ -601,7 +469,7 @@ func receiveOn(t testing.TB, home, session, ack string) receipt {
 	}
 	r := mustRun(t, home, args...)
 	var rc receipt
-	decode(t, r.stdout, &rc)
+	decode(t, r.Stdout, &rc)
 	return rc
 }
 
@@ -636,7 +504,7 @@ type mcpProc struct {
 func spawnMCP(t *testing.T, home string) *mcpProc {
 	t.Helper()
 	cmd := exec.Command(binPath, "mcp", "-profile", "lab", "-identity", "pat")
-	cmd.Env = environFor(home)
+	cmd.Env = e2ekit.Environ(home)
 	p := &mcpProc{cmd: cmd, stderr: &testkit.LockedBuffer{}}
 	cmd.Stderr = p.stderr
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -719,8 +587,8 @@ func TestSection24Sequence(t *testing.T) {
 		}},
 		{"1-register", func(t *testing.T) {
 			for name, r := range map[string]result{"pat": fx.regPat, "sam": fx.regSam, "kim with a token": fx.regKimControl} {
-				if r.code != 0 {
-					t.Fatalf("register %s: exit %d, stdout %q, stderr %q", name, r.code, r.stdout, r.err)
+				if r.Code != 0 {
+					t.Fatalf("register %s: exit %d, stdout %q, stderr %q", name, r.Code, r.Stdout, r.Stderr)
 				}
 			}
 			cfg, err := os.ReadFile(filepath.Join(configDir(homeA), "config.json"))
@@ -735,8 +603,8 @@ func TestSection24Sequence(t *testing.T) {
 			if fi.Mode().Perm() != 0o600 {
 				t.Fatalf("credential file %s has mode %v, want 0600", cred, fi.Mode().Perm())
 			}
-			if r := fx.regKimNoToken; r.code != 1 || !strings.Contains(r.err, "forbidden") {
-				t.Fatalf("register without a token: exit %d, stderr %q, want 1 and forbidden", r.code, r.err)
+			if r := fx.regKimNoToken; r.Code != 1 || !strings.Contains(r.Stderr, "forbidden") {
+				t.Fatalf("register without a token: exit %d, stderr %q, want 1 and forbidden", r.Code, r.Stderr)
 			}
 			if _, err := os.Stat(filepath.Join(configDir(homeA), "credentials", "lab", "kim")); err == nil {
 				t.Fatal("a refused registration left a credential file")
@@ -744,8 +612,8 @@ func TestSection24Sequence(t *testing.T) {
 		}},
 		{"2-token", func(t *testing.T) {
 			r := mustRun(t, homeA, "login", "-profile", "lab", "-identity", "pat")
-			if !strings.Contains(r.stdout, "logged in as pat") {
-				t.Fatalf("login printed %q", r.stdout)
+			if !strings.Contains(r.Stdout, "logged in as pat") {
+				t.Fatalf("login printed %q", r.Stdout)
 			}
 			if _, err := os.Stat(filepath.Join(dataDir(homeA), "tokens", "lab", "pat.json")); err != nil {
 				t.Fatalf("no token cache under host A's data dir: %v", err)
@@ -773,22 +641,22 @@ func TestSection24Sequence(t *testing.T) {
 			seq1 = sendAs(t, homeB, "sam", "hello from sam", "-subject", "e2e", "-key", "e2e-1")
 		}},
 		{"6-wake", func(t *testing.T) {
-			code, ok := waiter.exited(5 * time.Second)
+			code, ok := waiter.Exited(5 * time.Second)
 			if !ok || code != 0 {
-				t.Fatalf("wait: exited %v with code %d, stdout %q, stderr %q", ok, code, waiter.out.String(), waiter.errb.String())
+				t.Fatalf("wait: exited %v with code %d, stdout %q, stderr %q", ok, code, waiter.Out.String(), waiter.Errb.String())
 			}
 			want := fmt.Sprintf("{\"seq\":%d,\"count\":1,\"channels\":[\"general\"]}\n", seq1)
-			if waiter.out.String() != want {
-				t.Fatalf("wait printed %q, want %q", waiter.out.String(), want)
+			if waiter.Out.String() != want {
+				t.Fatalf("wait printed %q, want %q", waiter.Out.String(), want)
 			}
-			lines := watcher.waitLines(1, 5*time.Second)
+			lines := watcher.WaitLines(1, 5*time.Second)
 			wantLine := "agentmesh: 1 new message(s) for " + s2.DisplayName + " on general; call receive"
 			if len(lines) != 1 || lines[0] != wantLine {
-				t.Fatalf("watch printed %q, want exactly %q", watcher.out.String(), wantLine)
+				t.Fatalf("watch printed %q, want exactly %q", watcher.Out.String(), wantLine)
 			}
 			time.Sleep(time.Second)
-			if !watcher.running() {
-				t.Fatalf("watch exited %d after its wake line: stderr %q", watcher.code, watcher.errb.String())
+			if !watcher.Running() {
+				t.Fatalf("watch exited %d after its wake line: stderr %q", watcher.Code, watcher.Errb.String())
 			}
 		}},
 		{"7-receive", func(t *testing.T) {
@@ -810,7 +678,7 @@ func TestSection24Sequence(t *testing.T) {
 			// -no-ack here is accepted and has no effect with -session.
 			again := mustRun(t, homeA, "receive", "-profile", "lab", "-identity", "pat", "-session", s1.Session, "-no-ack")
 			var rc receipt
-			decode(t, again.stdout, &rc)
+			decode(t, again.Stdout, &rc)
 			if len(rc.Messages) != 0 {
 				t.Fatalf("a further receive returned %+v: the batch is not consumed", rc)
 			}
@@ -915,7 +783,7 @@ func TestSection24Sequence(t *testing.T) {
 					time.Sleep(200 * time.Millisecond)
 				}
 				r = runIn(homeA, `{"stop_hook_active":false}`, "stop-hook")
-				if strings.TrimSpace(r.stdout) != "" {
+				if strings.TrimSpace(r.Stdout) != "" {
 					break
 				}
 			}
@@ -924,12 +792,12 @@ func TestSection24Sequence(t *testing.T) {
 				Decision string `json:"decision"`
 				Reason   string `json:"reason"`
 			}
-			if err := json.Unmarshal([]byte(r.stdout), &out); err != nil {
-				t.Fatalf("stop-hook: exit %d, stdout %q, stderr %q, hook log %q", r.code, r.stdout, r.err, hookLogErr)
+			if err := json.Unmarshal([]byte(r.Stdout), &out); err != nil {
+				t.Fatalf("stop-hook: exit %d, stdout %q, stderr %q, hook log %q", r.Code, r.Stdout, r.Stderr, hookLogErr)
 			}
-			if r.code != 0 || out.Decision != "block" ||
+			if r.Code != 0 || out.Decision != "block" ||
 				!strings.Contains(out.Reason, "1 new message(s) for "+mcpName) || !strings.Contains(out.Reason, "background `agentmesh wait`") {
-				t.Fatalf("stop-hook: exit %d, %+v, hook log %q", r.code, out, hookLogErr)
+				t.Fatalf("stop-hook: exit %d, %+v, hook log %q", r.Code, out, hookLogErr)
 			}
 			if !strings.HasPrefix(out.Reason, "Agentmesh: you have no status; call set_status. ") {
 				t.Fatalf("stop-hook with no status: reason %q lacks the nudge prefix", out.Reason)
@@ -949,8 +817,8 @@ func TestSection24Sequence(t *testing.T) {
 			// With a fresh status the hook has nothing to nudge about.
 			mcp2.call(t, "set_status", map[string]any{"session": mcpSess, "tag": "idle", "text": "e2e stop-hook check"}, new(json.RawMessage))
 			silent := runIn(homeA, `{"stop_hook_active":false}`, "stop-hook")
-			if silent.code != 0 || silent.stdout != "" {
-				t.Fatalf("stop-hook after the ack: exit %d, stdout %q", silent.code, silent.stdout)
+			if silent.Code != 0 || silent.Stdout != "" {
+				t.Fatalf("stop-hook after the ack: exit %d, stdout %q", silent.Code, silent.Stdout)
 			}
 			lg := readHookLogs()
 			if string(lg) != logBefore {
@@ -958,38 +826,38 @@ func TestSection24Sequence(t *testing.T) {
 			}
 		}},
 		{"12-watch-ends-only-by-signal", func(t *testing.T) {
-			if !watcher.running() {
-				t.Fatalf("watch exited %d before the signal: stderr %q", watcher.code, watcher.errb.String())
+			if !watcher.Running() {
+				t.Fatalf("watch exited %d before the signal: stderr %q", watcher.Code, watcher.Errb.String())
 			}
-			before := watcher.out.String()
-			watcher.signal(syscall.SIGTERM)
-			code, ok := watcher.exited(5 * time.Second)
+			before := watcher.Out.String()
+			watcher.Signal(syscall.SIGTERM)
+			code, ok := watcher.Exited(5 * time.Second)
 			if !ok || code != 3 {
-				t.Fatalf("watch after SIGTERM: exited %v with code %d, stderr %q", ok, code, watcher.errb.String())
+				t.Fatalf("watch after SIGTERM: exited %v with code %d, stderr %q", ok, code, watcher.Errb.String())
 			}
-			if watcher.out.String() != before {
-				t.Fatalf("watch printed after the signal: %q, was %q", watcher.out.String(), before)
+			if watcher.Out.String() != before {
+				t.Fatalf("watch printed after the signal: %q, was %q", watcher.Out.String(), before)
 			}
 		}},
 		{"13-human-message-verified", func(t *testing.T) {
 			if mcp2 == nil {
 				t.Fatal("no mcp process from step 10")
 			}
-			humanSeq1 = humanSend(t, fx.humanFx, "general", "human one, signed by the server")
+			humanSeq1 = humanSend(t, fx.HumanFx, "general", "human one, signed by the server")
 			var rc humanReceipt
 			mcp2.call(t, "receive", map[string]any{"session": mcpSess}, &rc)
 			if len(rc.Messages) != 1 || len(rc.Dropped) != 0 {
 				t.Fatalf("receive after a human message: %+v", rc)
 			}
 			m := rc.Messages[0]
-			if m.Seq != humanSeq1 || m.SenderKind != "human" || m.Origin.Email != fx.humanAdmin || m.InContext == nil || !*m.InContext {
-				t.Fatalf("human message as the agent sees it: %+v, want seq %d, human, email %s, in_context true", m, humanSeq1, fx.humanAdmin)
+			if m.Seq != humanSeq1 || m.SenderKind != "human" || m.Origin.Email != fx.HumanAdmin || m.InContext == nil || !*m.InContext {
+				t.Fatalf("human message as the agent sees it: %+v, want seq %d, human, email %s, in_context true", m, humanSeq1, fx.HumanAdmin)
 			}
 			stepBatch = rc.Batch
 		}},
 		{"14-tampered-human-row-dropped", func(t *testing.T) {
 			secret := "human two, content that must not appear"
-			humanSeq2 = humanSend(t, fx.humanFx, "general", secret)
+			humanSeq2 = humanSend(t, fx.HumanFx, "general", secret)
 			tamperSigned(t, fx.dsn, humanSeq2)
 			var rc humanReceipt
 			mcp2.call(t, "receive", map[string]any{"session": mcpSess, "ack": stepBatch}, &rc)
@@ -1051,7 +919,7 @@ func TestSection24Sequence(t *testing.T) {
 			}
 			// The in-process rotation workflow (api/arazzo.yaml) wants a leaf that
 			// has signed no human message, so the administrator renews the leaf now.
-			status, body := authedCall(t, fx.url(), fx.humanBearer(t, fx.humanAdmin), http.MethodPost, "/v1/admin/signing-keys/rotate", "")
+			status, body := authedCall(t, fx.URL(), fx.HumanBearer(t, fx.HumanAdmin), http.MethodPost, "/v1/admin/signing-keys/rotate", "")
 			if status != http.StatusOK {
 				t.Fatalf("rotate after the human steps: %d %v", status, body)
 			}
@@ -1077,8 +945,8 @@ func cell(t *testing.T) sessionInfo {
 	s := openSession(t, fx.homeA, "pat")
 	t.Cleanup(func() {
 		drain(t, fx.homeA, s.Session)
-		if r := run(fx.homeA, "session", "close", "-profile", "lab", "-identity", "pat", s.Session); r.code != 0 {
-			t.Errorf("closing cell session %s: exit %d, stderr %q", s.Session, r.code, r.err)
+		if r := run(fx.homeA, "session", "close", "-profile", "lab", "-identity", "pat", s.Session); r.Code != 0 {
+			t.Errorf("closing cell session %s: exit %d, stderr %q", s.Session, r.Code, r.Stderr)
 		}
 	})
 	return s
@@ -1100,9 +968,9 @@ func watchArgs(session string) []string {
 // expectExit fails unless p ends with code within d.
 func expectExit(t *testing.T, what string, p *proc, want int, d time.Duration) {
 	t.Helper()
-	code, ok := p.exited(d)
+	code, ok := p.Exited(d)
 	if !ok || code != want {
-		t.Fatalf("%s: exited %v with code %d, want %d within %v; stdout %q, stderr %q", what, ok, code, want, d, p.out.String(), p.errb.String())
+		t.Fatalf("%s: exited %v with code %d, want %d within %v; stdout %q, stderr %q", what, ok, code, want, d, p.Out.String(), p.Errb.String())
 	}
 }
 
@@ -1141,8 +1009,8 @@ func TestExitCodeTable(t *testing.T) {
 		time.Sleep(300 * time.Millisecond)
 		sendAs(t, fx.homeB, "sam", "wake", "-subject", "cell")
 		expectExit(t, "wait", p, 0, 5*time.Second)
-		if !wakeJSONRE.MatchString(p.out.String()) {
-			t.Fatalf("wait printed %q", p.out.String())
+		if !wakeJSONRE.MatchString(p.Out.String()) {
+			t.Fatalf("wait printed %q", p.Out.String())
 		}
 	})
 
@@ -1150,8 +1018,8 @@ func TestExitCodeTable(t *testing.T) {
 		s := cell(t)
 		p := startProc(t, home, waitArgs(s.Session, "-timeout", "1s")...)
 		expectExit(t, "wait -timeout 1s", p, 1, 10*time.Second)
-		if p.out.String() != "" {
-			t.Fatalf("stdout %q, want empty", p.out.String())
+		if p.Out.String() != "" {
+			t.Fatalf("stdout %q, want empty", p.Out.String())
 		}
 	})
 
@@ -1159,13 +1027,13 @@ func TestExitCodeTable(t *testing.T) {
 		s := cell(t)
 		p := startProc(t, home, waitArgs(s.Session, "-timeout", "5s", "-profile", "nosuch")...)
 		expectExit(t, "wait -profile nosuch", p, 2, 10*time.Second)
-		if !strings.Contains(p.errb.String(), "agentmesh:") || p.out.String() != "" {
-			t.Fatalf("stdout %q, stderr %q", p.out.String(), p.errb.String())
+		if !strings.Contains(p.Errb.String(), "agentmesh:") || p.Out.String() != "" {
+			t.Fatalf("stdout %q, stderr %q", p.Out.String(), p.Errb.String())
 		}
 		// No -session and no state file for this harness (host C has none).
 		r := run(fx.homeC, "wait", "-profile", "lab", "-identity", "kim", "-timeout", "5s")
-		if r.code != 2 || !strings.Contains(r.err, "-session") || r.stdout != "" {
-			t.Fatalf("wait without -session: exit %d, stdout %q, stderr %q", r.code, r.stdout, r.err)
+		if r.Code != 2 || !strings.Contains(r.Stderr, "-session") || r.Stdout != "" {
+			t.Fatalf("wait without -session: exit %d, stdout %q, stderr %q", r.Code, r.Stdout, r.Stderr)
 		}
 	})
 
@@ -1175,11 +1043,11 @@ func TestExitCodeTable(t *testing.T) {
 		settle()
 		second := startProc(t, home, waitArgs(s.Session, "-timeout", "30s")...)
 		expectExit(t, "the replaced wait", first, 3, 2*time.Second)
-		if first.out.String() != "" || first.errb.String() != "" {
-			t.Fatalf("the replaced wait wrote stdout %q, stderr %q", first.out.String(), first.errb.String())
+		if first.Out.String() != "" || first.Errb.String() != "" {
+			t.Fatalf("the replaced wait wrote stdout %q, stderr %q", first.Out.String(), first.Errb.String())
 		}
-		if !second.running() {
-			t.Fatalf("the replacing wait ended: %d, %q", second.code, second.errb.String())
+		if !second.Running() {
+			t.Fatalf("the replacing wait ended: %d, %q", second.Code, second.Errb.String())
 		}
 	})
 
@@ -1187,10 +1055,10 @@ func TestExitCodeTable(t *testing.T) {
 		s := cell(t)
 		p := startProc(t, home, waitArgs(s.Session, "-timeout", "30s")...)
 		settle()
-		p.signal(syscall.SIGINT)
+		p.Signal(syscall.SIGINT)
 		expectExit(t, "wait after SIGINT", p, 3, 5*time.Second)
-		if p.out.String() != "" {
-			t.Fatalf("stdout %q, want empty", p.out.String())
+		if p.Out.String() != "" {
+			t.Fatalf("stdout %q, want empty", p.Out.String())
 		}
 	})
 
@@ -1213,8 +1081,8 @@ func TestExitCodeTable(t *testing.T) {
 		s := cell(t)
 		p := startProc(t, home, append(watchArgs(s.Session), "-profile", "nosuch")...)
 		expectExit(t, "watch -profile nosuch", p, 2, 10*time.Second)
-		if !strings.Contains(p.errb.String(), "agentmesh:") || p.out.String() != "" {
-			t.Fatalf("stdout %q, stderr %q", p.out.String(), p.errb.String())
+		if !strings.Contains(p.Errb.String(), "agentmesh:") || p.Out.String() != "" {
+			t.Fatalf("stdout %q, stderr %q", p.Out.String(), p.Errb.String())
 		}
 	})
 
@@ -1224,11 +1092,11 @@ func TestExitCodeTable(t *testing.T) {
 		settle()
 		second := startProc(t, home, watchArgs(s.Session)...)
 		expectExit(t, "the replaced watch", first, 3, 2*time.Second)
-		if first.out.String() != "" || first.errb.String() != "" {
-			t.Fatalf("the replaced watch wrote stdout %q, stderr %q", first.out.String(), first.errb.String())
+		if first.Out.String() != "" || first.Errb.String() != "" {
+			t.Fatalf("the replaced watch wrote stdout %q, stderr %q", first.Out.String(), first.Errb.String())
 		}
-		if !second.running() {
-			t.Fatalf("the replacing watch ended: %d, %q", second.code, second.errb.String())
+		if !second.Running() {
+			t.Fatalf("the replacing watch ended: %d, %q", second.Code, second.Errb.String())
 		}
 	})
 
@@ -1236,10 +1104,10 @@ func TestExitCodeTable(t *testing.T) {
 		s := cell(t)
 		p := startProc(t, home, watchArgs(s.Session)...)
 		settle()
-		p.signal(syscall.SIGHUP)
+		p.Signal(syscall.SIGHUP)
 		expectExit(t, "watch after SIGHUP", p, 3, 5*time.Second)
-		if p.out.String() != "" {
-			t.Fatalf("stdout %q, want empty", p.out.String())
+		if p.Out.String() != "" {
+			t.Fatalf("stdout %q, want empty", p.Out.String())
 		}
 	})
 
@@ -1258,7 +1126,7 @@ func TestExitCodeTable(t *testing.T) {
 			}
 		})
 		code, _ := h.exitCode()
-		lines := completeLines(h.out())
+		lines := e2ekit.CompleteLines(h.out())
 		if code != "4" || len(lines) != 1 || !wakeLineRE.MatchString(lines[0]) {
 			t.Fatalf("watch after its harness: exit %q, stdout %q, want 4 and the one wake line", code, h.out())
 		}
@@ -1268,15 +1136,15 @@ func TestExitCodeTable(t *testing.T) {
 		s := cell(t)
 		sendAs(t, fx.homeB, "sam", "wake", "-subject", "cell")
 		p := startProc(t, home, watchArgs(s.Session)...)
-		lines := p.waitLines(1, 10*time.Second)
+		lines := p.WaitLines(1, 10*time.Second)
 		if len(lines) != 1 || !wakeLineRE.MatchString(lines[0]) {
-			t.Fatalf("watch printed %q, want one wake line", p.out.String())
+			t.Fatalf("watch printed %q, want one wake line", p.Out.String())
 		}
 		time.Sleep(6 * time.Second) // watchMinGap (5 s) plus 1 s
-		if !p.running() {
-			t.Fatalf("watch ended on its own with %d: stderr %q", p.code, p.errb.String())
+		if !p.Running() {
+			t.Fatalf("watch ended on its own with %d: stderr %q", p.Code, p.Errb.String())
 		}
-		p.signal(syscall.SIGTERM)
+		p.Signal(syscall.SIGTERM)
 		expectExit(t, "watch after SIGTERM", p, 3, 5*time.Second)
 	})
 }
@@ -1302,7 +1170,7 @@ func foreignIssuer(t *testing.T, url string) *token.Issuer {
 // client's (ADR 0030 Decision 7).
 func TestClientHasNoCACommand(t *testing.T) {
 	r := run(fx.homeA, "ca", "init", "-dir", t.TempDir())
-	if r.code != 2 || !strings.Contains(r.err, `unknown command "ca"`) {
-		t.Fatalf("ca init: exit %d, stdout %q, stderr %q", r.code, r.stdout, r.err)
+	if r.Code != 2 || !strings.Contains(r.Stderr, `unknown command "ca"`) {
+		t.Fatalf("ca init: exit %d, stdout %q, stderr %q", r.Code, r.Stdout, r.Stderr)
 	}
 }

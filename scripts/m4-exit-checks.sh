@@ -30,6 +30,9 @@
 #       must not import internal/servertest (test-only: the server in the test
 #       process, ADR 0030 plan 3)
 #   . ./cmd/agentmesh-mcponly ./cmd/agentmesh-server ./cmd/agentmesh-deploy
+#       must not import internal/e2ekit (test-only: the helpers both
+#       end-to-end packages share, ADR 0030 plan 3 Task 27)
+#   . ./cmd/agentmesh-mcponly ./cmd/agentmesh-server ./cmd/agentmesh-deploy
 #       must not import internal/bus/local (test-only: the conformance suite's
 #       core-level transport; ADR 0030 Proposal 2)
 # Prints deps_ok=1 when nothing matched; otherwise one
@@ -89,6 +92,7 @@ import_check() {
 		check_deps "$p" internal/trusttest
 		check_deps "$p" internal/pgtest
 		check_deps "$p" internal/servertest
+		check_deps "$p" internal/e2ekit
 		check_deps "$p" internal/bus/local
 	done
 	if [ "$violations" -ne 0 ]; then

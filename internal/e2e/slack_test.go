@@ -7,17 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"net/http"
-	"net/http/httptest"
-	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/ericfitz/agentmesh/internal/e2ekit"
 	"github.com/ericfitz/agentmesh/internal/pgtest"
 	"github.com/ericfitz/agentmesh/internal/respcheck"
 	"github.com/ericfitz/agentmesh/internal/server/cmd"
@@ -33,22 +30,23 @@ import (
 // validating proxy as fixture 1's (one checker, one violation tally). The
 // slackFx variable is declared beside fx in e2e_test.go.
 type slackFixture struct {
-	*humanFx
+	*e2ekit.HumanFx
 	root, dsn, home string
 	drop            func() // drops the fixture's schema
 	fake            *slackfake.Fake
-	proxy           *httptest.Server
-	proxyH          atomic.Pointer[http.Handler]
+	proxyURL        string
+	setUpstream     func(upstream string)
+	closeProxy      func()
 	cancel          context.CancelFunc
 	done            chan struct{}
 	code            int
 	out, errb       *testkit.LockedBuffer
 }
 
-func (f *slackFixture) serverURL() string { return f.proxy.URL }
+func (f *slackFixture) serverURL() string { return f.proxyURL }
 
 func startSlackFixture(root string, check *respcheck.Checker, add func(error)) (*slackFixture, error) {
-	f := &slackFixture{humanFx: newHumanFx(), root: root, home: filepath.Join(root, "home-slack"),
+	f := &slackFixture{HumanFx: e2ekit.NewHumanFx(), root: root, home: filepath.Join(root, "home-slack"),
 		fake: slackfake.New(slackapi.Self{TeamID: "T1", UserID: "UBOT", BotID: "B1"}), // the team id: an empty one makes every user another workspace's
 		done: make(chan struct{}), out: &testkit.LockedBuffer{}, errb: &testkit.LockedBuffer{}}
 	dsn, drop, err := pgtest.Schema()
@@ -60,16 +58,8 @@ func startSlackFixture(root string, check *respcheck.Checker, add func(error)) (
 		drop()
 		return nil, err
 	}
-	f.proxy = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		h := f.proxyH.Load()
-		if h == nil {
-			http.Error(w, "the server is not listening yet", http.StatusServiceUnavailable)
-			return
-		}
-		(*h).ServeHTTP(w, r)
-	}))
-	f.proxy.Start()
-	f.url = f.serverURL
+	f.proxyURL, f.setUpstream, f.closeProxy = e2ekit.NewLateProxy(check, add)
+	f.URL = f.serverURL
 	ctx, cancel := context.WithCancel(context.Background())
 	f.cancel = cancel
 	ready := make(chan net.Addr, 1)
@@ -80,7 +70,7 @@ func startSlackFixture(root string, check *respcheck.Checker, add func(error)) (
 	}
 	go func() {
 		f.code = cmd.RunWith(ctx, append([]string{"-listen", "127.0.0.1:0", "-registration", "enrollment",
-			"-set", "session_retention_hours=1", "-set", "issuer=" + f.proxy.URL, "-set", f.issuers}, trust...), dsnEnv(f.dsn), f.out, f.errb,
+			"-set", "session_retention_hours=1", "-set", "issuer=" + f.proxyURL, "-set", f.Issuers}, trust...), dsnEnv(f.dsn), f.out, f.errb,
 			func(ctx context.Context, c cmd.Config) error {
 				c.Slack = f.fake
 				c.SlackCfg.PostInterval = 100 * time.Millisecond
@@ -97,9 +87,8 @@ func startSlackFixture(root string, check *respcheck.Checker, add func(error)) (
 	}()
 	select {
 	case a := <-ready:
-		h := check.Proxy(&url.URL{Scheme: "http", Host: a.String()}, add)
-		f.proxyH.Store(&h)
-		if err := f.seed(f.home, f.dsn); err != nil {
+		f.setUpstream("http://" + a.String())
+		if err := f.Seed(func(args ...string) result { return runServer(f.dsn, f.home, append([]string{"admin"}, args...)...) }); err != nil {
 			return f, err
 		}
 	case <-f.done:
@@ -110,41 +99,41 @@ func startSlackFixture(root string, check *respcheck.Checker, add func(error)) (
 	return f, nil
 }
 
-// token creates an enrollment token with the host command (a separate process
-// over the same Postgres schema).
-func (f *slackFixture) token(t testing.TB) string {
-	t.Helper()
-	r := mustRunServer(t, f.dsn, f.home, "admin", "enrollment", "create")
-	m := tokenRE.FindStringSubmatch(r.stdout)
-	if m == nil {
-		t.Fatalf("enrollment create printed %q", r.stdout)
+// target is the fixture as a replay and workflow target (the seam).
+func (f *slackFixture) target() *e2ekit.Target {
+	return &e2ekit.Target{
+		URL: f.serverURL(), Home: f.home, Human: f.HumanFx,
+		Admin: func(args ...string) result { return runServer(f.dsn, f.home, append([]string{"admin"}, args...)...) },
+		Slack: &e2ekit.SlackHooks{
+			AddUser: func(id, teamID, email, displayName string) {
+				f.fake.AddUser(slackapi.User{ID: id, TeamID: teamID, Email: email, DisplayName: displayName})
+			},
+			Posted: func(channelID, text string) bool {
+				ch, _ := f.fake.Channel(channelID)
+				for _, p := range ch.Posts {
+					if strings.Contains(p.Fallback+"\n"+p.Section, text) {
+						return true
+					}
+				}
+				return false
+			},
+			Say: func(channelID, userID, text string) { f.fake.Say(channelID, userID, text, "") },
+		},
 	}
-	return m[1]
 }
 
 // stop cancels the server and returns Run's exit code (-1: it did not return
 // in 70 s; Serve's shutdown is bounded at 60 s). It is safe to call twice.
 func (f *slackFixture) stop() int {
 	defer f.drop() // after the server is down
-	defer f.close()
-	defer f.proxy.Close()
+	defer f.Close()
+	defer f.closeProxy()
 	f.cancel()
 	select {
 	case <-f.done:
 		return f.code
 	case <-time.After(70 * time.Second):
 		return -1
-	}
-}
-
-func waitFor(t testing.TB, what func() string, d, every time.Duration, ok func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(d)
-	for !ok() {
-		if time.Now().After(deadline) {
-			t.Fatalf("%s: not within %s", what(), d)
-		}
-		time.Sleep(every)
 	}
 }
 
@@ -160,19 +149,19 @@ func TestSlackBridgeFixture(t *testing.T) {
 	mustCli := func(args ...string) result {
 		t.Helper()
 		r := cli(args...)
-		if r.code != 0 {
-			t.Fatalf("agentmesh %s: exit %d, stdout %q, stderr %q", strings.Join(args, " "), r.code, r.stdout, r.err)
+		if r.Code != 0 {
+			t.Fatalf("agentmesh %s: exit %d, stdout %q, stderr %q", strings.Join(args, " "), r.Code, r.Stdout, r.Stderr)
 		}
 		return r
 	}
 
 	// 1. Register an administrator and create the human.
-	mustRun(t, f.home, "register", "-profile", "lab", "-identity", "root", "-server", f.serverURL(), "-enrollment-token", f.token(t))
+	mustRun(t, f.home, "register", "-profile", "lab", "-identity", "root", "-server", f.serverURL(), "-enrollment-token", f.target().EnrollmentToken(t))
 	mustRunServer(t, f.dsn, f.home, "admin", "admins", "add", "-identity", "root")
 	hr := mustRunServer(t, f.dsn, f.home, "admin", "create-human", "ann@example.test")
-	human, ok := strings.CutSuffix(strings.TrimSpace(hr.stdout), " created")
+	human, ok := strings.CutSuffix(strings.TrimSpace(hr.Stdout), " created")
 	if !ok || human == "" {
-		t.Fatalf("create-human printed %q", hr.stdout)
+		t.Fatalf("create-human printed %q", hr.Stdout)
 	}
 
 	// 2. An open scope and a channel in it with a named-only ACL.
@@ -189,7 +178,7 @@ func TestSlackBridgeFixture(t *testing.T) {
 		SlackChannelID string `json:"slack_channel_id"`
 		NotInvited     []any  `json:"not_invited"`
 	}
-	decode(t, mustCli("bridges", "create", "-slack-name", "j9fx-room", "j9fx-room").stdout, &created)
+	decode(t, mustCli("bridges", "create", "-slack-name", "j9fx-room", "j9fx-room").Stdout, &created)
 	info, err := f.fake.FindPrivateChannel(ctx, "j9fx-room")
 	if err != nil {
 		t.Fatalf("FindPrivateChannel: %v", err)
@@ -209,21 +198,21 @@ func TestSlackBridgeFixture(t *testing.T) {
 	var list []struct {
 		Channel string `json:"channel"`
 	}
-	decode(t, mustCli("bridges", "list").stdout, &list)
+	decode(t, mustCli("bridges", "list").Stdout, &list)
 	if len(list) != 1 || list[0].Channel != "j9fx-room" {
 		t.Fatalf("bridges list = %+v", list)
 	}
 	var got struct {
 		State string `json:"state"`
 	}
-	decode(t, mustCli("bridges", "get", "j9fx-room").stdout, &got)
+	decode(t, mustCli("bridges", "get", "j9fx-room").Stdout, &got)
 	if got.State != "live" {
 		t.Fatalf("bridges get state = %q, want live", got.State)
 	}
 
 	// 6. Outbound: the bridge decorates the text, so Contains.
 	mustCli("send", "j9fx-room", "hello slack")
-	waitFor(t, func() string {
+	e2ekit.WaitFor(t, func() string {
 		return fmt.Sprintf("an outbound post containing 'hello slack' (fake Calls: Post=%d, Members=%d)", f.fake.Calls("Post"), f.fake.Calls("Members"))
 	}, 20*time.Second, 100*time.Millisecond, func() bool {
 		ch, _ := f.fake.Channel(id)
@@ -242,15 +231,15 @@ func TestSlackBridgeFixture(t *testing.T) {
 		SenderKind string `json:"sender_kind"`
 		Content    string `json:"content"`
 	}
-	waitFor(t, func() string {
+	e2ekit.WaitFor(t, func() string {
 		return fmt.Sprintf("an inbound message from the human in history (fake Calls: RunSocket=%d, UserInfo=%d, History=%d)", f.fake.Calls("RunSocket"), f.fake.Calls("UserInfo"), f.fake.Calls("History"))
 	}, 20*time.Second, 200*time.Millisecond, func() bool {
 		r := cli("history", "j9fx-room")
-		if r.code != 0 {
+		if r.Code != 0 {
 			return false
 		}
 		var h struct{ Messages []msg }
-		decode(t, r.stdout, &h)
+		decode(t, r.Stdout, &h)
 		return slices.ContainsFunc(h.Messages, func(m msg) bool {
 			return m.Sender == human && m.SenderKind == "human" && m.Content == "hello bus"
 		})
@@ -262,14 +251,14 @@ func TestSlackBridgeFixture(t *testing.T) {
 	if ch, _ := f.fake.Channel(id); !ch.Archived {
 		t.Errorf("the Slack channel is not archived after bridges remove")
 	}
-	if r := cli("bridges", "get", "j9fx-room"); r.code != 1 || !strings.Contains(r.err, "agentmesh: not_found:") || !strings.Contains(r.err, "has no bridge") {
-		t.Errorf("bridges get after remove: exit %d, stderr %q; want exit 1, not_found, 'has no bridge'", r.code, r.err)
+	if r := cli("bridges", "get", "j9fx-room"); r.Code != 1 || !strings.Contains(r.Stderr, "agentmesh: not_found:") || !strings.Contains(r.Stderr, "has no bridge") {
+		t.Errorf("bridges get after remove: exit %d, stderr %q; want exit 1, not_found, 'has no bridge'", r.Code, r.Stderr)
 	}
 
 	// 9. The control: fixture 1 has no Slack, so the same call is unavailable.
 	r := run(fx.homeA, "bridges", "list", "-profile", "lab", "-identity", "pat")
-	if r.code != 1 || !strings.Contains(r.err, "agentmesh: unavailable:") || !strings.Contains(r.err, "the Slack bridge is not configured") {
-		t.Errorf("fixture 1 bridges list: exit %d, stderr %q; want exit 1, unavailable, 'the Slack bridge is not configured'", r.code, r.err)
+	if r.Code != 1 || !strings.Contains(r.Stderr, "agentmesh: unavailable:") || !strings.Contains(r.Stderr, "the Slack bridge is not configured") {
+		t.Errorf("fixture 1 bridges list: exit %d, stderr %q; want exit 1, unavailable, 'the Slack bridge is not configured'", r.Code, r.Stderr)
 	}
 	if n := f.fake.Calls("AuthTest"); n < 1 {
 		t.Errorf("AuthTest calls = %d, want at least 1 (the bridge started over the fake)", n)

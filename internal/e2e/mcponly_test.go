@@ -18,6 +18,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ericfitz/agentmesh/internal/e2ekit"
+
 	"github.com/ericfitz/agentmesh/internal/testkit"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -33,29 +35,29 @@ func runOnly(home string, args ...string) result {
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, mcpOnlyBin, args...)
-	cmd.Env = environFor(home)
+	cmd.Env = e2ekit.Environ(home)
 	cmd.Dir = home // not the repository: its .local/agentmesh.json would select a profile
 	var o, e bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &o, &e
 	err := cmd.Run()
-	return result{code: exitCodeOf(err), stdout: o.String(), err: e.String()}
+	return result{Code: e2ekit.ExitCodeOf(err), Stdout: o.String(), Stderr: e.String()}
 }
 
 func newEnrollmentToken(t *testing.T) string {
 	t.Helper()
 	r := runServer(fx.dsn, fx.homeA, "admin", "enrollment", "create")
-	m := tokenRE.FindStringSubmatch(r.stdout)
-	if r.code != 0 || m == nil {
-		t.Fatalf("enrollment create: exit %d, stdout %q, stderr %q", r.code, r.stdout, r.err)
+	m := e2ekit.TokenFrom(r.Stdout)
+	if r.Code != 0 || m == "" {
+		t.Fatalf("enrollment create: exit %d, stdout %q, stderr %q", r.Code, r.Stdout, r.Stderr)
 	}
-	return m[1]
+	return m
 }
 
 // connectOnly starts `command args...` as an MCP server under home.
 func connectOnly(t *testing.T, home, command string, args ...string) (*mcp.ClientSession, *testkit.LockedBuffer) {
 	t.Helper()
 	cmd := exec.Command(command, args...)
-	cmd.Env = environFor(home)
+	cmd.Env = e2ekit.Environ(home)
 	cmd.Dir = home
 	stderr := &testkit.LockedBuffer{}
 	cmd.Stderr = stderr
@@ -95,9 +97,9 @@ func TestMCPOnly(t *testing.T) {
 
 	t.Run("1-check-reach", func(t *testing.T) {
 		r := runOnly(home, "check", "-server", url)
-		if r.code != 0 || !strings.Contains(r.stdout, "ok   reach: "+url) || !strings.Contains(r.stdout, "ok   health: ") ||
-			!strings.Contains(r.stdout, "next: agentmesh-mcponly register -server "+url+" -identity NAME") {
-			t.Fatalf("exit %d, stdout %q, stderr %q", r.code, r.stdout, r.err)
+		if r.Code != 0 || !strings.Contains(r.Stdout, "ok   reach: "+url) || !strings.Contains(r.Stdout, "ok   health: ") ||
+			!strings.Contains(r.Stdout, "next: agentmesh-mcponly register -server "+url+" -identity NAME") {
+			t.Fatalf("exit %d, stdout %q, stderr %q", r.Code, r.Stdout, r.Stderr)
 		}
 	})
 
@@ -107,8 +109,8 @@ func TestMCPOnly(t *testing.T) {
 			t.Fatal(err)
 		}
 		r := runOnly(home, "register", "-server", url, "-identity", "quinn", "-enrollment-token-file", file)
-		if r.code != 0 || strings.TrimSpace(r.stdout) != "registered quinn at "+url+" (created)" {
-			t.Fatalf("exit %d, stdout %q, stderr %q", r.code, r.stdout, r.err)
+		if r.Code != 0 || strings.TrimSpace(r.Stdout) != "registered quinn at "+url+" (created)" {
+			t.Fatalf("exit %d, stdout %q, stderr %q", r.Code, r.Stdout, r.Stderr)
 		}
 		b, err := os.ReadFile(filepath.Join(configDir(home), "config.json"))
 		if err != nil {
@@ -130,15 +132,15 @@ func TestMCPOnly(t *testing.T) {
 
 	t.Run("3-register-again", func(t *testing.T) {
 		r := runOnly(home, "register")
-		if r.code != 0 || strings.TrimSpace(r.stdout) != "registered quinn at "+url+" (existing key)" {
-			t.Fatalf("exit %d, stdout %q, stderr %q", r.code, r.stdout, r.err)
+		if r.Code != 0 || strings.TrimSpace(r.Stdout) != "registered quinn at "+url+" (existing key)" {
+			t.Fatalf("exit %d, stdout %q, stderr %q", r.Code, r.Stdout, r.Stderr)
 		}
 	})
 
 	t.Run("4-check-identity", func(t *testing.T) {
 		r := runOnly(home, "check")
-		if r.code != 0 || okLines(r.stdout) != 6 || strings.Contains(r.stdout, "FAIL") {
-			t.Fatalf("exit %d, stdout %q, stderr %q", r.code, r.stdout, r.err)
+		if r.Code != 0 || okLines(r.Stdout) != 6 || strings.Contains(r.Stdout, "FAIL") {
+			t.Fatalf("exit %d, stdout %q, stderr %q", r.Code, r.Stdout, r.Stderr)
 		}
 	})
 
@@ -146,8 +148,8 @@ func TestMCPOnly(t *testing.T) {
 	var args []string
 	t.Run("5-config", func(t *testing.T) {
 		r := runOnly(home, "config")
-		if r.code != 0 {
-			t.Fatalf("exit %d, stdout %q, stderr %q", r.code, r.stdout, r.err)
+		if r.Code != 0 {
+			t.Fatalf("exit %d, stdout %q, stderr %q", r.Code, r.Stdout, r.Stderr)
 		}
 		var doc struct {
 			MCPServers map[string]struct {
@@ -155,8 +157,8 @@ func TestMCPOnly(t *testing.T) {
 				Args    []string `json:"args"`
 			} `json:"mcpServers"`
 		}
-		if err := json.Unmarshal([]byte(strings.SplitN(r.stdout, "\n\n", 2)[0]), &doc); err != nil {
-			t.Fatalf("snippet is not JSON: %v\n%s", err, r.stdout)
+		if err := json.Unmarshal([]byte(strings.SplitN(r.Stdout, "\n\n", 2)[0]), &doc); err != nil {
+			t.Fatalf("snippet is not JSON: %v\n%s", err, r.Stdout)
 		}
 		e := doc.MCPServers["agentmesh"]
 		// Ruling 24: the path as the OS reports it, symlinks not resolved (a
@@ -202,8 +204,8 @@ func TestMCPOnly(t *testing.T) {
 
 	t.Run("7-register-without-token", func(t *testing.T) {
 		r := runOnly(t.TempDir(), "register", "-server", url, "-identity", "robin")
-		if r.code != 1 || !strings.Contains(r.err, "forbidden") || !strings.Contains(r.err, "requires an enrollment token") {
-			t.Fatalf("exit %d, stdout %q, stderr %q", r.code, r.stdout, r.err)
+		if r.Code != 1 || !strings.Contains(r.Stderr, "forbidden") || !strings.Contains(r.Stderr, "requires an enrollment token") {
+			t.Fatalf("exit %d, stdout %q, stderr %q", r.Code, r.Stdout, r.Stderr)
 		}
 	})
 
@@ -221,8 +223,8 @@ func TestMCPOnly(t *testing.T) {
 			t.Fatal(err)
 		}
 		r := runOnly(t.TempDir(), "check", "-server", url, "-identity", "ghost", "-credential", key)
-		if r.code != 1 || !strings.Contains(r.stdout, "FAIL token: unauthenticated") {
-			t.Fatalf("exit %d, stdout %q, stderr %q", r.code, r.stdout, r.err)
+		if r.Code != 1 || !strings.Contains(r.Stdout, "FAIL token: unauthenticated") {
+			t.Fatalf("exit %d, stdout %q, stderr %q", r.Code, r.Stdout, r.Stderr)
 		}
 	})
 
@@ -232,7 +234,7 @@ func TestMCPOnly(t *testing.T) {
 		// (plan 3 ruling 6; nothing special-cases the old values). The leaf keeps
 		// its name so the m10 count stays nine.
 		fresh := t.TempDir()
-		cfgDir, err := profile.ConfigDir(environFor(fresh))
+		cfgDir, err := profile.ConfigDir(e2ekit.Environ(fresh))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -249,8 +251,8 @@ func TestMCPOnly(t *testing.T) {
 		// (mcpserver TestToolsReportUnresolvedIdentity).
 		for _, c := range []string{"check", "config", "serve"} {
 			r := runOnly(fresh, c, "-identity", "quinn")
-			if r.code != 2 || !strings.Contains(r.err, path) || !strings.Contains(r.err, "mode") || (c == "serve" && r.stdout != "") {
-				t.Errorf("%s: exit %d, stdout %q, stderr %q", c, r.code, r.stdout, r.err)
+			if r.Code != 2 || !strings.Contains(r.Stderr, path) || !strings.Contains(r.Stderr, "mode") || (c == "serve" && r.Stdout != "") {
+				t.Errorf("%s: exit %d, stdout %q, stderr %q", c, r.Code, r.Stdout, r.Stderr)
 			}
 		}
 		_ = filepath.WalkDir(fresh, func(p string, d fs.DirEntry, err error) error {
@@ -376,8 +378,8 @@ func TestHelpExamples(t *testing.T) {
 			if leaf == "configure" || leaf == "verify" {
 				freshToken()
 				r := runOnly(home, "register", "-server", url, "-identity", identity, "-enrollment-token-file", tokenFile)
-				if r.code != 0 {
-					t.Fatalf("setup register: exit %d, stdout %q, stderr %q", r.code, r.stdout, r.err)
+				if r.Code != 0 {
+					t.Fatalf("setup register: exit %d, stdout %q, stderr %q", r.Code, r.Stdout, r.Stderr)
 				}
 			}
 			// The unreachable-server example names a port that was listening a moment ago.
@@ -398,15 +400,15 @@ func TestHelpExamples(t *testing.T) {
 					t.Fatalf("example %q does not start with agentmesh-mcponly", ex.line)
 				}
 				r := runOnly(home, fields[1:]...)
-				if r.code != ex.exit {
-					t.Errorf("$ %s: exit %d, want %d (stdout %q, stderr %q)", line, r.code, ex.exit, r.stdout, r.err)
+				if r.Code != ex.exit {
+					t.Errorf("$ %s: exit %d, want %d (stdout %q, stderr %q)", line, r.Code, ex.exit, r.Stdout, r.Stderr)
 					continue
 				}
-				got := strings.Split(r.stdout+"\n"+r.err, "\n")
+				got := strings.Split(r.Stdout+"\n"+r.Stderr, "\n")
 				for _, w := range ex.wants {
 					re := helpPattern(subst.Replace(w))
 					if !slices.ContainsFunc(got, re.MatchString) {
-						t.Errorf("$ %s: no output line matches %q\nstdout %q\nstderr %q", line, w, r.stdout, r.err)
+						t.Errorf("$ %s: no output line matches %q\nstdout %q\nstderr %q", line, w, r.Stdout, r.Stderr)
 					}
 				}
 			}

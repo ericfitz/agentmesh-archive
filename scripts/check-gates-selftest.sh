@@ -849,6 +849,8 @@ block_deps_rule_fires() {
 	deps_probe "$label" cmd/agentmesh-server/probe_m4.go "$m/internal/servertest" "deps_violation=$m/cmd/agentmesh-server imports $m/internal/servertest"
 	deps_probe "$label" cmd/agentmesh-deploy/probe_m4.go "$m/internal/servertest" "deps_violation=$m/cmd/agentmesh-deploy imports $m/internal/servertest"
 	deps_probe "$label" cmd/agentmesh-deploy/probe_m4.go "$m/internal/bus/local" "deps_violation=$m/cmd/agentmesh-deploy imports $m/internal/bus/local"
+	deps_probe "$label" cmd/agentmesh-server/probe_m4.go "$m/internal/e2ekit" "deps_violation=$m/cmd/agentmesh-server imports $m/internal/e2ekit"
+	deps_probe "$label" probe_m4.go "$m/internal/e2ekit" "deps_violation=$m imports $m/internal/e2ekit"
 	if bash "$wt/scripts/m4-exit-checks.sh" --deps-only >"$log" 2>&1; then
 		grep -qF 'deps_ok=1' "$log" || problem "$label" "clean tree: exit 0 without deps_ok=1"
 	else
@@ -2196,12 +2198,12 @@ block_spec_examples_fire() {
 		./internal/e2e/ '^TestRequestExamples$' TestRequestExamples/createTask \
 		'member parent of the live body is not in the example'
 	# 9. an operation loses its replay row
-	mutate_unit_block replay-row-missing internal/e2e/zz_examples_test.go \
+	mutate_unit_block replay-row-missing internal/e2ekit/examples.go \
 		'		{op: "peek", status: 200, live: sessionPath},' '' \
 		./internal/e2e/ '^TestRequestExamples$' TestRequestExamples/coverage \
 		'no row for peek'
 	# 10. an emptyOK entry that never fires fails its row, naming the pointer
-	mutate_unit_block replay-emptyok-stale internal/e2e/zz_examples_test.go \
+	mutate_unit_block replay-emptyok-stale internal/e2ekit/examples.go \
 		'emptyOK: []string{"/capabilities"}' 'emptyOK: []string{"/capabilities", "/bogus"}' \
 		./internal/e2e/ '^TestRequestExamples$' TestRequestExamples/createChannel \
 		'emptyOK /bogus never fired'

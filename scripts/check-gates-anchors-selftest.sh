@@ -136,6 +136,42 @@ want_rc 2
 grep -qF 'usage:' "$ERR" || problems="$problems; standard error lacks 'usage:'"
 case_end usage
 
+# only-unknown-label: exit 2, standard error names the label and lists the real ones
+run_mode --only no-such-block
+want_rc 2
+grep -qF "check-gates-selftest: unknown block 'no-such-block'" "$ERR" || problems="$problems; standard error lacks the unknown-block message"
+grep -qF 'gen-stray-file' "$ERR" || problems="$problems; standard error does not list the labels"
+[ ! -s "$FAKELOG" ] || problems="$problems; a command ran: $(head -n 1 "$FAKELOG")"
+case_end only-unknown-label
+
+# only-with-anchors: exit 2
+run_mode --anchors-only --only gen-stray-file
+want_rc 2
+grep -qF 'usage:' "$ERR" || problems="$problems; standard error lacks 'usage:'"
+case_end only-with-anchors
+
+# only-runs-one: only the named block's label is in the log (the fakes make every command fail, so the
+# block reports its problems; the point is which blocks ran)
+run_mode --only gen-stray-file
+want_text 'FAIL gen-stray-file'
+others=$(all | grep -E '^selftest: (ok|FAIL) ' | grep -vF 'gen-stray-file' || true)
+[ -z "$others" ] || problems="$problems; another block's label is in the log: $(printf '%s' "$others" | tail -n 3 | tr '\n' ' ')"
+[ "$(last)" = 'check-gates-selftest: FAILED (1 of '"$(rg -c '^	"[a-z0-9-]+ block_' "$CLONE/scripts/check-gates-selftest.sh")"' blocks)' ] || problems="$problems; last line is '$(last)'"
+case_end only-runs-one
+
+# no-tests-is-a-failure: a go whose test run reports no tests fails the block with "no test ran"
+# (a fake go for this case: `go test` prints the package line of an empty selection and exits 0)
+NT=$TMP/bin-notest
+mkdir -p "$NT"
+# shellcheck disable=SC2016 # the dollar is for the fake's own sh
+printf '%s\n' '#!/bin/sh' 'case "$1" in test) echo "ok  	example.com/pkg	0.01s [no tests to run]"; exit 0;; *) exit 97;; esac' >"$NT/go"
+chmod +x "$NT/go"
+RC=0
+(cd "$CLONE" && env FAKE_LOG="$FAKELOG" PATH="$NT:$FAKES:$PATH" bash scripts/check-gates-selftest.sh --only acl-check-removed) >"$OUT" 2>"$ERR" || RC=$?
+want_rc 1
+want_text 'selftest: FAIL acl-check-removed: no test ran'
+case_end no-tests-is-a-failure
+
 echo "cases: $((PASSED + FAILED)) passed: $PASSED failed: $FAILED"
 if [ "$FAILED" -ne 0 ]; then
   echo "failed:$NAMES"

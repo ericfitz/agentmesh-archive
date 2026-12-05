@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# check-gates-selftest.sh [COMMIT | --anchors-only]: self-test of the gate harness (Definition of Done C): one
+# check-gates-selftest.sh [COMMIT] [--only LABEL[,LABEL...]] | --anchors-only: self-test of the gate harness (Definition of Done C): one
 # real mutation per check, applied in a throwaway worktree of COMMIT (default HEAD), with the exact expected
 # FAIL/ok vector asserted for scripts/check-gates.sh, plus proofs that
 # scripts/ci-gate-negative.sh and scripts/ci-sim.sh fire.
@@ -11,6 +11,11 @@
 # a killed run leaves a worktree under $TMPDIR and maybe one container:
 # `git worktree prune` and `docker rm -f agentmesh-ci-sim-selftest` clear them.
 #
+# --only LABEL[,LABEL...] (hand tool, Task 3 of plan 3): runs only the named blocks, in table order; an unknown
+# label is exit 2 and lists the labels; with --anchors-only it is exit 2. The last line is
+# `check-gates-selftest: OK (<n> of <total> blocks)`. The pre-push runner never passes it.
+# A block whose `go test` ran nothing (`no tests to run` or `[no test files]`) fails: `selftest: FAIL <label>: no test ran`.
+#
 # --anchors-only (issue #87; part of make verify as anchors-check, seconds): checks the working tree
 # instead of a commit and runs nothing. The worktree is a snapshot of the working tree's tracked
 # content (git stash create), and only the blocks that call a covered helper run. Each covered helper
@@ -21,7 +26,7 @@
 # mutate_auth_block, mutate_replicas_block, mutate_file (so mutate_lint_block), mutate_unit_block,
 # mutate_lint_multi, mutate_pen, sites_probe, mutate_rm_block (the anchor is the file) and
 # mutate_spec_block (the scope line, then the text in its span: one anchor). Not covered, and marked
-# `uncovered` in the block list at the end (they mutate with sed or awk directly, or only add probe
+# `uncovered` in the BLOCKS table (they mutate with sed or awk directly, or only add probe
 # files, so they have no anchor text that must be unique): block_skip_in_wiring,
 # block_gen_edited, block_gen_stray, block_gen_spec_edited, block_ci_gate_negative, block_ci_sim,
 # block_search_postgres_phrase and block_search_sqlite_prefix (the sed mutations of
@@ -35,15 +40,98 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-usage="usage: check-gates-selftest.sh [COMMIT | --anchors-only]"
+ARGS=("$@")
+usage="usage: check-gates-selftest.sh [COMMIT] [--only LABEL[,LABEL...]] | --anchors-only"
 ANCHORS_ONLY=0
-if [ "${1:-}" = --anchors-only ]; then
-	[ $# -eq 1 ] || { echo "$usage" >&2; exit 2; }
-	ANCHORS_ONLY=1
-	COMMIT=HEAD
-else
-	[ $# -le 1 ] || { echo "$usage" >&2; exit 2; }
-	COMMIT=${1:-HEAD}
+ONLY=
+COMMIT=
+while [ $# -gt 0 ]; do
+	case "$1" in
+	--anchors-only) ANCHORS_ONLY=1 ;;
+	--only)
+		[ $# -ge 2 ] && [ -n "$2" ] || { echo "$usage" >&2; exit 2; }
+		ONLY=$2
+		shift
+		;;
+	-*) echo "$usage" >&2; exit 2 ;;
+	*)
+		[ -z "$COMMIT" ] || { echo "$usage" >&2; exit 2; }
+		COMMIT=$1
+		;;
+	esac
+	shift
+done
+if [ "$ANCHORS_ONLY" -eq 1 ] && { [ -n "$ONLY" ] || [ -n "$COMMIT" ]; }; then echo "$usage" >&2; exit 2; fi
+COMMIT=${COMMIT:-HEAD}
+
+# One entry per block: LABEL FUNCTION covered|uncovered, in the order the blocks run. The label is the block's
+# own label (the first one, for a block that checks several); `uncovered` blocks are skipped by --anchors-only
+# (see the header). --only takes labels from here.
+BLOCKS=(
+	"skip-in-wiring block_skip_in_wiring uncovered"
+	"unit-set-leaks-conformance block_unit_leak covered"
+	"gen-hand-edited block_gen_edited uncovered"
+	"gen-stray-file block_gen_stray uncovered"
+	"gen-spec-hand-edited block_gen_spec_edited uncovered"
+	"ci-gate-negative-fires block_ci_gate_negative uncovered"
+	"ci-sim-fails-and-cleans-up block_ci_sim uncovered"
+	"search-postgres-phrase block_search_postgres_phrase uncovered"
+	"search-sqlite-prefix block_search_sqlite_prefix uncovered"
+	"acl-check-removed block_acl_check_removed covered"
+	"pending-batch-wakes block_pending_batch_wakes covered"
+	"inproc-crosses-the-wire block_inproc_crosses_the_wire uncovered"
+	"deps-rule-fires block_deps_rule_fires uncovered"
+	"transport-check-fires block_transport_check_fires uncovered"
+	"bearer-signature-ignored block_bearer_signature_ignored covered"
+	"admin-flag-ignored block_admin_flag_ignored covered"
+	"m5-deps-rule-fires block_m5_deps_rule_fires uncovered"
+	"m7-deps-rule-fires block_m7_deps_rule_fires covered"
+	"notify-append-removed block_notify_append_removed covered"
+	"advisory-lock-ignored block_advisory_lock_ignored covered"
+	"sqlite-lease-ignored block_sqlite_lease_ignored covered"
+	"assertion-replay-ignored block_assertion_replay_ignored covered"
+	"m6-exit-script-fires block_m6_exit_script_fires uncovered"
+	"replaced-exit-code-ignored block_replaced_exit_ignored covered"
+	"m8-exit-script-fires block_m8_exit_script_fires uncovered"
+	"tui-hint-mutation block_tui_hint_mutation uncovered"
+	"slackbridge-overlap-row block_slackbridge_overlap_row covered"
+	"slackbridge-catchup-before-drain block_slackbridge_catchup_before_drain uncovered"
+	"access-rule-sites-fires block_access_rule_sites_fires covered"
+	"postgres-budget-physical-measure block_postgres_budget_physical_measure covered"
+	"eviction-message-floor-removed block_eviction_message_floor_removed covered"
+	"agent-status-rules-fire block_agent_status_rules_fire covered"
+	"m10-deps-rule-fires block_m10_deps_rule_fires uncovered"
+	"wire-roundtrip-fires block_wire_roundtrip_fires covered"
+	"tool-coverage-fires block_tool_coverage_fires covered"
+	"error-responses-fire block_error_responses_fire covered"
+	"spec-bounds-fire block_spec_bounds_fire covered"
+	"spec-validation-fires block_spec_validation_fires covered"
+	"spec-examples-fire block_spec_examples_fire covered"
+	"cats-gates-fire block_cats_gates_fire covered"
+	"trust-gates-fire block_trust_gates_fire covered"
+	"provenance-gates-fire block_provenance_gates_fire covered"
+	"m11-deps-rule-fires block_m11_deps_rule_fires uncovered"
+	"platform-selection-fires block_platform_selection_fires covered"
+)
+
+# in_list ITEM LIST...: ITEM is one of LIST.
+in_list() {
+	local item=$1 x
+	shift
+	for x in "$@"; do [ "$x" != "$item" ] || return 0; done
+	return 1
+}
+if [ -n "$ONLY" ]; then
+	IFS=, read -r -a ONLY_LABELS <<<"$ONLY"
+	known=()
+	for e in "${BLOCKS[@]}"; do read -r known_label _ <<<"$e"; known+=("$known_label"); done
+	for l in "${ONLY_LABELS[@]}"; do
+		in_list "$l" "${known[@]}" || {
+			echo "check-gates-selftest: unknown block '$l'" >&2
+			echo "labels: ${known[*]}" >&2
+			exit 2
+		}
+	done
 fi
 git -C "$ROOT" rev-parse --verify "$COMMIT^{commit}" >/dev/null 2>&1 || { echo "check-gates-selftest: '$COMMIT' is not a commit" >&2; exit 2; }
 # A SIGTERM, SIGINT, SIGHUP or SIGALRM must reach the foreground children too (issue #72): bash defers a
@@ -63,7 +151,7 @@ descendants() { # descendants PID: every descendant PID, deepest first
 	done
 }
 if [ -z "${CHECK_GATES_SELFTEST_INNER:-}" ]; then
-	CHECK_GATES_SELFTEST_INNER=1 bash "${BASH_SOURCE[0]}" "$@" &
+	CHECK_GATES_SELFTEST_INNER=1 bash "${BASH_SOURCE[0]}" "${ARGS[@]}" &
 	inner=$!
 	# shellcheck disable=SC2329 # invoked through the traps below
 	stop_inner() { # stop_inner EXIT_CODE
@@ -129,9 +217,32 @@ problem() {
 	block_ok=0
 }
 
-begin() { block_ok=1; }
+notest="$tmp/notest"
+: >"$notest"
+# go shadows the command inside the script: a `go test` whose output holds `no tests to run` or
+# `[no test files]` is recorded in $notest, and finish fails the block. Output and exit status pass through
+# (every caller sends stdout and stderr to the same log).
+go() {
+	if [ "${1:-}" != test ]; then command go "$@"; return; fi
+	local out="$tmp/gotest.$$.$RANDOM" rc=0
+	command go "$@" >"$out" 2>&1 || rc=$?
+	cat "$out"
+	if grep -qE 'no tests to run|\[no test files\]' "$out"; then echo "go $*" >>"$notest"; fi
+	rm -f "$out"
+	return "$rc"
+}
+# note_no_test LOG: record a run in LOG (a container run) that tested nothing.
+note_no_test() {
+	if grep -qE 'no tests to run|\[no test files\]' "$1"; then echo "go test (see $1)" >>"$notest"; fi
+}
+
+begin() { block_ok=1; : >"$notest"; }
 finish() {
 	if anchors_only; then return 0; fi
+	if [ -s "$notest" ]; then
+		problem "$1" "no test ran: $(head -n 1 "$notest")"
+		: >"$notest"
+	fi
 	if [ "$block_ok" -eq 1 ]; then echo "selftest: ok $1"; fi
 }
 
@@ -183,7 +294,10 @@ go_test_linux() {
 	if [ "$(uname -s)" = Linux ]; then
 		(cd "$wt" && go test "$@" >"$out" 2>&1)
 	else
-		(cd "$wt" && bash scripts/verify-linux.sh --tree --log "$out" -- go test "$@" >/dev/null 2>&1)
+		local rc=0
+		(cd "$wt" && bash scripts/verify-linux.sh --tree --log "$out" -- go test "$@" >/dev/null 2>&1) || rc=$?
+		note_no_test "$out"
+		return "$rc"
 	fi
 }
 # revert: undo every mutation in the throwaway worktree.
@@ -2198,55 +2312,24 @@ block_platform_selection_fires() {
 	revert
 }
 
-# uncovered BLOCK: a block with no anchor text that must be unique (see the header); the anchor-only mode skips it.
-uncovered() {
-	if ! anchors_only; then "$@"; fi
-}
-
-uncovered block_skip_in_wiring
-block_unit_leak
-uncovered block_gen_edited
-uncovered block_gen_stray
-uncovered block_gen_spec_edited
-uncovered block_ci_gate_negative
-uncovered block_ci_sim
-uncovered block_search_postgres_phrase
-uncovered block_search_sqlite_prefix
-block_acl_check_removed
-block_pending_batch_wakes
-uncovered block_inproc_crosses_the_wire
-uncovered block_deps_rule_fires
-uncovered block_transport_check_fires
-block_bearer_signature_ignored
-block_admin_flag_ignored
-uncovered block_m5_deps_rule_fires
-block_m7_deps_rule_fires
-block_notify_append_removed
-block_advisory_lock_ignored
-block_sqlite_lease_ignored
-block_assertion_replay_ignored
-uncovered block_m6_exit_script_fires
-block_replaced_exit_ignored
-uncovered block_m8_exit_script_fires
-uncovered block_tui_hint_mutation
-block_slackbridge_overlap_row
-uncovered block_slackbridge_catchup_before_drain
-block_access_rule_sites_fires
-block_postgres_budget_physical_measure
-block_eviction_message_floor_removed
-block_agent_status_rules_fire
-uncovered block_m10_deps_rule_fires
-block_wire_roundtrip_fires
-block_tool_coverage_fires
-block_error_responses_fire
-block_spec_bounds_fire
-block_spec_validation_fires
-block_spec_examples_fire
-block_cats_gates_fire
-block_trust_gates_fire
-block_provenance_gates_fire
-uncovered block_m11_deps_rule_fires
-block_platform_selection_fires
+# Run the blocks in table order: every block function has a label and every label a function (exit 2
+# otherwise, before anything runs); --only keeps the named ones; the anchor-only mode skips the uncovered ones.
+mapfile -t defined < <(declare -F | awk '{print $3}' | grep '^block_' | sort)
+mapfile -t tabled < <(for e in "${BLOCKS[@]}"; do read -r _ fn _ <<<"$e"; echo "$fn"; done | sort)
+for fn in "${defined[@]}"; do
+	in_list "$fn" "${tabled[@]}" || { echo "check-gates-selftest: block function $fn has no label in BLOCKS" >&2; exit 2; }
+done
+for fn in "${tabled[@]}"; do
+	declare -F "$fn" >/dev/null || { echo "check-gates-selftest: BLOCKS names $fn, which is not a function" >&2; exit 2; }
+done
+ran=0
+for e in "${BLOCKS[@]}"; do
+	read -r blabel fn cover <<<"$e"
+	if [ -n "$ONLY" ] && ! in_list "$blabel" "${ONLY_LABELS[@]}"; then continue; fi
+	if anchors_only && [ "$cover" = uncovered ]; then continue; fi
+	ran=$((ran + 1))
+	"$fn"
+done
 
 if anchors_only; then
 	if [ "$bad" -ne 0 ] || [ "$anchor_count" -eq 0 ]; then
@@ -2256,8 +2339,9 @@ if anchors_only; then
 	echo "check-gates-selftest: anchors OK ($anchor_count checked)"
 	exit 0
 fi
+if [ -n "$ONLY" ]; then suffix=" ($ran of ${#BLOCKS[@]} blocks)"; else suffix=""; fi
 if [ "$bad" -ne 0 ]; then
-	echo "check-gates-selftest: FAILED"
+	echo "check-gates-selftest: FAILED$suffix"
 	exit 1
 fi
-echo "check-gates-selftest: OK"
+echo "check-gates-selftest: OK$suffix"

@@ -94,14 +94,6 @@ func TestResolveIdentityOrder(t *testing.T) {
 		{"colon env", server, IdentitySelection{Env: "a:b"}, "", "", "a:b"},
 		{"backslash flag", server, IdentitySelection{Flag: `a\b`}, "", "", `a\\b`},
 		{"reserved flag", server, IdentitySelection{Flag: "CON"}, "", "", "CON"},
-		{"flag beats fallback", bare, IdentitySelection{Flag: "pat", Fallback: "efitz"}, "pat", "flag", ""},
-		{"profile identity beats fallback", server, IdentitySelection{Fallback: "efitz"}, "fromprofile", "profile", ""},
-		{"credential beats fallback", bare, IdentitySelection{Credentials: []string{"c"}, Fallback: "efitz"}, "c", "credential", ""},
-		{"fallback among two credentials", bare, IdentitySelection{Credentials: []string{"c", "efitz"}, Fallback: "efitz"}, "efitz", "os-user", ""},
-		{"fallback not among two credentials", bare, IdentitySelection{Credentials: []string{"c", "d"}, Fallback: "efitz"}, "", "", "identity is required: pass -identity"},
-		{"fallback with no credentials on a server", bare, IdentitySelection{Fallback: "efitz"}, "", "", "identity is required: pass -identity"},
-		{"invalid fallback", bare, IdentitySelection{Credentials: []string{"a:b", "c"}, Fallback: "a:b"}, "", "", "(os-user)"},
-		{"empty fallback", bare, IdentitySelection{Fallback: ""}, "", "", "identity is required: pass -identity"},
 		{"reserved profile identity", Profile{Name: "lab", Server: "https://h", Identity: "lpt1"}, IdentitySelection{}, "", "", "lpt1"},
 	}
 	for _, tc := range tests {

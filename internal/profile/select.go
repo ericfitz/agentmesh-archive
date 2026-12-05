@@ -3,7 +3,6 @@ package profile
 import (
 	"errors"
 	"fmt"
-	"slices"
 
 	"github.com/ericfitz/agentmesh/internal/names"
 	"github.com/ericfitz/agentmesh/internal/repoconfig"
@@ -56,19 +55,12 @@ func SelectName(sel Selection) (name, source string, err error) {
 type IdentitySelection struct {
 	Flag, Env   string
 	Credentials []string
-	// Fallback is the last resort, tried only when non-empty (the TUI sets it
-	// to the OS login name; every other command leaves it empty).
-	Fallback string
-	// SkipProfile ignores the profile's own identity and its single
-	// credential (the TUI, when the repository file selected the profile).
-	SkipProfile bool
 }
 
 // ResolveIdentity picks the identity: the flag, the environment, the
-// profile's identity, then the one credential file when
-// exactly one exists, then Fallback when set and it is
-// one of the credential files. The source is "flag", "env",
-// "profile", "credential" or "os-user".
+// profile's identity, then the one credential file when exactly one exists.
+// The source is "flag", "env", "profile" or "credential" (a human's sign-in
+// selects no identity here).
 func (p Profile) ResolveIdentity(sel IdentitySelection) (identity, source string, err error) {
 	pick := func(id, src string) (string, string, error) {
 		if err := names.FileNameRule(id); err != nil {
@@ -81,12 +73,10 @@ func (p Profile) ResolveIdentity(sel IdentitySelection) (identity, source string
 		return pick(sel.Flag, "flag")
 	case sel.Env != "":
 		return pick(sel.Env, "env")
-	case p.Identity != "" && !sel.SkipProfile:
+	case p.Identity != "":
 		return pick(p.Identity, "profile")
-	case len(sel.Credentials) == 1 && !sel.SkipProfile:
+	case len(sel.Credentials) == 1:
 		return pick(sel.Credentials[0], "credential")
-	case sel.Fallback != "" && slices.Contains(sel.Credentials, sel.Fallback):
-		return pick(sel.Fallback, "os-user")
 	}
 	return "", "", fmt.Errorf("%w: pass -identity, set AGENTMESH_IDENTITY, or set identity in profile %q", ErrIdentityRequired, p.Name)
 }

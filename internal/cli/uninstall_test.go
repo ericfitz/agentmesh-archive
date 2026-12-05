@@ -283,7 +283,7 @@ func TestRunUninstallMapsRefusalToExit1(t *testing.T) {
 func TestUninstallPurge(t *testing.T) {
 	f := newUninstFixture(t)
 	f.install(t)
-	markers := []string{filepath.Join(f.e.ConfigDir, "config.json.bak"), filepath.Join(f.e.DataDir, "agentmesh.sqlite")}
+	markers := []string{filepath.Join(f.e.ConfigDir, "config.json.bak"), filepath.Join(f.e.DataDir, ".DS_Store")}
 	for _, m := range markers {
 		if err := os.WriteFile(m, []byte("x"), 0o600); err != nil {
 			t.Fatal(err)

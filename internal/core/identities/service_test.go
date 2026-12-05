@@ -1290,60 +1290,27 @@ func TestResetCredentialHumanClearsSubject(t *testing.T) {
 	}
 }
 
-func TestRegisterLocalHuman(t *testing.T) {
-	ctx := context.Background()
-	s, _ := newSvc(t, nil)
-	for i := 0; i < 2; i++ {
-		if err := s.RegisterLocalHuman(ctx, "eric"); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if got := identityOf(t, s, "eric"); got.Kind != store.IdentityHuman {
-		t.Fatalf("kind = %q", got.Kind)
-	}
-	if n := generalSubscriptions(t, s, "eric"); n != 1 {
-		t.Fatalf("general subscriptions = %d", n)
-	}
-	// An existing keyless agent row is marked; one holding keys is conflict.
-	if err := s.RegisterLocal(ctx, "pat"); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.RegisterLocalHuman(ctx, "pat"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.Register(ctx, ModeOpen, RegisterInput{Identity: "kim", Key: genKey(t)}); err != nil {
-		t.Fatal(err)
-	}
-	holdsErr := s.RegisterLocalHuman(ctx, "kim")
-	wantCode(t, holdsErr, bus.CodeConflict)
-	if !errors.Is(holdsErr, ErrHoldsKeys) {
-		t.Fatalf("holds-keys conflict = %v, want errors.Is ErrHoldsKeys", holdsErr)
-	}
-	if got := identityOf(t, s, "kim"); got.Kind != store.IdentityAgent {
-		t.Fatalf("kim kind = %q", got.Kind)
-	}
-}
-
 // TestKeyStoringPathsRefuseHuman: Register is the only core path that stores
 // a key (PutPublicKey), and it refuses a human; create-identity and
 // reset-credential store none.
 func TestKeyStoringPathsRefuseHuman(t *testing.T) {
 	ctx := context.Background()
 	s, _ := newSvc(t, nil)
-	if err := s.RegisterLocalHuman(ctx, "eric"); err != nil {
+	const human = "eric@corp.example"
+	if _, _, err := s.CreateIdentityByEmail(ctx, human); err != nil {
 		t.Fatal(err)
 	}
-	_, err := s.Register(ctx, ModeOpen, RegisterInput{Identity: "eric", Key: genKey(t)})
+	_, err := s.Register(ctx, ModeOpen, RegisterInput{Identity: human, Key: genKey(t)})
 	wantCode(t, err, bus.CodeForbidden)
-	created, err := s.CreateIdentity(ctx, "eric")
+	created, err := s.CreateIdentity(ctx, human)
 	if err != nil || created {
 		t.Fatalf("CreateIdentity = %v, %v", created, err)
 	}
-	if _, err := s.ResetCredential(ctx, "eric"); err != nil {
+	if _, err := s.ResetCredential(ctx, human); err != nil {
 		t.Fatal(err)
 	}
 	tx(t, s, func(ctx context.Context, tx store.Tx) error {
-		if ks, err := tx.PublicKeys(ctx, "eric"); err != nil || len(ks) != 0 {
+		if ks, err := tx.PublicKeys(ctx, human); err != nil || len(ks) != 0 {
 			t.Fatalf("keys = %v, %v", ks, err)
 		}
 		return nil
@@ -1397,33 +1364,6 @@ func TestHumanOverlap(t *testing.T) {
 		return nil
 	})
 	wantOneBinding(t, s, "eric@corp.example")
-
-	errs := make(chan error, n)
-	for range n {
-		wg.Add(1)
-		go func() { defer wg.Done(); errs <- s.RegisterLocalHuman(ctx, "kim") }()
-	}
-	wg.Wait()
-	close(errs)
-	for err := range errs {
-		if err != nil {
-			t.Fatalf("overlapping RegisterLocalHuman: %v", err)
-		}
-	}
-	if k := identityOf(t, s, "kim").Kind; k != store.IdentityHuman {
-		t.Fatalf("kim kind = %q", k)
-	}
-	if got := generalSubscriptions(t, s, "kim"); got != 1 {
-		t.Fatalf("%d general subscriptions for kim, want 1", got)
-	}
-	// RegisterLocalHuman makes no binding (the OS login is not a corporate
-	// identity), however many callers overlapped.
-	tx(t, s, func(ctx context.Context, tx store.Tx) error {
-		if b, err := tx.HumanBinding(ctx, "kim"); !errors.Is(err, store.ErrNotFound) {
-			t.Fatalf("kim binding = %+v, %v; want ErrNotFound", b, err)
-		}
-		return nil
-	})
 }
 
 // wantOneBinding fails unless email names exactly one email binding, its own,

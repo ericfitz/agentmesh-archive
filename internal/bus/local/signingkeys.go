@@ -6,7 +6,7 @@ import (
 	ab2bus "github.com/ericfitz/agentmesh/internal/bus"
 )
 
-// The signing key operations: local mode has no signing keys (it mints no
+// The signing key operations: the in-process Bus has no signing keys (it mints no
 // bearers), so both answer unavailable.
 func errSigningKeysNotConfigured() error {
 	return ab2bus.Errorf(ab2bus.CodeUnavailable, false, "%s", ab2bus.SigningKeysNotConfigured)

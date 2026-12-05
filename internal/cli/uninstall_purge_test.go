@@ -12,9 +12,11 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/ericfitz/agentmesh/internal/profile"
 	"github.com/ericfitz/agentmesh/internal/sessionstate"
 )
 
@@ -118,7 +120,7 @@ func TestUninstallPurgeSymlinkedDirs(t *testing.T) {
 func TestUninstallPurgeRefusesStrangers(t *testing.T) {
 	f := newUninstFixture(t)
 	for _, p := range []string{filepath.Join(f.e.ConfigDir, "credentials", "default", "pat"), filepath.Join(f.e.ConfigDir, "config.json.bak"),
-		filepath.Join(f.e.DataDir, "agentmesh.sqlite-wal"), filepath.Join(f.e.DataDir, "logs", "hook-4242.log")} {
+		filepath.Join(f.e.DataDir, "tokens", "default", "pat.json"), filepath.Join(f.e.DataDir, "logs", "hook-4242.log")} {
 		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -140,7 +142,7 @@ func TestUninstallPurgeRefusesStrangers(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "notes.txt") || !strings.Contains(err.Error(), "Documents") || !strings.Contains(err.Error(), "nothing was deleted") {
 		t.Fatalf("err = %v, want a refusal naming the strangers\n%s", err, out)
 	}
-	if strings.Contains(err.Error(), "agentmesh.sqlite-wal") || strings.Contains(err.Error(), "logs") {
+	if strings.Contains(err.Error(), "tokens") || strings.Contains(err.Error(), "logs") {
 		t.Errorf("refusal names agentmesh's own entries: %v", err)
 	}
 	if after := uninstSnapshot(t, f.e.Home, f.e.ConfigDir, f.e.DataDir); len(after) != len(before) {
@@ -155,7 +157,7 @@ func TestUninstallPurgeAcceptsAgentmeshContent(t *testing.T) {
 	f := newUninstFixture(t)
 	for _, rel := range []string{
 		"config/config.json.bak", "config/config.json.tmp-0123456789abcdef", "config/credentials/default/pat", "config/trust/default/root.pem",
-		"data/agentmesh.sqlite", "data/agentmesh.sqlite-wal", "data/agentmesh.sqlite-shm", "data/tokens/default/pat.json",
+		"data/tokens/default/pat.json",
 		"data/sessions/.state.lock", "data/logs/hook-4242.log",
 	} {
 		p := filepath.Join(filepath.Dir(f.e.ConfigDir), filepath.FromSlash(rel))
@@ -177,6 +179,48 @@ func TestUninstallPurgeAcceptsAgentmeshContent(t *testing.T) {
 	}
 	if !strings.Contains(out, "Type yes to continue") || !strings.Contains(out, f.e.DataDir) {
 		t.Errorf("no confirmation listing the data directory:\n%s", out)
+	}
+}
+
+// TestPurgeAllowedNames: the data directory holds exactly tokens, sessions,
+// logs and .DS_Store (plus the atomicfile and .bak suffixes); every other
+// top-level name is refused.
+func TestPurgeAllowedNames(t *testing.T) {
+	if got, want := dataDirNames, []string{"tokens", "sessions", "logs", ".DS_Store"}; !slices.Equal(got, want) {
+		t.Fatalf("dataDirNames = %q, want %q", got, want)
+	}
+}
+
+// TestPurgeRefusesLeftoverSQLite: a database an earlier build left behind
+// (plan ruling 9) makes -purge refuse, naming it, and deletes nothing.
+func TestPurgeRefusesLeftoverSQLite(t *testing.T) {
+	for _, name := range []string{"agentmesh.sqlite", "agentmesh.sqlite-wal", "agentmesh.sqlite-shm", "agentmesh.sqlite-journal"} {
+		t.Run(name, func(t *testing.T) {
+			f := newUninstFixture(t)
+			f.e.writeProfile(t, profile.Profile{Name: "default", Server: "http://127.0.0.1:1"})
+			leftover := filepath.Join(f.e.DataDir, name)
+			if err := os.MkdirAll(f.e.DataDir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(leftover, []byte("x"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			before := uninstSnapshot(t, f.e.Home, f.e.ConfigDir, f.e.DataDir)
+			out, err := f.uninstall(t, true, false)
+			var ue *usageError
+			if err == nil || !strings.Contains(err.Error(), name) || !strings.Contains(err.Error(), "nothing was deleted") {
+				t.Fatalf("err = %v, want a refusal naming %s\n%s", err, name, out)
+			}
+			if !errors.As(err, &ue) {
+				t.Errorf("err %T is not a usage error (exit 2)", err)
+			}
+			if after := uninstSnapshot(t, f.e.Home, f.e.ConfigDir, f.e.DataDir); len(after) != len(before) {
+				t.Errorf("files changed although the purge was refused")
+			}
+			if _, err := os.Stat(leftover); err != nil {
+				t.Errorf("leftover deleted: %v", err)
+			}
+		})
 	}
 }
 
@@ -405,7 +449,7 @@ func purgeWith(t *testing.T, f *uninstFixture, answer string, tbl *fakeTable) (s
 
 func putPurgeContent(t *testing.T, f *uninstFixture) {
 	t.Helper()
-	for _, p := range []string{filepath.Join(f.e.ConfigDir, "credentials", "default", "pat"), filepath.Join(f.e.DataDir, "agentmesh.sqlite")} {
+	for _, p := range []string{filepath.Join(f.e.ConfigDir, "credentials", "default", "pat"), filepath.Join(f.e.DataDir, "tokens", "default", "pat.json")} {
 		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -417,7 +461,7 @@ func putPurgeContent(t *testing.T, f *uninstFixture) {
 
 func purgeKept(t *testing.T, f *uninstFixture) {
 	t.Helper()
-	for _, p := range []string{filepath.Join(f.e.ConfigDir, "credentials", "default", "pat"), filepath.Join(f.e.DataDir, "agentmesh.sqlite")} {
+	for _, p := range []string{filepath.Join(f.e.ConfigDir, "credentials", "default", "pat"), filepath.Join(f.e.DataDir, "tokens", "default", "pat.json")} {
 		if _, err := os.Stat(p); err != nil {
 			t.Errorf("%s was deleted: %v", p, err)
 		}

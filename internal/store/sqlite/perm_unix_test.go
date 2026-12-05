@@ -64,7 +64,7 @@ func TestOpenCreatesPrivateFile(t *testing.T) {
 	}
 }
 
-// TestOpenWarnsOnReadableFile: without RequirePrivate (local mode) an existing
+// TestOpenWarnsOnReadableFile: without RequirePrivate an existing
 // group- or world-readable file is opened with a warning naming the path and
 // mode; the mode is left as it is. A local database is not a server's, so the
 // warning does not call it one.

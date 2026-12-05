@@ -37,8 +37,7 @@ type Options struct {
 	Store       sqlstore.Options
 	// RequirePrivate refuses an existing database file that is group- or
 	// world-accessible (the server sets it: the file holds its trust material
-	// and its identities, so read access equals admin). False only warns, for
-	// the local mode's database, which holds the bus's messages alone.
+	// and its identities, so read access equals admin). False only warns.
 	RequirePrivate bool
 	// Logger receives the warning about a group- or world-accessible database
 	// file when RequirePrivate is false; nil discards it.

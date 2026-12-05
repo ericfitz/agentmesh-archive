@@ -34,8 +34,8 @@ var testTUITable procs.Table
 // RunTUI is `agentmesh tui [-profile P] [-identity I] [-log-file PATH]`. Ported from v1
 // main.go's tui case at 906dec8, without -config and -as: the identity is
 // chosen by Decision 71 like every command. It runs the TUI over the Bus of
-// client.Open (local or server mode) and runs the maintenance loop in local
-// mode. Exit 0 on a clean quit, 1 with `agentmesh: <err>` on stderr, 2 on a
+// client.Open as the human who signs in through the profile's oidc setting
+// (-identity is exit 2). Exit 0 on a clean quit, 1 with `agentmesh: <err>` on stderr, 2 on a
 // usage or resolution error.
 func RunTUI(ctx context.Context, args []string, environ []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs := newFlagSet("tui", stderr)
@@ -63,7 +63,6 @@ func RunTUI(ctx context.Context, args []string, environ []string, stdin io.Reade
 	o.HumanSignIn = true
 	o.HumanOpenBrowser = testOpenBrowser
 	o.HumanAnnounce = func(u string) { _, _ = fmt.Fprintf(stderr, "agentmesh tui: sign in at %s\n", u) }
-	o.HumanIdentity = true
 	table := procs.System
 	if testTUITable != nil {
 		table = testTUITable
@@ -71,8 +70,8 @@ func RunTUI(ctx context.Context, args []string, environ []string, stdin io.Reade
 	log, closeLog, defaultLog := openTUILog(o.Environ, *logFile, stderr, table)
 	defer closeLog()
 	notice, noticeUp := gatedNotice(stderr)
-	// The SQLite open warning reached stderr before the log existed; keep that
-	// and record it in the log too (Warn and above, until the screen is up).
+	// A warning raised while the connection opens reaches stderr before the log
+	// exists; keep that and record it in the log too (Warn and above, until the screen is up).
 	tee := &stderrTee{inner: log.Handler(), w: slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: slog.LevelWarn}), up: new(atomic.Bool)}
 	o.Logger = slog.New(tee)
 	screenUp := func() { noticeUp(); tee.up.Store(true) }
@@ -184,7 +183,7 @@ func openTUILog(environ []string, path string, stderr io.Writer, table procs.Tab
 }
 
 // stderrTee passes every record to the log and, until the screen is up, also
-// writes Warn and above to stderr, so the SQLite open warning is both shown
+// writes Warn and above to stderr, so an open-time warning is both shown
 // before the screen and recorded.
 type stderrTee struct {
 	inner slog.Handler

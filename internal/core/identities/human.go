@@ -10,18 +10,6 @@ import (
 	"github.com/ericfitz/agentmesh/internal/store"
 )
 
-// ErrHoldsKeys is what RegisterLocalHuman's holds-keys conflict matches under
-// errors.Is, so a caller can tell it from a conflict left by exhausted reruns
-// without reading message text. The error is still a conflict *bus.Error.
-var ErrHoldsKeys = errors.New("identity holds keys, so it cannot be a human")
-
-// holdsKeysError is the conflict *bus.Error that also matches ErrHoldsKeys.
-type holdsKeysError struct{ be *bus.Error }
-
-func (e holdsKeysError) Error() string        { return e.be.Error() }
-func (e holdsKeysError) Unwrap() error        { return e.be }
-func (e holdsKeysError) Is(target error) bool { return target == ErrHoldsKeys }
-
 // CreateIdentityByEmail creates the human identity named by email (spec 4):
 // the email is normalized, the identity's name is the normalized address, and
 // the binding has no issuer and no provider subject until the human first
@@ -142,40 +130,6 @@ func (s Service) LookupHumanByEmail(ctx context.Context, email string) (string, 
 		return "", core.FromStore(err)
 	}
 	return name, nil
-}
-
-// RegisterLocalHuman is RegisterLocal for the TUI's OS-login identity in a
-// local profile: the row is created if missing and marked human, in one
-// transaction; idempotent. An identity that holds keys is conflict.
-func (s Service) RegisterLocalHuman(ctx context.Context, name string) error {
-	if err := (channels.Service{Core: s.Core}).EnsureGeneral(ctx); err != nil {
-		return err
-	}
-	var err error
-	for attempt := 1; ; attempt++ {
-		err = s.Store.Tx(ctx, func(ctx context.Context, tx store.Tx) error {
-			if _, err := tx.Identity(ctx, name); errors.Is(err, store.ErrNotFound) {
-				if err := createWithGeneral(ctx, tx, name, s.NowMs()); err != nil {
-					return err
-				}
-			} else if err != nil {
-				return err
-			}
-			ks, err := tx.PublicKeys(ctx, name)
-			if err != nil {
-				return err
-			}
-			if len(ks) > 0 {
-				return holdsKeysError{core.E(bus.CodeConflict, "identity %q holds keys, so it cannot be a human", name)}
-			}
-			return tx.MarkHuman(ctx, name)
-		})
-		if errors.Is(err, store.ErrConflict) && attempt < maxAttempts {
-			continue
-		}
-		break
-	}
-	return core.FromStore(err)
 }
 
 // HumanSignIn is the outcome of SignInHuman: the identity the claims resolve

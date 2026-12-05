@@ -21,13 +21,6 @@ type Options struct {
 	Cwd     string // "": os.Getwd
 	// Profile and Identity are the -profile and -identity flags.
 	Profile, Identity string
-	// FallbackIdentity is the identity used when nothing else selects one
-	// (Decision 71's last step); only the TUI sets it, to the OS login name.
-	FallbackIdentity string
-	// HumanIdentity (the TUI only) ignores the profile's identity when the
-	// repository file selected the profile, so the human never shares the
-	// agent's identity there (TUI decision 11).
-	HumanIdentity bool
 	// HumanSignIn (server mode) makes the caller a human who signs in through
 	// the profile's oidc provider (spec 5.3): no identity is selected and Open
 	// obtains the bearer, opening the browser when there is no usable session.
@@ -159,13 +152,13 @@ func Resolve(o Options) (Resolved, error) {
 	}
 	if o.HumanSignIn {
 		if r.Profile.OIDC == nil {
-			return Resolved{}, resolveErr(fmt.Errorf("profile %q has no oidc setting: on a server profile a human signs in through the corporate provider", r.Profile.Name))
+			return Resolved{}, resolveErr(fmt.Errorf("profile %q has no oidc setting: on a server profile a human signs in through the corporate provider; run `agentmesh-deploy up -human EMAIL` for a local server, or add oidc to the profile", r.Profile.Name))
 		}
 		r.IdentitySource = "sign-in"
 		return r, nil
 	}
 	envIdentity, _ := profile.Getenv(o.Environ, "AGENTMESH_IDENTITY")
-	r.Identity, r.IdentitySource, err = r.Profile.ResolveIdentity(profile.IdentitySelection{Flag: o.Identity, Env: envIdentity, Credentials: creds, Fallback: o.FallbackIdentity, SkipProfile: o.HumanIdentity && src == profile.SourceRepo})
+	r.Identity, r.IdentitySource, err = r.Profile.ResolveIdentity(profile.IdentitySelection{Flag: o.Identity, Env: envIdentity, Credentials: creds})
 	if err != nil {
 		if r.BuiltInDefault {
 			err = fmt.Errorf("%w%s", err, deployHint)

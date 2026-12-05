@@ -93,7 +93,6 @@ func runSigningKeysRotate(ctx context.Context, args []string, environ []string, 
 		return c.usageErr("profile %q has no oidc setting: a forced renewal signs in as a human through the corporate provider", sel.Profile.Name)
 	}
 	c.o.HumanSignIn = true
-	c.o.HumanIdentity = true
 	c.o.HumanOpenBrowser = testOpenBrowser
 	c.o.HumanAnnounce = func(u string) { _, _ = fmt.Fprintf(stderr, "agentmesh signing-keys rotate: sign in at %s\n", u) }
 	conn, code := c.connect(ctx, environ)

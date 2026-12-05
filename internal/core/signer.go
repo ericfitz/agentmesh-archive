@@ -18,7 +18,7 @@ type HumanMessage struct {
 	Origin                            bus.Origin
 }
 
-// Signer signs human messages (section 4.6); nil in local mode. The port keeps
+// Signer signs human messages (section 4.6); nil when nothing signs. The port keeps
 // internal/provenance and internal/pki out of this package: the adapter owns them.
 type Signer interface {
 	// Sign returns the compact JWS over m and the trust_material row id of the
@@ -32,7 +32,7 @@ type Signer interface {
 	Behind()
 }
 
-// Signer is the process's signer, nil in local mode.
+// Signer is the process's signer, nil when nothing signs.
 func (c *Core) Signer() Signer { return c.signer }
 
 // checkOrigin reports whether o is a well-formed origin (the shape of section

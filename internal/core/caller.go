@@ -11,7 +11,7 @@ import (
 type callerKey struct{}
 
 // Caller is what the request's bearer claimed, uninterpreted. The zero value
-// is a request with no bearer: local mode, and the server's own writes.
+// is a request with no bearer: an in-process caller, and the server's own writes.
 type Caller struct{ Kind, Email string }
 
 // WithCaller attaches c to ctx.
@@ -28,7 +28,7 @@ func CallerFrom(ctx context.Context) Caller {
 // SenderKind is the kind an append by p stores and, for a human, its origin
 // (section 4.5). slack is the bridge's origin, nil for every other write.
 //
-//	no signer (local mode):        p.Kind, nil
+//	no signer (in-process):        p.Kind, nil
 //	slack != nil:                  human, slack
 //	the caller's kind is "human":  human, {api, the caller's email}
 //	otherwise:                     agent, nil

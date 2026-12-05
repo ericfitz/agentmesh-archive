@@ -34,10 +34,10 @@ type Options struct {
 	// Inspector inspects every content write before it commits; nil: no
 	// inspection (write inspection, issue #5).
 	Inspector Inspector
-	// Trust is the verified in-memory trust material (server mode); nil in
-	// local mode, where session open and receive attach no trust.
+	// Trust is the verified in-memory trust material (server mode); nil with
+	// no trust source, where session open and receive attach no trust.
 	Trust TrustSource
-	// Signer signs human appends (server mode); nil in local mode, where a
+	// Signer signs human appends (server mode); nil with no signer, where a
 	// human append is stored unsigned.
 	Signer Signer
 }

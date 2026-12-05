@@ -2509,7 +2509,7 @@ paths:
         The unexpired leaf certificates that sign this server's bearers, the answering
         process's current leaf first, and the trust number. Public facts only: a private key
         is never part of the answer. Administrator only. Any other caller gets 403
-        forbidden. Local mode answers 503 unavailable, not retryable. Writes nothing. No idempotency key: a read has nothing to repeat.
+        forbidden. A server with no signing keys answers 503 unavailable, not retryable. Writes nothing. No idempotency key: a read has nothing to repeat.
         Source: ADR 0019 section 4.11, docs/ops/signing-keys.md.
       responses:
         "200":
@@ -2543,7 +2543,7 @@ paths:
         number. Administrator only. The administrator must be signed in as a human: any
         other caller, an administrator agent included, gets 403 forbidden. A key service
         that cannot answer, or the trust lock held by another caller, is 503 unavailable,
-        retryable; local mode, and a process that has stopped signing until an operator
+        retryable; a server with no signing keys, and a process that has stopped signing until an operator
         acts, answer 503 unavailable, not retryable. Side effects: one transaction writes
         the new leaf's row, the next leaf revocation list and a new trust number; other
         replicas refuse the revoked leaves' bearers at their next reload (at most 30
@@ -3415,7 +3415,7 @@ components:
         trust_number:
           type: integer
           format: int64
-          description: "The server's current trust number; present from a server, absent in local mode."
+          description: "The server's current trust number; present when the server has trust material."
     Peek:
       example:
         count: 1
@@ -3768,7 +3768,7 @@ components:
         trust_number:
           type: integer
           format: int64
-          description: "The server's current trust number; present from a server, absent in local mode."
+          description: "The server's current trust number; present when the server has trust material."
         trust:
           $ref: "#/components/schemas/TrustBundle"
     ReceiveRequest:
@@ -3992,7 +3992,7 @@ components:
         trust_number:
           type: integer
           format: int64
-          description: "The server's current trust number; present from a server, absent in local mode."
+          description: "The server's current trust number; present when the server has trust material."
         trust:
           $ref: "#/components/schemas/TrustBundle"
     SessionInfo:
@@ -5128,7 +5128,7 @@ components:
         root_crl_number: 1794090000000
         leaf_crl_number: 0
         last_failure_at: 0
-      description: "The state of the server's signing certificates: the installation name, the intermediate in use and the current leaf, when the next renewal is due, the trust number and the CRL numbers, and the last renewal failure. Administrator tier only; absent in local mode."
+      description: "The state of the server's signing certificates: the installation name, the intermediate in use and the current leaf, when the next renewal is due, the trust number and the CRL numbers, and the last renewal failure. Administrator tier only; absent when the server has no signing manager."
       type: object
       required: [installation, next_renewal_at, trust_number, root_crl_number, leaf_crl_number, last_failure_at]
       properties:

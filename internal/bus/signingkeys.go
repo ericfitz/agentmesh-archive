@@ -2,8 +2,9 @@ package bus
 
 // SigningKeysNotConfigured is the fixed text of the unavailable error (not
 // retryable) that the signing key operations answer where the server has no
-// signing keys: local mode, or a server built without a key service.
-const SigningKeysNotConfigured = "this server has no signing keys (local mode)"
+// signing keys: a server built without a key service, or one that has stopped
+// signing.
+const SigningKeysNotConfigured = "this server has no signing keys"
 
 // The states of a SigningKey (ADR 0019 section 4.11).
 const (

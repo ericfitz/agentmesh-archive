@@ -27,7 +27,7 @@ func TestResolveHumanSignInNeedsOIDC(t *testing.T) {
 	}
 	// AGENTMESH_IDENTITY, the profile's identity and its credentials never select the human's identity.
 	env := append(append([]string{}, e.Environ...), "AGENTMESH_IDENTITY=x")
-	r, err := Resolve(Options{Environ: env, Cwd: t.TempDir(), Profile: "corp", HumanSignIn: true, FallbackIdentity: "efitz"})
+	r, err := Resolve(Options{Environ: env, Cwd: t.TempDir(), Profile: "corp", HumanSignIn: true})
 	if err != nil || r.Identity != "" || r.IdentitySource != "sign-in" || r.Profile.OIDC == nil {
 		t.Fatalf("Resolve with oidc = %+v, %v", r, err)
 	}

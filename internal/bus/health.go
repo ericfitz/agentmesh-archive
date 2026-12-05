@@ -75,7 +75,7 @@ type Health struct {
 	Storage         *Usage             // nil below the admin tier
 	Notices         []Notice           // nil below the admin tier; non-nil (possibly empty) at it
 	Maintenance     *HealthMaintenance // nil below the admin tier
-	Signing         *HealthSigning     // nil below the admin tier and in local mode
+	Signing         *HealthSigning     // nil below the admin tier and with no signing manager
 }
 
 // HealthStore names the engine and its schema version.

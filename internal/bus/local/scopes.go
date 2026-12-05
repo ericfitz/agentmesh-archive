@@ -35,7 +35,7 @@ func (b *Bus) CreateAgentIdentity(ctx context.Context, in ab2bus.CreateAgentIden
 	return b.identities().CreateAgentIdentityAs(ctx, b.identity, in)
 }
 
-// The bridge operations: local mode has no Slack.
+// The bridge operations: the in-process Bus has no Slack.
 func errBridgeNotConfigured() error {
 	return ab2bus.Errorf(ab2bus.CodeUnavailable, false, "%s", ab2bus.BridgeNotConfigured)
 }

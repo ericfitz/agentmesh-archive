@@ -35,13 +35,13 @@ func TestRunTUIServerIdentityFlagRefused(t *testing.T) {
 	}
 }
 
-func TestRunTUIServerNoOIDC(t *testing.T) {
+func TestRunTUINoOIDCNamesDeployHuman(t *testing.T) {
 	pinTUI(t, 80, 24)
 	e := newTestEnv(t)
 	e.writeProfile(t, profile.Profile{Name: "lab", Server: "http://127.0.0.1:1"})
 	var errb testkit.LockedBuffer
 	code := RunTUI(context.Background(), []string{"-profile", "lab"}, e.Environ, strings.NewReader(""), io.Discard, &errb)
-	if code != 2 || !strings.Contains(errb.String(), "no oidc setting") || !strings.Contains(errb.String(), `"lab"`) {
+	if code != 2 || !strings.Contains(errb.String(), "no oidc setting") || !strings.Contains(errb.String(), `"lab"`) || !strings.Contains(errb.String(), "agentmesh-deploy up -human EMAIL") {
 		t.Fatalf("exit %d stderr %q", code, errb.String())
 	}
 }

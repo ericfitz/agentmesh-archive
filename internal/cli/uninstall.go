@@ -108,7 +108,7 @@ func RunUninstall(ctx context.Context, args []string, environ []string, stdin io
 	_ = ctx
 	fs := newFlagSet("uninstall", stderr)
 	var o UninstallOptions
-	fs.BoolVar(&o.Purge, "purge", false, "also delete the config and data directories (credentials, tokens, local database); refuses while a session is live, asks you to type yes")
+	fs.BoolVar(&o.Purge, "purge", false, "also delete the config and data directories (credentials, tokens, session state, logs); refuses while a session is live, asks you to type yes")
 	fs.StringVar(&o.Harness, "harness", "", "unconfigure only this harness: claude, codex or grok")
 	fs.BoolVar(&o.DryRun, "dry-run", false, "print the actions and change nothing")
 	if err := fs.Parse(args); err != nil {
@@ -175,7 +175,7 @@ func (in *installer) confirmPurge(plan []purgeDir, stdin io.Reader, t procs.Tabl
 	if err := refuseLive(dataDir, t); err != nil {
 		return nil, err
 	}
-	in.say("-purge deletes these directories and everything in them (credentials, bearer caches, session state, logs, the local database):")
+	in.say("-purge deletes these directories and everything in them (credentials, bearer caches, session state, logs):")
 	for _, d := range targets {
 		in.say("  %s", d.resolved)
 		if d.given != d.resolved {
@@ -302,16 +302,14 @@ type purgeDir struct{ given, resolved string }
 
 // Names agentmesh writes at the top level of its two directories. Sources:
 // config.json (internal/profile, atomicfile), credentials/ (profile.CredentialDir,
-// internal/credential), trust/ (internal/trust.Dir); agentmesh.sqlite and its
-// -wal, -shm and -journal files (written by builds that had a local mode),
-// tokens/ (internal/client/server.go, internal/credential), sessions/
+// internal/credential), trust/ (internal/trust.Dir); tokens/ (internal/client/server.go, internal/credential), sessions/
 // (internal/sessionstate.Dir, with .state.lock and .register.lock inside),
 // logs/ (internal/diaglog: the per-process mcp, tui and hook
 // files). A name may also carry atomicfile's ".tmp-<16 hex>" suffix or a
 // ".bak" suffix (config.json.bak). Finder's .DS_Store is allowed in both.
 var (
 	configDirNames = []string{"config.json", "credentials", "trust", "deploy", ".DS_Store"}
-	dataDirNames   = []string{"agentmesh.sqlite", "agentmesh.sqlite-wal", "agentmesh.sqlite-shm", "agentmesh.sqlite-journal", "tokens", "sessions", "logs", ".DS_Store"}
+	dataDirNames   = []string{"tokens", "sessions", "logs", ".DS_Store"}
 	purgeSuffix    = regexp.MustCompile(`(\.bak|\.tmp-[0-9a-f]{16})$`)
 )
 
@@ -367,7 +365,11 @@ func (in *installer) planPurge() ([]purgeDir, error) {
 			return nil, err
 		}
 		if len(strangers) > 0 {
-			return nil, fmt.Errorf("refusing -purge: %s holds entries agentmesh does not write: %s (check AGENTMESH_CONFIG_DIR, AGENTMESH_DATA_DIR, XDG_CONFIG_HOME and XDG_DATA_HOME; move or delete them yourself); nothing was deleted", resolved, strings.Join(strangers, ", "))
+			hint := ""
+			if slices.ContainsFunc(strangers, func(n string) bool { return strings.HasPrefix(n, "agentmesh.sqlite") }) {
+				hint = " (an agentmesh.sqlite file is an earlier build's local database: no build reads it any more)"
+			}
+			return nil, &usageError{fmt.Sprintf("refusing -purge: %s holds entries agentmesh does not write: %s%s (check AGENTMESH_CONFIG_DIR, AGENTMESH_DATA_DIR, XDG_CONFIG_HOME and XDG_DATA_HOME; move or delete them yourself); nothing was deleted", resolved, strings.Join(strangers, ", "), hint)}
 		}
 		plan = append(plan, purgeDir{given: abs, resolved: resolved})
 	}

@@ -82,7 +82,7 @@ func TestPrintJSON(t *testing.T) {
 }
 
 // TestOpenUsageExits: a profile that is not defined and a server profile with
-// no credential are usage errors (exit 2); neither depends on local mode.
+// no credential are usage errors (exit 2); neither depends on a server.
 func TestOpenUsageExits(t *testing.T) {
 	e := newTestEnv(t)
 	ctx := context.Background()

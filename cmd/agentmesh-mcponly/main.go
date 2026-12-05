@@ -1,5 +1,5 @@
 // Command agentmesh-mcponly is the MCP-only client: the stdio MCP server and
-// `register`, with no local mode, no TUI and no server. The commands are in
+// `register`, with no TUI and no server. The commands are in
 // internal/mcpcli.
 package main
 

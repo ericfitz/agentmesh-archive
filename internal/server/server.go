@@ -38,7 +38,7 @@ type Options struct {
 	// registration is never open by omission.
 	Registration identities.Mode
 	// Issuer mints and publishes the server's own bearers. nil: the token
-	// endpoint and JWKS answer 503 unavailable (local mode, Decision 36) and
+	// endpoint and JWKS answer 503 unavailable (no issuer, Decision 36) and
 	// openid-configuration falls back to the request's base URL.
 	Issuer *token.Issuer
 	// External are the configured external issuers (Decision 57); their

@@ -339,7 +339,7 @@ func TestOperatorMessageGrammarExits2(t *testing.T) {
 // positional.
 func TestOperatorGrammarIsUniform(t *testing.T) {
 	e := newServerEnv(t)
-	e.register(t, "sam") // a server needs a registered key; local mode made the identity on first use
+	e.register(t, "sam") // a server needs a registered key
 	ctx := context.Background()
 	run := func(f func(context.Context, []string, []string, io.Reader, io.Writer, io.Writer) int, args ...string) (int, string, string) {
 		var o, er bytes.Buffer

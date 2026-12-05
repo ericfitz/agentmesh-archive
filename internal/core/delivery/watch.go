@@ -143,7 +143,7 @@ func (s Service) check(ctx context.Context, identity string, in bus.WatchInput, 
 }
 
 // trustNumber is the server's trust number from the in-memory snapshot (never
-// the Store); nil in local mode.
+// the Store); nil with no trust source.
 func (s Service) trustNumber() *int64 {
 	ts := s.Trust()
 	if ts == nil {

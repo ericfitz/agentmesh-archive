@@ -1042,7 +1042,7 @@ type Health struct {
 	// ProtocolVersion The protocol version (this document's info.version): the major is the /v1 path, the minor is bumped on every addition, the patch on a documentation-only change. Independent of version.
 	ProtocolVersion string `json:"protocol_version"`
 
-	// Signing The state of the server's signing certificates: the installation name, the intermediate in use and the current leaf, when the next renewal is due, the trust number and the CRL numbers, and the last renewal failure. Administrator tier only; absent in local mode.
+	// Signing The state of the server's signing certificates: the installation name, the intermediate in use and the current leaf, when the next renewal is due, the trust number and the CRL numbers, and the last renewal failure. Administrator tier only; absent when the server has no signing manager.
 	//
 	// Example: {"installation":"acme-prod","intermediate":{"days_left":365,"not_after":1817856000000,"not_before":1786320000000,"thumbprint":"wd0J3XjfHKG0wuu4k-HnRvW-UuFjVk6WkEjZfccrhtw"},"last_failure_at":0,"leaf":{"days_left":1,"not_after":1794178800000,"not_before":1794092400000,"thumbprint":"zwSrBikCim_ftMfqmb9hdJyUhQVlZvWAizrqYnCW9eA"},"leaf_crl_number":0,"next_renewal_at":1794135600000,"root_crl_number":1794090000000,"trust_number":1794096000000}
 	Signing *HealthSigning `json:"signing,omitempty"`
@@ -1165,7 +1165,7 @@ type HealthMaintenance struct {
 // HealthMaintenanceLock The result of this process's last attempt to take the maintenance lock: held, held_elsewhere, or unknown before the first tick and after a lock error.
 type HealthMaintenanceLock string
 
-// HealthSigning The state of the server's signing certificates: the installation name, the intermediate in use and the current leaf, when the next renewal is due, the trust number and the CRL numbers, and the last renewal failure. Administrator tier only; absent in local mode.
+// HealthSigning The state of the server's signing certificates: the installation name, the intermediate in use and the current leaf, when the next renewal is due, the trust number and the CRL numbers, and the last renewal failure. Administrator tier only; absent when the server has no signing manager.
 //
 // Example: {"installation":"acme-prod","intermediate":{"days_left":365,"not_after":1817856000000,"not_before":1786320000000,"thumbprint":"wd0J3XjfHKG0wuu4k-HnRvW-UuFjVk6WkEjZfccrhtw"},"last_failure_at":0,"leaf":{"days_left":1,"not_after":1794178800000,"not_before":1794092400000,"thumbprint":"zwSrBikCim_ftMfqmb9hdJyUhQVlZvWAizrqYnCW9eA"},"leaf_crl_number":0,"next_renewal_at":1794135600000,"root_crl_number":1794090000000,"trust_number":1794096000000}
 type HealthSigning struct {
@@ -1512,7 +1512,7 @@ type ReceiveResult struct {
 	// Example: {"installation":"acme-prod","intermediates":["cGxhY2Vob2xkZXItaW50ZXJtZWRpYXRlLWNlcnRpZmljYXRl"],"leaf_crls":["cGxhY2Vob2xkZXItbGVhZi1jcmw="],"root":"cGxhY2Vob2xkZXItcm9vdC1jZXJ0aWZpY2F0ZQ==","root_crl":"cGxhY2Vob2xkZXItcm9vdC1jcmw=","trust_number":1794096000000}
 	Trust *TrustBundle `json:"trust,omitempty"`
 
-	// TrustNumber The server's current trust number; present from a server, absent in local mode.
+	// TrustNumber The server's current trust number; present when the server has trust material.
 	TrustNumber *int64 `json:"trust_number,omitempty"`
 }
 
@@ -1730,7 +1730,7 @@ type Session struct {
 	// Example: {"installation":"acme-prod","intermediates":["cGxhY2Vob2xkZXItaW50ZXJtZWRpYXRlLWNlcnRpZmljYXRl"],"leaf_crls":["cGxhY2Vob2xkZXItbGVhZi1jcmw="],"root":"cGxhY2Vob2xkZXItcm9vdC1jZXJ0aWZpY2F0ZQ==","root_crl":"cGxhY2Vob2xkZXItcm9vdC1jcmw=","trust_number":1794096000000}
 	Trust *TrustBundle `json:"trust,omitempty"`
 
-	// TrustNumber The server's current trust number; present from a server, absent in local mode.
+	// TrustNumber The server's current trust number; present when the server has trust material.
 	TrustNumber *int64 `json:"trust_number,omitempty"`
 }
 
@@ -2166,7 +2166,7 @@ type Wake struct {
 	// Seq The highest sequence number among the pending messages that woke the watch; 0 on a wake for the trust numbers.
 	Seq int64 `json:"seq"`
 
-	// TrustNumber The server's current trust number; present from a server, absent in local mode.
+	// TrustNumber The server's current trust number; present when the server has trust material.
 	TrustNumber *int64 `json:"trust_number,omitempty"`
 }
 
@@ -2756,14 +2756,14 @@ type ClientInterface interface {
 
 	// ListSigningKeys List the server's signing leaves
 	//
-	// The unexpired leaf certificates that sign this server's bearers, the answering process's current leaf first, and the trust number. Public facts only: a private key is never part of the answer. Administrator only. Any other caller gets 403 forbidden. Local mode answers 503 unavailable, not retryable. Writes nothing. No idempotency key: a read has nothing to repeat. Source: ADR 0019 section 4.11, docs/ops/signing-keys.md.
+	// The unexpired leaf certificates that sign this server's bearers, the answering process's current leaf first, and the trust number. Public facts only: a private key is never part of the answer. Administrator only. Any other caller gets 403 forbidden. A server with no signing keys answers 503 unavailable, not retryable. Writes nothing. No idempotency key: a read has nothing to repeat. Source: ADR 0019 section 4.11, docs/ops/signing-keys.md.
 	//
 	// Corresponds with GET /v1/admin/signing-keys (the `ListSigningKeys` operationId).
 	ListSigningKeys(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// RotateSigningKey Rotate the signing leaf
 	//
-	// A forced renewal: makes a new leaf certificate the answering process's current leaf and revokes every other unexpired leaf under the installation's intermediate key at once: the bearers a revoked leaf signed stop verifying, so the caller exchanges its client assertion again. Every rotation revokes; there is no cooldown and no option to keep the previous leaf. The answer names the new leaf, the leaves revoked (each with the count of human messages it signed, tombstoned ones included) and the trust number. Administrator only. The administrator must be signed in as a human: any other caller, an administrator agent included, gets 403 forbidden. A key service that cannot answer, or the trust lock held by another caller, is 503 unavailable, retryable; local mode, and a process that has stopped signing until an operator acts, answer 503 unavailable, not retryable. Side effects: one transaction writes the new leaf's row, the next leaf revocation list and a new trust number; other replicas refuse the revoked leaves' bearers at their next reload (at most 30 seconds). Idempotency-Key: a repeat with the same key returns the first answer and changes nothing; the same key with a different payload is 409 conflict. Source: ADR 0019 section 4.11 and Ruling 6, docs/ops/signing-keys.md.
+	// A forced renewal: makes a new leaf certificate the answering process's current leaf and revokes every other unexpired leaf under the installation's intermediate key at once: the bearers a revoked leaf signed stop verifying, so the caller exchanges its client assertion again. Every rotation revokes; there is no cooldown and no option to keep the previous leaf. The answer names the new leaf, the leaves revoked (each with the count of human messages it signed, tombstoned ones included) and the trust number. Administrator only. The administrator must be signed in as a human: any other caller, an administrator agent included, gets 403 forbidden. A key service that cannot answer, or the trust lock held by another caller, is 503 unavailable, retryable; a server with no signing keys, and a process that has stopped signing until an operator acts, answer 503 unavailable, not retryable. Side effects: one transaction writes the new leaf's row, the next leaf revocation list and a new trust number; other replicas refuse the revoked leaves' bearers at their next reload (at most 30 seconds). Idempotency-Key: a repeat with the same key returns the first answer and changes nothing; the same key with a different payload is 409 conflict. Source: ADR 0019 section 4.11 and Ruling 6, docs/ops/signing-keys.md.
 	//
 	// Corresponds with POST /v1/admin/signing-keys/rotate (the `RotateSigningKey` operationId).
 	RotateSigningKey(ctx context.Context, params *RotateSigningKeyParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -3576,7 +3576,7 @@ func (c *Client) DoneScope(ctx context.Context, scope ScopeParam, params *DoneSc
 
 // ListSigningKeys List the server's signing leaves
 //
-// The unexpired leaf certificates that sign this server's bearers, the answering process's current leaf first, and the trust number. Public facts only: a private key is never part of the answer. Administrator only. Any other caller gets 403 forbidden. Local mode answers 503 unavailable, not retryable. Writes nothing. No idempotency key: a read has nothing to repeat. Source: ADR 0019 section 4.11, docs/ops/signing-keys.md.
+// The unexpired leaf certificates that sign this server's bearers, the answering process's current leaf first, and the trust number. Public facts only: a private key is never part of the answer. Administrator only. Any other caller gets 403 forbidden. A server with no signing keys answers 503 unavailable, not retryable. Writes nothing. No idempotency key: a read has nothing to repeat. Source: ADR 0019 section 4.11, docs/ops/signing-keys.md.
 //
 // Corresponds with GET /v1/admin/signing-keys (the `ListSigningKeys` operationId).
 func (c *Client) ListSigningKeys(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -3593,7 +3593,7 @@ func (c *Client) ListSigningKeys(ctx context.Context, reqEditors ...RequestEdito
 
 // RotateSigningKey Rotate the signing leaf
 //
-// A forced renewal: makes a new leaf certificate the answering process's current leaf and revokes every other unexpired leaf under the installation's intermediate key at once: the bearers a revoked leaf signed stop verifying, so the caller exchanges its client assertion again. Every rotation revokes; there is no cooldown and no option to keep the previous leaf. The answer names the new leaf, the leaves revoked (each with the count of human messages it signed, tombstoned ones included) and the trust number. Administrator only. The administrator must be signed in as a human: any other caller, an administrator agent included, gets 403 forbidden. A key service that cannot answer, or the trust lock held by another caller, is 503 unavailable, retryable; local mode, and a process that has stopped signing until an operator acts, answer 503 unavailable, not retryable. Side effects: one transaction writes the new leaf's row, the next leaf revocation list and a new trust number; other replicas refuse the revoked leaves' bearers at their next reload (at most 30 seconds). Idempotency-Key: a repeat with the same key returns the first answer and changes nothing; the same key with a different payload is 409 conflict. Source: ADR 0019 section 4.11 and Ruling 6, docs/ops/signing-keys.md.
+// A forced renewal: makes a new leaf certificate the answering process's current leaf and revokes every other unexpired leaf under the installation's intermediate key at once: the bearers a revoked leaf signed stop verifying, so the caller exchanges its client assertion again. Every rotation revokes; there is no cooldown and no option to keep the previous leaf. The answer names the new leaf, the leaves revoked (each with the count of human messages it signed, tombstoned ones included) and the trust number. Administrator only. The administrator must be signed in as a human: any other caller, an administrator agent included, gets 403 forbidden. A key service that cannot answer, or the trust lock held by another caller, is 503 unavailable, retryable; a server with no signing keys, and a process that has stopped signing until an operator acts, answer 503 unavailable, not retryable. Side effects: one transaction writes the new leaf's row, the next leaf revocation list and a new trust number; other replicas refuse the revoked leaves' bearers at their next reload (at most 30 seconds). Idempotency-Key: a repeat with the same key returns the first answer and changes nothing; the same key with a different payload is 409 conflict. Source: ADR 0019 section 4.11 and Ruling 6, docs/ops/signing-keys.md.
 //
 // Corresponds with POST /v1/admin/signing-keys/rotate (the `RotateSigningKey` operationId).
 func (c *Client) RotateSigningKey(ctx context.Context, params *RotateSigningKeyParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -7565,7 +7565,7 @@ type ClientWithResponsesInterface interface {
 
 	// ListSigningKeysWithResponse List the server's signing leaves
 	//
-	// The unexpired leaf certificates that sign this server's bearers, the answering process's current leaf first, and the trust number. Public facts only: a private key is never part of the answer. Administrator only. Any other caller gets 403 forbidden. Local mode answers 503 unavailable, not retryable. Writes nothing. No idempotency key: a read has nothing to repeat. Source: ADR 0019 section 4.11, docs/ops/signing-keys.md.
+	// The unexpired leaf certificates that sign this server's bearers, the answering process's current leaf first, and the trust number. Public facts only: a private key is never part of the answer. Administrator only. Any other caller gets 403 forbidden. A server with no signing keys answers 503 unavailable, not retryable. Writes nothing. No idempotency key: a read has nothing to repeat. Source: ADR 0019 section 4.11, docs/ops/signing-keys.md.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -7574,7 +7574,7 @@ type ClientWithResponsesInterface interface {
 
 	// RotateSigningKeyWithResponse Rotate the signing leaf
 	//
-	// A forced renewal: makes a new leaf certificate the answering process's current leaf and revokes every other unexpired leaf under the installation's intermediate key at once: the bearers a revoked leaf signed stop verifying, so the caller exchanges its client assertion again. Every rotation revokes; there is no cooldown and no option to keep the previous leaf. The answer names the new leaf, the leaves revoked (each with the count of human messages it signed, tombstoned ones included) and the trust number. Administrator only. The administrator must be signed in as a human: any other caller, an administrator agent included, gets 403 forbidden. A key service that cannot answer, or the trust lock held by another caller, is 503 unavailable, retryable; local mode, and a process that has stopped signing until an operator acts, answer 503 unavailable, not retryable. Side effects: one transaction writes the new leaf's row, the next leaf revocation list and a new trust number; other replicas refuse the revoked leaves' bearers at their next reload (at most 30 seconds). Idempotency-Key: a repeat with the same key returns the first answer and changes nothing; the same key with a different payload is 409 conflict. Source: ADR 0019 section 4.11 and Ruling 6, docs/ops/signing-keys.md.
+	// A forced renewal: makes a new leaf certificate the answering process's current leaf and revokes every other unexpired leaf under the installation's intermediate key at once: the bearers a revoked leaf signed stop verifying, so the caller exchanges its client assertion again. Every rotation revokes; there is no cooldown and no option to keep the previous leaf. The answer names the new leaf, the leaves revoked (each with the count of human messages it signed, tombstoned ones included) and the trust number. Administrator only. The administrator must be signed in as a human: any other caller, an administrator agent included, gets 403 forbidden. A key service that cannot answer, or the trust lock held by another caller, is 503 unavailable, retryable; a server with no signing keys, and a process that has stopped signing until an operator acts, answer 503 unavailable, not retryable. Side effects: one transaction writes the new leaf's row, the next leaf revocation list and a new trust number; other replicas refuse the revoked leaves' bearers at their next reload (at most 30 seconds). Idempotency-Key: a repeat with the same key returns the first answer and changes nothing; the same key with a different payload is 409 conflict. Source: ADR 0019 section 4.11 and Ruling 6, docs/ops/signing-keys.md.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -13313,7 +13313,7 @@ func (c *ClientWithResponses) DoneScopeWithResponse(ctx context.Context, scope S
 
 // ListSigningKeysWithResponse List the server's signing leaves
 //
-// The unexpired leaf certificates that sign this server's bearers, the answering process's current leaf first, and the trust number. Public facts only: a private key is never part of the answer. Administrator only. Any other caller gets 403 forbidden. Local mode answers 503 unavailable, not retryable. Writes nothing. No idempotency key: a read has nothing to repeat. Source: ADR 0019 section 4.11, docs/ops/signing-keys.md.
+// The unexpired leaf certificates that sign this server's bearers, the answering process's current leaf first, and the trust number. Public facts only: a private key is never part of the answer. Administrator only. Any other caller gets 403 forbidden. A server with no signing keys answers 503 unavailable, not retryable. Writes nothing. No idempotency key: a read has nothing to repeat. Source: ADR 0019 section 4.11, docs/ops/signing-keys.md.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -13328,7 +13328,7 @@ func (c *ClientWithResponses) ListSigningKeysWithResponse(ctx context.Context, r
 
 // RotateSigningKeyWithResponse Rotate the signing leaf
 //
-// A forced renewal: makes a new leaf certificate the answering process's current leaf and revokes every other unexpired leaf under the installation's intermediate key at once: the bearers a revoked leaf signed stop verifying, so the caller exchanges its client assertion again. Every rotation revokes; there is no cooldown and no option to keep the previous leaf. The answer names the new leaf, the leaves revoked (each with the count of human messages it signed, tombstoned ones included) and the trust number. Administrator only. The administrator must be signed in as a human: any other caller, an administrator agent included, gets 403 forbidden. A key service that cannot answer, or the trust lock held by another caller, is 503 unavailable, retryable; local mode, and a process that has stopped signing until an operator acts, answer 503 unavailable, not retryable. Side effects: one transaction writes the new leaf's row, the next leaf revocation list and a new trust number; other replicas refuse the revoked leaves' bearers at their next reload (at most 30 seconds). Idempotency-Key: a repeat with the same key returns the first answer and changes nothing; the same key with a different payload is 409 conflict. Source: ADR 0019 section 4.11 and Ruling 6, docs/ops/signing-keys.md.
+// A forced renewal: makes a new leaf certificate the answering process's current leaf and revokes every other unexpired leaf under the installation's intermediate key at once: the bearers a revoked leaf signed stop verifying, so the caller exchanges its client assertion again. Every rotation revokes; there is no cooldown and no option to keep the previous leaf. The answer names the new leaf, the leaves revoked (each with the count of human messages it signed, tombstoned ones included) and the trust number. Administrator only. The administrator must be signed in as a human: any other caller, an administrator agent included, gets 403 forbidden. A key service that cannot answer, or the trust lock held by another caller, is 503 unavailable, retryable; a server with no signing keys, and a process that has stopped signing until an operator acts, answer 503 unavailable, not retryable. Side effects: one transaction writes the new leaf's row, the next leaf revocation list and a new trust number; other replicas refuse the revoked leaves' bearers at their next reload (at most 30 seconds). Idempotency-Key: a repeat with the same key returns the first answer and changes nothing; the same key with a different payload is 409 conflict. Source: ADR 0019 section 4.11 and Ruling 6, docs/ops/signing-keys.md.
 //
 // Returns a wrapper object for the known response body format(s).
 //

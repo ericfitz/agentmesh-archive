@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -95,18 +96,6 @@ func TestResolveOrder(t *testing.T) {
 		}
 	})
 
-	// On a server profile the fallback names one of the credential files: it
-	// breaks the tie when there are two.
-	t.Run("fallback identity", func(t *testing.T) {
-		e2 := testkit.NewProfileEnv(t)
-		saveCredential(t, e2, "default", "efitz")
-		saveCredential(t, e2, "default", "kim")
-		r, err := Resolve(Options{Cwd: t.TempDir(), Environ: e2.Environ, FallbackIdentity: "efitz"})
-		if err != nil || r.Identity != "efitz" || r.IdentitySource != "os-user" {
-			t.Fatalf("got %q (%s), %v", r.Identity, r.IdentitySource, err)
-		}
-	})
-
 	t.Run("two credentials and no setting", func(t *testing.T) {
 		e2 := testkit.NewProfileEnv(t)
 		e2.Save(t, profile.Profile{Name: "default", Server: "http://127.0.0.1:1"})
@@ -160,91 +149,27 @@ func TestResolveReadsOnlyGivenEnviron(t *testing.T) {
 	}
 }
 
-// TestResolveHumanIdentity: with HumanIdentity the profile's identity counts
-// only when the profile was not chosen by the repository file (TUI decision
-// 11), so the human never shares the agent's identity.
-func TestResolveHumanIdentity(t *testing.T) {
-	e := testkit.NewProfileEnv(t)
-	e.Save(t,
-		profile.Profile{Name: "default", Server: "http://127.0.0.1:1", Identity: "eric"},
-		profile.Profile{Name: "repo", Server: "http://127.0.0.1:1", Identity: "agentmesh"},
-		profile.Profile{Name: "homerepo", Server: "http://127.0.0.1:1", Identity: "efitz-home"},
-		profile.Profile{Name: "lab", Server: "http://127.0.0.1:1", Identity: "eric"},
-	)
-	repoWith := func(name string) string {
-		dir := t.TempDir()
-		if err := os.MkdirAll(filepath.Join(dir, ".local"), 0o755); err != nil {
-			t.Fatal(err)
+// TestResolveHasNoOSUserSource: the identity sources are flag, env, profile,
+// credential and sign-in; the OS login name selects nothing (Decision 16 only
+// guards it), and the options that carried it are gone.
+func TestResolveHasNoOSUserSource(t *testing.T) {
+	for _, name := range []string{"FallbackIdentity", "HumanIdentity"} {
+		if _, ok := reflect.TypeOf(Options{}).FieldByName(name); ok {
+			t.Errorf("client.Options still has %s", name)
 		}
-		if err := os.WriteFile(filepath.Join(dir, ".local", "agentmesh.json"), []byte(`{"profile":"`+name+`"}`), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		return dir
 	}
-	cases := []struct {
-		name         string
-		o            Options
-		identity, id string
-	}{
-		{"identity flag wins in a repo", Options{Cwd: repoWith("repo"), Identity: "sam"}, "sam", "flag"},
-		{"profile flag keeps its identity", Options{Cwd: repoWith("repo"), Profile: "lab"}, "eric", "profile"},
-		{"default fallback keeps its identity", Options{Cwd: t.TempDir()}, "eric", "profile"},
+	for _, name := range []string{"Fallback", "SkipProfile"} {
+		if _, ok := reflect.TypeOf(profile.IdentitySelection{}).FieldByName(name); ok {
+			t.Errorf("profile.IdentitySelection still has %s", name)
+		}
 	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			c.o.Environ, c.o.HumanIdentity, c.o.FallbackIdentity = e.Environ, true, "efitz"
-			r, err := Resolve(c.o)
-			if err != nil || r.Identity != c.identity || r.IdentitySource != c.id {
-				t.Fatalf("got %q (%s), %v; want %q (%s)", r.Identity, r.IdentitySource, err, c.identity, c.id)
-			}
-		})
-	}
-	t.Run("env profile keeps its identity", func(t *testing.T) {
-		r, err := Resolve(Options{Cwd: repoWith("repo"), Environ: append(append([]string{}, e.Environ...), "AGENTMESH_PROFILE=lab"), HumanIdentity: true, FallbackIdentity: "efitz"})
-		if err != nil || r.Identity != "eric" {
-			t.Fatalf("got %q, %v", r.Identity, err)
-		}
-	})
-	t.Run("env identity wins in a repo", func(t *testing.T) {
-		r, err := Resolve(Options{Cwd: repoWith("repo"), Environ: append(append([]string{}, e.Environ...), "AGENTMESH_IDENTITY=lee"), HumanIdentity: true, FallbackIdentity: "efitz"})
-		if err != nil || r.Identity != "lee" || r.IdentitySource != "env" {
-			t.Fatalf("got %q (%s), %v", r.Identity, r.IdentitySource, err)
-		}
-	})
-	t.Run("other commands keep the repo identity", func(t *testing.T) {
-		r, err := Resolve(Options{Cwd: repoWith("repo"), Environ: e.Environ})
-		if err != nil || r.Identity != "agentmesh" || r.IdentitySource != "profile" {
-			t.Fatalf("got %q (%s), %v", r.Identity, r.IdentitySource, err)
-		}
-	})
-}
-
-// TestResolveHumanIdentityServerRepo: a repository-selected server profile
-// holds the agent's only credential; the TUI must not take it, other commands
-// still do.
-func TestResolveHumanIdentityServerRepo(t *testing.T) {
 	e := testkit.NewProfileEnv(t)
 	e.Save(t, profile.Profile{Name: "repo", Server: "http://127.0.0.1:1"})
 	saveCredential(t, e, "repo", "agentmesh")
-	dir := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(dir, ".local"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, ".local", "agentmesh.json"), []byte(`{"profile":"repo"}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	human := Options{Cwd: dir, Environ: e.Environ, HumanIdentity: true, FallbackIdentity: "efitz"}
-	if _, err := Resolve(human); err == nil || !strings.Contains(err.Error(), "identity is required") {
-		t.Fatalf("err %v, want identity is required", err)
-	}
-	r, err := Resolve(Options{Cwd: dir, Environ: e.Environ})
-	if err != nil || r.Identity != "agentmesh" || r.IdentitySource != "credential" {
-		t.Fatalf("other commands: %q (%s), %v", r.Identity, r.IdentitySource, err)
-	}
 	saveCredential(t, e, "repo", "efitz")
-	r, err = Resolve(human)
-	if err != nil || r.Identity != "efitz" || r.IdentitySource != "os-user" {
-		t.Fatalf("with an efitz credential: %q (%s), %v", r.Identity, r.IdentitySource, err)
+	_, err := Resolve(Options{Cwd: t.TempDir(), Environ: e.Environ, Profile: "repo"})
+	if !errors.Is(err, profile.ErrIdentityRequired) {
+		t.Fatalf("two credentials: err %v, want ErrIdentityRequired", err)
 	}
 }
 

@@ -45,7 +45,7 @@ type Config struct {
 	// is required: Serve refuses "" and any value identities.ParseMode
 	// rejects, so a mode is never open by omission.
 	Registration identities.Mode
-	Issuer       *token.Issuer     // nil: local mode, the token endpoint answers 503
+	Issuer       *token.Issuer     // nil: the token endpoint answers 503
 	External     []*token.External // configured external issuers (Decision 57)
 	// SigningKeys is the leaf manager (ADR 0019 section 4.6): Serve runs its
 	// renewal loop and serves the signing key operations through it; nil: the

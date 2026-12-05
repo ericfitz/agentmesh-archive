@@ -139,7 +139,7 @@ func TestSigningKeysUsage(t *testing.T) {
 // rotateProfile writes a server profile "lab" for the rotate sign-in tests.
 func rotateProfile(t *testing.T, e *testEnv, oidc *profile.OIDC) {
 	t.Helper()
-	e.writeProfile(t, profile.Profile{Name: "lab", Mode: profile.ModeServer, Server: "http://127.0.0.1:1", OIDC: oidc})
+	e.writeProfile(t, profile.Profile{Name: "lab", Server: "http://127.0.0.1:1", OIDC: oidc})
 }
 
 func TestRotateRefusesIdentity(t *testing.T) {

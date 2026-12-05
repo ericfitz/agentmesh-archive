@@ -2,12 +2,10 @@ package client
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/ericfitz/agentmesh/internal/bus"
 	"github.com/ericfitz/agentmesh/internal/credential"
 	"github.com/ericfitz/agentmesh/internal/gen"
-	"github.com/ericfitz/agentmesh/internal/profile"
 	"github.com/ericfitz/agentmesh/internal/trust"
 )
 
@@ -25,7 +23,7 @@ type Conn struct {
 }
 
 // RootThumbprint is the SHA-256 thumbprint of the root the profile has pinned,
-// or "" for a local profile and for one with no pin.
+// or "" for a profile with no pin.
 func (c *Conn) RootThumbprint() string {
 	if c == nil || c.trust.Dir == "" {
 		return ""
@@ -38,20 +36,13 @@ func (c *Conn) RootThumbprint() string {
 }
 
 // Open resolves the profile and identity and builds the Bus. Nothing is dialed
-// or exchanged until the first call. A profile of mode local is a ResolveError
-// (LocalModeError): every profile is a server profile.
+// or exchanged until the first call.
 func Open(ctx context.Context, o Options) (*Conn, error) {
 	r, err := Resolve(o)
 	if err != nil {
 		return nil, err
 	}
-	switch r.Profile.Mode {
-	case profile.ModeLocal:
-		return nil, LocalModeError(r.Profile.Name)
-	case profile.ModeServer:
-		return openServer(ctx, o, r)
-	}
-	return nil, resolveErr(fmt.Errorf("profile %q: unknown mode %q", r.Profile.Name, r.Profile.Mode))
+	return openServer(ctx, o, r)
 }
 
 // Close releases what Open acquired. A second call does nothing.

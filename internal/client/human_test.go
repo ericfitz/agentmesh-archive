@@ -13,9 +13,9 @@ func TestResolveHumanSignInNeedsOIDC(t *testing.T) {
 	e := testkit.NewProfileEnv(t)
 	oidc := &profile.OIDC{Issuer: "https://idp.example", ClientID: "cid", RedirectPort: 8765, Scopes: []string{"openid"}}
 	e.Save(t,
-		profile.Profile{Name: "default", Mode: profile.ModeLocal},
-		profile.Profile{Name: "plain", Mode: profile.ModeServer, Server: "http://127.0.0.1:1"},
-		profile.Profile{Name: "corp", Mode: profile.ModeServer, Server: "http://127.0.0.1:1", Identity: "profid", OIDC: oidc},
+		profile.Profile{Name: "default", Server: "http://127.0.0.1:1"},
+		profile.Profile{Name: "plain", Server: "http://127.0.0.1:1"},
+		profile.Profile{Name: "corp", Server: "http://127.0.0.1:1", Identity: "profid", OIDC: oidc},
 	)
 	saveCredential(t, e, "corp", "pat") // agent keys in the same profile never select the identity
 	for _, name := range []string{"plain", "default"} {

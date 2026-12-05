@@ -74,7 +74,7 @@ func TestLoginExchangesAndCaches(t *testing.T) {
 	}
 
 	// A server profile with no credential: exit 2 naming register.
-	e.writeProfile(t, profile.Profile{Name: "bare", Mode: profile.ModeServer, Server: base, Identity: "kim"})
+	e.writeProfile(t, profile.Profile{Name: "bare", Server: base, Identity: "kim"})
 	out, errb = &testkit.LockedBuffer{}, &testkit.LockedBuffer{}
 	if code := RunLogin(ctx, []string{"-profile", "bare"}, e.Environ, nil, out, errb); code != 2 || !strings.Contains(errb.String(), "agentmesh register") {
 		t.Fatalf("no credential: %d %q", code, errb.String())

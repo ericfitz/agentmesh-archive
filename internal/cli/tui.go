@@ -49,27 +49,20 @@ func RunTUI(ctx context.Context, args []string, environ []string, stdin io.Reade
 		_, _ = fmt.Fprintf(stderr, "agentmesh tui: unexpected argument %q\n", fs.Arg(0))
 		return 2
 	}
-	// Decision 11: on a local profile with no identity chosen, the TUI is the
-	// OS login name; on a server profile it is the human who signs in through
-	// the profile's corporate provider (spec 5.3), and the agent identity
-	// selection does not apply.
-	sel, err := client.SelectProfile(o)
-	if err != nil {
+	// Decision 11: the TUI is the human who signs in through the profile's
+	// corporate provider (spec 5.3), and the agent identity selection does not
+	// apply.
+	if _, err := client.SelectProfile(o); err != nil {
 		fail(stderr, err)
 		return 2
 	}
-	human := sel.Profile.Mode == profile.ModeServer
-	if human {
-		if o.Identity != "" {
-			_, _ = fmt.Fprintln(stderr, "agentmesh tui: -identity does not apply on a server profile: the identity comes from sign-in")
-			return 2
-		}
-		o.HumanSignIn = true
-		o.HumanOpenBrowser = testOpenBrowser
-		o.HumanAnnounce = func(u string) { _, _ = fmt.Fprintf(stderr, "agentmesh tui: sign in at %s\n", u) }
-	} else {
-		o.FallbackIdentity = osUserName()
+	if o.Identity != "" {
+		_, _ = fmt.Fprintln(stderr, "agentmesh tui: -identity does not apply: the identity comes from sign-in")
+		return 2
 	}
+	o.HumanSignIn = true
+	o.HumanOpenBrowser = testOpenBrowser
+	o.HumanAnnounce = func(u string) { _, _ = fmt.Fprintf(stderr, "agentmesh tui: sign in at %s\n", u) }
 	o.HumanIdentity = true
 	table := procs.System
 	if testTUITable != nil {
@@ -111,7 +104,7 @@ func RunTUI(ctx context.Context, args []string, environ []string, stdin io.Reade
 	opts := tui.Options{
 		Bus:      conn.Bus,
 		Identity: r.Identity,
-		// RootThumbprint is "" on a local profile and with no pin.
+		// RootThumbprint is "" with no pin.
 		RootThumbprint: conn.RootThumbprint(),
 		Hint:           hostHint(),
 		Input:          stdin,
@@ -137,9 +130,6 @@ func RunTUI(ctx context.Context, args []string, environ []string, stdin io.Reade
 		for _, id := range ids {
 			if id.Name == r.Identity && len(id.Sessions) > 0 {
 				w := fmt.Sprintf("agentmesh tui: identity %s has %d other live session(s); subscriptions and acks are shared with them", r.Identity, len(id.Sessions))
-				if !human {
-					w += " (pass -identity for a separate name)"
-				}
 				_, _ = fmt.Fprintln(stderr, w)
 				opts.Host.Warnings = append(opts.Host.Warnings, w)
 			}
@@ -239,12 +229,9 @@ func (h *stderrTee) WithGroup(n string) slog.Handler {
 	return &stderrTee{inner: h.inner.WithGroup(n), w: h.w.WithGroup(n), up: h.up}
 }
 
-// describe is the health overlay's mode line.
+// describe is the health overlay's host line: the server URL.
 func describe(r client.Resolved) string {
-	if r.Profile.Mode == profile.ModeServer {
-		return "server · " + r.Profile.Server
-	}
-	return "local · " + profile.SQLitePath(r.Profile, r.DataDir)
+	return r.Profile.Server
 }
 
 // tuiSettings maps the config file's tui object to the TUI's own Settings

@@ -59,10 +59,7 @@ func EnsureServerTrust(ctx context.Context, o Options, hc *http.Client) error {
 		if o.Server == "" {
 			return resolveErr(fmt.Errorf("profile %q is not defined in %s", sel.Name, sel.Config.Path))
 		}
-		p = profile.Profile{Name: sel.Name, Mode: profile.ModeServer, Server: strings.TrimSuffix(o.Server, "/"), InsecureHTTP: o.InsecureHTTP, RootThumbprint: o.RootThumbprint, Installation: o.Installation}
-	}
-	if p.Mode != profile.ModeServer {
-		return LocalModeError(p.Name)
+		p = profile.Profile{Name: sel.Name, Server: strings.TrimSuffix(o.Server, "/"), InsecureHTTP: o.InsecureHTTP, RootThumbprint: o.RootThumbprint, Installation: o.Installation}
 	}
 	plain, err := unauthenticated(hc, p.Server)
 	if err != nil {

@@ -36,7 +36,7 @@ func TestStopHookFailsOpenWithinBudget(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	t.Cleanup(func() { close(release) }) // runs before srv.Close
-	e.writeProfile(t, profile.Profile{Name: "lab", Mode: profile.ModeServer, Server: srv.URL})
+	e.writeProfile(t, profile.Profile{Name: "lab", Server: srv.URL})
 	key, err := keys.Generate(keys.EdDSA)
 	if err != nil {
 		t.Fatal(err)
@@ -116,7 +116,7 @@ func TestStopHookMakesNoDiscoverCall(t *testing.T) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 	}))
 	t.Cleanup(srv.Close)
-	e.writeProfile(t, profile.Profile{Name: "lab", Mode: profile.ModeServer, Server: srv.URL})
+	e.writeProfile(t, profile.Profile{Name: "lab", Server: srv.URL})
 	key, err := keys.Generate(keys.EdDSA)
 	if err != nil {
 		t.Fatal(err)

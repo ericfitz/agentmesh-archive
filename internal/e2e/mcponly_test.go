@@ -116,13 +116,14 @@ func TestMCPOnly(t *testing.T) {
 		}
 		var cfg struct {
 			Profiles map[string]struct {
-				Mode, Server, Identity string
+				Mode             *string // must stay absent: a profile has no mode member
+				Server, Identity string
 			} `json:"profiles"`
 		}
 		if err := json.Unmarshal(b, &cfg); err != nil {
 			t.Fatal(err)
 		}
-		if p := cfg.Profiles["default"]; p.Mode != "server" || p.Identity != "quinn" || p.Server != url {
+		if p := cfg.Profiles["default"]; p.Mode != nil || p.Identity != "quinn" || p.Server != url {
 			t.Errorf("config.json default profile = %+v", p)
 		}
 	})
@@ -226,31 +227,28 @@ func TestMCPOnly(t *testing.T) {
 	})
 
 	t.Run("9-local-profile-refused", func(t *testing.T) {
-		// A profile of mode local is refused with the message that names the
-		// way to a local server; the command and the MCP register tool both say so.
-		const refusal = `mode \"local\" is not supported: every profile is a server profile (agentmesh-deploy up starts a local server)`
-		const refusalCLI = `profile "default": mode "local" is not supported: every profile is a server profile (agentmesh-deploy up starts a local server)`
+		// A config.json an earlier build wrote (a profile with a mode member) does
+		// not load: the strict loader refuses it, naming the file and the member
+		// (plan 3 ruling 6; nothing special-cases the old values). The leaf keeps
+		// its name so the m10 count stays nine.
 		fresh := t.TempDir()
 		cfgDir, err := profile.ConfigDir(environFor(fresh))
 		if err != nil {
 			t.Fatal(err)
 		}
-		cfg := profile.Config{Path: filepath.Join(cfgDir, "config.json"), Profiles: map[string]profile.Profile{"default": {Name: "default", Mode: profile.ModeLocal}}}
-		if err := cfg.Save(); err != nil {
+		path := filepath.Join(cfgDir, "config.json")
+		if err := os.MkdirAll(cfgDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(`{"profiles":{"default":{"mode":"local"}}}`), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		for _, c := range []string{"check", "config"} {
 			r := runOnly(fresh, c, "-identity", "quinn")
-			if r.code != 2 || !strings.Contains(r.err, refusalCLI) {
+			if r.code != 2 || !strings.Contains(r.err, path) || !strings.Contains(r.err, "mode") {
 				t.Errorf("%s: exit %d, stdout %q, stderr %q", c, r.code, r.stdout, r.err)
 			}
 		}
-		cs, _ := connectOnly(t, fresh, mcpOnlyBin, "serve", "-identity", "quinn")
-		res, text := callOnly(t, cs, "register", map[string]any{})
-		if !res.IsError || !strings.Contains(text, "validation") || !strings.Contains(text, refusal) {
-			t.Errorf("register tool: error %v, %q", res.IsError, text)
-		}
-		_ = cs.Close()
 		_ = filepath.WalkDir(fresh, func(p string, d fs.DirEntry, err error) error {
 			if err == nil && !d.IsDir() && strings.Contains(d.Name(), ".sqlite") {
 				t.Errorf("the refused run created %s", p)

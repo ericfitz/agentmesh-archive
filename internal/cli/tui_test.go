@@ -27,10 +27,10 @@ func pinTUI(t *testing.T, w, h int) {
 func TestRunTUIServerIdentityFlagRefused(t *testing.T) {
 	pinTUI(t, 80, 24)
 	e := newTestEnv(t)
-	e.writeProfile(t, profile.Profile{Name: "lab", Mode: profile.ModeServer, Server: "http://127.0.0.1:1", OIDC: &profile.OIDC{Issuer: "https://idp.example", ClientID: "cid", RedirectPort: 8765, Scopes: []string{"openid"}}})
+	e.writeProfile(t, profile.Profile{Name: "lab", Server: "http://127.0.0.1:1", OIDC: &profile.OIDC{Issuer: "https://idp.example", ClientID: "cid", RedirectPort: 8765, Scopes: []string{"openid"}}})
 	var errb testkit.LockedBuffer
 	code := RunTUI(context.Background(), []string{"-profile", "lab", "-identity", "eric"}, e.Environ, strings.NewReader(""), io.Discard, &errb)
-	if code != 2 || !strings.Contains(errb.String(), "-identity does not apply on a server profile") {
+	if code != 2 || !strings.Contains(errb.String(), "-identity does not apply: the identity comes from sign-in") {
 		t.Fatalf("exit %d stderr %q", code, errb.String())
 	}
 }
@@ -38,7 +38,7 @@ func TestRunTUIServerIdentityFlagRefused(t *testing.T) {
 func TestRunTUIServerNoOIDC(t *testing.T) {
 	pinTUI(t, 80, 24)
 	e := newTestEnv(t)
-	e.writeProfile(t, profile.Profile{Name: "lab", Mode: profile.ModeServer, Server: "http://127.0.0.1:1"})
+	e.writeProfile(t, profile.Profile{Name: "lab", Server: "http://127.0.0.1:1"})
 	var errb testkit.LockedBuffer
 	code := RunTUI(context.Background(), []string{"-profile", "lab"}, e.Environ, strings.NewReader(""), io.Discard, &errb)
 	if code != 2 || !strings.Contains(errb.String(), "no oidc setting") || !strings.Contains(errb.String(), `"lab"`) {

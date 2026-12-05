@@ -110,7 +110,7 @@ func TestInstallClaude(t *testing.T) {
 	}
 
 	// A config.json that exists is left alone, even with other profiles.
-	e.writeProfile(t, profile.Profile{Name: "lab", Mode: profile.ModeServer, Server: "https://h:8443"})
+	e.writeProfile(t, profile.Profile{Name: "lab", Server: "https://h:8443"})
 	if err := Install(o, &out); err != nil {
 		t.Fatal(err)
 	}
@@ -633,7 +633,7 @@ func TestInstallWritesNoProfile(t *testing.T) {
 
 func TestInstallLeavesConfigAlone(t *testing.T) {
 	e := newTestEnv(t)
-	e.writeProfile(t, profile.Profile{Name: "default", Mode: profile.ModeServer, Server: "https://h:8443"})
+	e.writeProfile(t, profile.Profile{Name: "default", Server: "https://h:8443"})
 	before, err := os.ReadFile(filepath.Join(e.ConfigDir, "config.json"))
 	if err != nil {
 		t.Fatal(err)

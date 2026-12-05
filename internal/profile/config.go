@@ -20,25 +20,12 @@ import (
 	"github.com/ericfitz/agentmesh/internal/strictjson"
 )
 
-// Mode says where a profile's bus lives.
-type Mode string
-
-const (
-	// ModeLocal calls the server in process over a SQLite file, with no
-	// authentication (Decisions 35, 36).
-	ModeLocal Mode = "local"
-	// ModeServer talks to a remote server with a bearer token.
-	ModeServer Mode = "server"
-)
-
 // Profile is one entry of config.json.
 type Profile struct {
 	Name              string   `json:"-"`
-	Mode              Mode     `json:"mode"`
 	Server            string   `json:"server,omitempty"`
 	Identity          string   `json:"identity,omitempty"`
 	CredentialProcess []string `json:"credential_process,omitempty"`
-	SQLite            string   `json:"sqlite,omitempty"`
 	// OIDC names the corporate provider a human signs in through on a server
 	// profile (spec 5.3); nil: the profile has no human sign-in.
 	OIDC *OIDC `json:"oidc,omitempty"`
@@ -96,52 +83,23 @@ func (o OIDC) Validate() error {
 // Validate checks the profile's shape. It does not normalize: Load and Save
 // strip a trailing slash from Server first.
 func (p Profile) Validate() error {
-	switch p.Mode {
-	case ModeLocal:
-		if p.Server != "" {
-			return errors.New("server is only valid in server mode")
-		}
-		if len(p.CredentialProcess) > 0 {
-			return errors.New("credential_process is only valid in server mode")
-		}
-		if p.OIDC != nil {
-			return errors.New("oidc is only valid in server mode")
-		}
-		if p.InsecureHTTP {
-			return errors.New("insecure_http is only valid in server mode")
-		}
-		if p.RootThumbprint != "" {
-			return errors.New("root_thumbprint is only valid in server mode")
-		}
-		if p.Installation != "" {
-			return errors.New("installation is only valid in server mode")
-		}
-	case ModeServer:
-		if err := validServer(p); err != nil {
+	if err := validServer(p); err != nil {
+		return err
+	}
+	if p.RootThumbprint != "" {
+		if err := ValidRootThumbprint(p.RootThumbprint); err != nil {
 			return err
 		}
-		if p.RootThumbprint != "" {
-			if err := ValidRootThumbprint(p.RootThumbprint); err != nil {
-				return err
-			}
+	}
+	if p.Installation != "" {
+		if err := pki.ValidInstallationName(p.Installation); err != nil {
+			return fmt.Errorf("installation: %w", err)
 		}
-		if p.Installation != "" {
-			if err := pki.ValidInstallationName(p.Installation); err != nil {
-				return fmt.Errorf("installation: %w", err)
-			}
+	}
+	if p.OIDC != nil {
+		if err := p.OIDC.Validate(); err != nil {
+			return err
 		}
-		if p.SQLite != "" {
-			return errors.New("sqlite is only valid in local mode")
-		}
-		if p.OIDC != nil {
-			if err := p.OIDC.Validate(); err != nil {
-				return err
-			}
-		}
-	case "":
-		return errors.New(`mode is required ("local" or "server")`)
-	default:
-		return fmt.Errorf(`mode %q must be "local" or "server"`, string(p.Mode))
 	}
 	for _, w := range p.CredentialProcess {
 		if w == "" {
@@ -179,7 +137,7 @@ func ValidRootThumbprint(t string) error {
 func validServer(p Profile) error {
 	s := p.Server
 	if s == "" {
-		return errors.New("server is required in server mode")
+		return errors.New("server is required")
 	}
 	u, err := url.Parse(s)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.Opaque != "" {
@@ -235,7 +193,7 @@ func Getenv(environ []string, name string) (string, bool) {
 // DefaultProfile is the built-in profile used when "default" is not defined: a
 // server profile at the address agentmesh-deploy up serves on this machine.
 func DefaultProfile() Profile {
-	return Profile{Name: "default", Mode: ModeServer, Server: "http://localhost:8420"}
+	return Profile{Name: "default", Server: "http://localhost:8420"}
 }
 
 type configFile struct {
@@ -366,14 +324,6 @@ func (c Config) Resolve(name string) (Profile, error) {
 		return DefaultProfile(), nil
 	}
 	return Profile{}, fmt.Errorf("profile %q is not defined in %s", name, c.Path)
-}
-
-// SQLitePath is the profile's sqlite setting or <dataDir>/agentmesh.sqlite.
-func SQLitePath(p Profile, dataDir string) string {
-	if p.SQLite != "" {
-		return p.SQLite
-	}
-	return filepath.Join(dataDir, "agentmesh.sqlite")
 }
 
 // CredentialDir is the directory holding a profile's credential files.

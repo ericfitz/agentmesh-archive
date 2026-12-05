@@ -35,7 +35,7 @@ func writeConfig(t *testing.T, dir, body string) string {
 
 func TestWantProfile(t *testing.T) {
 	p := testWant(true)
-	if p.Name != "default" || p.Mode != profile.ModeServer || p.Server != "http://localhost:8420" || p.InsecureHTTP ||
+	if p.Name != "default" || p.Server != "http://localhost:8420" || p.InsecureHTTP ||
 		p.RootThumbprint != thumbA || p.Installation != "deploy-default" {
 		t.Fatalf("%+v", p)
 	}
@@ -65,7 +65,7 @@ func TestProfileWritten(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := cfg.Profiles["default"]
-	if got.Server != "http://localhost:8420" || got.RootThumbprint != thumbA || got.Mode != profile.ModeServer {
+	if got.Server != "http://localhost:8420" || got.RootThumbprint != thumbA {
 		t.Fatalf("%+v", got)
 	}
 	if runtime.GOOS != "windows" {
@@ -91,8 +91,8 @@ func TestProfileUnchanged(t *testing.T) {
 
 func TestProfileKeepsOtherMembers(t *testing.T) {
 	dir := t.TempDir()
-	p := writeConfig(t, dir, `{"profiles":{"default":{"mode":"server","server":"http://localhost:8420","identity":"me","root_thumbprint":"`+thumbA+`"},
-"other":{"mode":"local"}},"tui":{"rail_width":30}}`)
+	p := writeConfig(t, dir, `{"profiles":{"default":{"server":"http://localhost:8420","identity":"me","root_thumbprint":"`+thumbA+`"},
+"other":{"server":"http://localhost:9999"}},"tui":{"rail_width":30}}`)
 	line, _, err := reconcileProfile(dir, testWant(true))
 	if err != nil || !strings.Contains(line, "oidc set to http://localhost:5556/dex") {
 		t.Fatalf("%q %v", line, err)
@@ -101,7 +101,7 @@ func TestProfileKeepsOtherMembers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Profiles["default"].Identity != "me" || cfg.Profiles["default"].OIDC == nil || cfg.Profiles["other"].Mode != profile.ModeLocal || cfg.TUI == nil {
+	if cfg.Profiles["default"].Identity != "me" || cfg.Profiles["default"].OIDC == nil || cfg.Profiles["other"].Server != "http://localhost:9999" || cfg.TUI == nil {
 		t.Fatalf("%+v", cfg)
 	}
 }
@@ -133,7 +133,7 @@ func TestProfileOIDCAdded(t *testing.T) {
 // Review Focus 1.
 func TestProfileRootMismatch(t *testing.T) {
 	dir := t.TempDir()
-	p := writeConfig(t, dir, `{"profiles":{"default":{"mode":"server","server":"http://localhost:8420","root_thumbprint":"`+thumbB+`"}}}`)
+	p := writeConfig(t, dir, `{"profiles":{"default":{"server":"http://localhost:8420","root_thumbprint":"`+thumbB+`"}}}`)
 	before, _ := os.ReadFile(p)
 	line, notice, err := reconcileProfile(dir, testWant(true))
 	after, _ := os.ReadFile(p)
@@ -150,21 +150,22 @@ func TestProfileRootMismatch(t *testing.T) {
 	}
 }
 
-func TestProfileLocalModeLeftAlone(t *testing.T) {
+// A config.json an earlier build wrote (a profile with a mode member) does not
+// load: reconcile names the file and the member and leaves it alone.
+func TestProfileOldLocalConfigLeftAlone(t *testing.T) {
 	dir := t.TempDir()
 	p := writeConfig(t, dir, `{"profiles":{"default":{"mode":"local"}}}`)
 	before, _ := os.ReadFile(p)
 	line, notice, err := reconcileProfile(dir, testWant(true))
 	after, _ := os.ReadFile(p)
-	if err != nil || line != "" || !bytes.Equal(before, after) ||
-		!strings.Contains(notice, "local-mode") || !strings.Contains(notice, "agentmesh register -profile NAME -server http://localhost:8420 -root-thumbprint "+thumbA+" -installation deploy-default") {
-		t.Fatalf("%q %v", notice, err)
+	if err == nil || !strings.Contains(err.Error(), p) || !strings.Contains(err.Error(), "mode") || line != "" || notice != "" || !bytes.Equal(before, after) {
+		t.Fatalf("%q %q %v", line, notice, err)
 	}
 }
 
 func TestProfileOtherServerLeftAlone(t *testing.T) {
 	dir := t.TempDir()
-	p := writeConfig(t, dir, `{"profiles":{"default":{"mode":"server","server":"https://bus.example.org","root_thumbprint":"`+thumbA+`"}}}`)
+	p := writeConfig(t, dir, `{"profiles":{"default":{"server":"https://bus.example.org","root_thumbprint":"`+thumbA+`"}}}`)
 	before, _ := os.ReadFile(p)
 	line, notice, err := reconcileProfile(dir, testWant(true))
 	after, _ := os.ReadFile(p)
@@ -188,7 +189,7 @@ func TestProfileBrokenConfig(t *testing.T) {
 // An entry that pins no root matches: nothing to write for the root, oidc is added.
 func TestProfileNoRootPinned(t *testing.T) {
 	dir := t.TempDir()
-	writeConfig(t, dir, `{"profiles":{"default":{"mode":"server","server":"http://localhost:8420"}}}`)
+	writeConfig(t, dir, `{"profiles":{"default":{"server":"http://localhost:8420"}}}`)
 	line, notice, err := reconcileProfile(dir, testWant(true))
 	if err != nil || notice != "" || !strings.Contains(line, "oidc set to") {
 		t.Fatalf("%q %q %v", line, notice, err)

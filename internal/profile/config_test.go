@@ -1,6 +1,7 @@
 package profile
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -34,25 +35,24 @@ func TestLoadStrict(t *testing.T) {
 		name, body, want string
 	}{
 		{"unknown top-level key", `{"profiles":{},"colour":1}`, "colour"},
-		{"unknown profile key", `{"profiles":{"a":{"mode":"local","colour":"red"}}}`, "colour"},
+		{"unknown profile key", `{"profiles":{"a":{"server":"https://h","colour":"red"}}}`, "colour"},
 		{"null", `null`, "null"},
 		{"null profiles", `{"profiles":null}`, "profiles"},
 		{"trailing object", `{"profiles":{}} {}`, "exactly one"},
 		{"trailing junk", `{"profiles":{}} x`, "exactly one"},
 		{"empty file", ``, "empty"},
 		{"whitespace file", " \n", "empty"},
-		{"unknown mode", `{"profiles":{"a":{"mode":"remote"}}}`, "remote"},
-		{"missing mode", `{"profiles":{"a":{}}}`, "mode"},
+		{"missing server", `{"profiles":{"a":{}}}`, "server"},
 		{"null profile", `{"profiles":{"a":null}}`, "a"},
-		{"profile name with slash", `{"profiles":{"a/b":{"mode":"local"}}}`, "a/b"},
-		{"profile name dotdot", `{"profiles":{"..":{"mode":"local"}}}`, ".."},
+		{"profile name with slash", `{"profiles":{"a/b":{"server":"https://h"}}}`, "a/b"},
+		{"profile name dotdot", `{"profiles":{"..":{"server":"https://h"}}}`, ".."},
 		{"not an object", `[]`, "config.json"},
 		{"top-level member case", `{"Profiles":{}}`, `unknown member "Profiles"`},
-		{"profiles repeated", `{"profiles":{},"profiles":{"a":{"mode":"local"}}}`, `member "profiles" repeated`},
-		{"profile repeated", `{"profiles":{"a":{"mode":"local"},"a":{"mode":"server","server":"https://h"}}}`, `profiles: key "a" repeated`},
-		{"profile member case", `{"profiles":{"a":{"Mode":"local"}}}`, `profiles["a"]: unknown member "Mode"`},
-		{"profile member repeated", `{"profiles":{"a":{"mode":"local","mode":"server"}}}`, `profiles["a"]: member "mode" repeated`},
-		{"name field not a member", `{"profiles":{"a":{"mode":"local","Name":"b"}}}`, `"Name"`},
+		{"profiles repeated", `{"profiles":{},"profiles":{"a":{"server":"https://h"}}}`, `member "profiles" repeated`},
+		{"profile repeated", `{"profiles":{"a":{"server":"https://h"},"a":{"server":"https://h"}}}`, `profiles: key "a" repeated`},
+		{"profile member case", `{"profiles":{"a":{"Server":"https://h"}}}`, `profiles["a"]: unknown member "Server"`},
+		{"profile member repeated", `{"profiles":{"a":{"server":"https://h","server":"https://h"}}}`, `profiles["a"]: member "server" repeated`},
+		{"name field not a member", `{"profiles":{"a":{"server":"https://h","Name":"b"}}}`, `"Name"`},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -70,8 +70,8 @@ func TestLoadStrict(t *testing.T) {
 
 func TestLoadValid(t *testing.T) {
 	p := writeCfg(t, `{"profiles":{
-  "lab":{"mode":"server","server":"https://h:8443/","identity":"eric","credential_process":["x","y"]},
-  "loc":{"mode":"local","sqlite":"/tmp/a.sqlite"}}}`)
+  "lab":{"server":"https://h:8443/","identity":"eric","credential_process":["x","y"]},
+  "loc":{"server":"http://localhost:8420"}}}`)
 	c, err := Load(p)
 	if err != nil {
 		t.Fatal(err)
@@ -91,29 +91,22 @@ func TestProfileValidate(t *testing.T) {
 		p       Profile
 		wantErr string
 	}{
-		{"local ok", Profile{Mode: ModeLocal}, ""},
-		{"local with sqlite and identity", Profile{Mode: ModeLocal, SQLite: "/x", Identity: "a"}, ""},
-		{"server ok", Profile{Mode: ModeServer, Server: "https://h:8443"}, ""},
-		{"server http ok", Profile{Mode: ModeServer, Server: "http://127.0.0.1:1/"}, ""},
-		{"empty mode", Profile{}, "mode"},
-		{"unknown mode", Profile{Mode: "remote"}, `"remote"`},
-		{"local with server", Profile{Mode: ModeLocal, Server: "https://h"}, "server"},
-		{"local with credential_process", Profile{Mode: ModeLocal, CredentialProcess: []string{"x"}}, "credential_process"},
-		{"server without server", Profile{Mode: ModeServer}, "server"},
-		{"server with path", Profile{Mode: ModeServer, Server: "https://h:8443/api"}, "path"},
-		{"server with query", Profile{Mode: ModeServer, Server: "https://h/?a=1"}, "query"},
-		{"server with fragment", Profile{Mode: ModeServer, Server: "https://h/#f"}, "fragment"},
-		{"server relative", Profile{Mode: ModeServer, Server: "h:8443"}, "server"},
-		{"server ftp", Profile{Mode: ModeServer, Server: "ftp://h"}, "server"},
-		{"server no host", Profile{Mode: ModeServer, Server: "https://"}, "server"},
-		{"server with userinfo", Profile{Mode: ModeServer, Server: "https://u:p@h"}, "server"},
-		{"server with sqlite", Profile{Mode: ModeServer, Server: "https://h", SQLite: "/x"}, "sqlite"},
-		{"identity with slash", Profile{Mode: ModeLocal, Identity: "a/b"}, "identity"},
-		{"identity dot", Profile{Mode: ModeLocal, Identity: "."}, "identity"},
-		{"identity with colon", Profile{Mode: ModeLocal, Identity: "a:b"}, "identity"},
-		{"identity reserved", Profile{Mode: ModeLocal, Identity: "aux"}, "identity"},
-		{"empty credential_process word", Profile{Mode: ModeServer, Server: "https://h", CredentialProcess: []string{""}}, "credential_process"},
-		{"server with credential_process", Profile{Mode: ModeServer, Server: "https://h", CredentialProcess: []string{"x"}}, ""},
+		{"server ok", Profile{Server: "https://h:8443"}, ""},
+		{"server http ok", Profile{Server: "http://127.0.0.1:1/"}, ""},
+		{"server without server", Profile{}, "server"},
+		{"server with path", Profile{Server: "https://h:8443/api"}, "path"},
+		{"server with query", Profile{Server: "https://h/?a=1"}, "query"},
+		{"server with fragment", Profile{Server: "https://h/#f"}, "fragment"},
+		{"server relative", Profile{Server: "h:8443"}, "server"},
+		{"server ftp", Profile{Server: "ftp://h"}, "server"},
+		{"server no host", Profile{Server: "https://"}, "server"},
+		{"server with userinfo", Profile{Server: "https://u:p@h"}, "server"},
+		{"identity with slash", Profile{Server: "https://h", Identity: "a/b"}, "identity"},
+		{"identity dot", Profile{Server: "https://h", Identity: "."}, "identity"},
+		{"identity with colon", Profile{Server: "https://h", Identity: "a:b"}, "identity"},
+		{"identity reserved", Profile{Server: "https://h", Identity: "aux"}, "identity"},
+		{"empty credential_process word", Profile{Server: "https://h", CredentialProcess: []string{""}}, "credential_process"},
+		{"server with credential_process", Profile{Server: "https://h", CredentialProcess: []string{"x"}}, ""},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -133,7 +126,7 @@ func TestOIDCValidate(t *testing.T) {
 		return &OIDC{Issuer: "https://idp.example", ClientID: "cid", RedirectPort: 8765, Scopes: []string{"openid", "email"}}
 	}
 	with := func(f func(*OIDC)) *OIDC { o := ok(); f(o); return o }
-	srv := func(o *OIDC) Profile { return Profile{Mode: ModeServer, Server: "https://h", OIDC: o} }
+	srv := func(o *OIDC) Profile { return Profile{Server: "https://h", OIDC: o} }
 	tests := []struct {
 		name    string
 		p       Profile
@@ -145,7 +138,6 @@ func TestOIDCValidate(t *testing.T) {
 		{"http ipv6 loopback ok", srv(with(func(o *OIDC) { o.Issuer = "http://[::1]:9000" })), ""},
 		{"http non-loopback refused", srv(with(func(o *OIDC) { o.Issuer = "http://idp.example" })), "https"},
 		{"http lookalike host refused", srv(with(func(o *OIDC) { o.Issuer = "http://127.0.0.1.example" })), "https"},
-		{"local mode refused", Profile{Mode: ModeLocal, OIDC: ok()}, "oidc"},
 		{"port 0", srv(with(func(o *OIDC) { o.RedirectPort = 0 })), "redirect_port"},
 		{"port 65536", srv(with(func(o *OIDC) { o.RedirectPort = 65536 })), "redirect_port"},
 		{"port negative", srv(with(func(o *OIDC) { o.RedirectPort = -1 })), "redirect_port"},
@@ -176,7 +168,7 @@ func TestOIDCValidate(t *testing.T) {
 func TestOIDCLoadSave(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.json")
 	want := &OIDC{Issuer: "https://idp.example", ClientID: "cid", RedirectPort: 8765, Scopes: []string{"openid"}}
-	c := Config{Path: path, Profiles: map[string]Profile{"lab": {Name: "lab", Mode: ModeServer, Server: "https://h", OIDC: want}}}
+	c := Config{Path: path, Profiles: map[string]Profile{"lab": {Name: "lab", Server: "https://h", OIDC: want}}}
 	if err := c.Save(); err != nil {
 		t.Fatal(err)
 	}
@@ -187,12 +179,12 @@ func TestOIDCLoadSave(t *testing.T) {
 	if !reflect.DeepEqual(got.Profiles["lab"].OIDC, want) {
 		t.Fatalf("round trip = %+v", got.Profiles["lab"].OIDC)
 	}
-	bad := writeCfg(t, `{"profiles":{"lab":{"mode":"server","server":"https://h","oidc":{"issuer":"https://i","client_id":"c","redirect_port":1,"scopes":["a"],"colour":1}}}}`)
+	bad := writeCfg(t, `{"profiles":{"lab":{"server":"https://h","oidc":{"issuer":"https://i","client_id":"c","redirect_port":1,"scopes":["a"],"colour":1}}}}`)
 	if _, err := Load(bad); err == nil || !strings.Contains(err.Error(), "colour") {
 		t.Fatalf("unknown oidc key: %v", err)
 	}
 	// A saved invalid oidc is refused before anything is written.
-	c.Profiles["lab"] = Profile{Name: "lab", Mode: ModeServer, Server: "https://h", OIDC: &OIDC{Issuer: "http://idp.example", ClientID: "c", RedirectPort: 1, Scopes: []string{"a"}}}
+	c.Profiles["lab"] = Profile{Name: "lab", Server: "https://h", OIDC: &OIDC{Issuer: "http://idp.example", ClientID: "c", RedirectPort: 1, Scopes: []string{"a"}}}
 	if err := c.Save(); err == nil || !strings.Contains(err.Error(), "https") {
 		t.Fatalf("Save of an http non-loopback issuer: %v", err)
 	}
@@ -202,8 +194,8 @@ func TestSaveRoundTripAtomic(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "cfg")
 	path := filepath.Join(dir, "config.json")
 	c := Config{Path: path, Profiles: map[string]Profile{
-		"lab": {Name: "lab", Mode: ModeServer, Server: "https://h:8443", Identity: "eric", CredentialProcess: []string{"a", "b"}},
-		"loc": {Name: "loc", Mode: ModeLocal, SQLite: "/tmp/x.sqlite"},
+		"lab": {Name: "lab", Server: "https://h:8443", Identity: "eric", CredentialProcess: []string{"a", "b"}},
+		"loc": {Name: "loc", Server: "http://localhost:8420"},
 	}}
 	if err := c.Save(); err != nil {
 		t.Fatal(err)
@@ -238,10 +230,10 @@ func TestSaveRoundTripAtomic(t *testing.T) {
 func TestSaveRejectsInvalid(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.json")
-	if err := (Config{Path: path, Profiles: map[string]Profile{"a": {Name: "a", Mode: "remote"}}}).Save(); err == nil {
+	if err := (Config{Path: path, Profiles: map[string]Profile{"a": {Name: "a"}}}).Save(); err == nil {
 		t.Fatal("invalid profile must not be saved")
 	}
-	if err := (Config{Path: path, Profiles: map[string]Profile{"a/b": {Mode: ModeLocal}}}).Save(); err == nil {
+	if err := (Config{Path: path, Profiles: map[string]Profile{"a/b": {Server: "https://h"}}}).Save(); err == nil {
 		t.Fatal("invalid profile name must not be saved")
 	}
 	if err := (Config{Profiles: map[string]Profile{}}).Save(); err == nil {
@@ -255,7 +247,7 @@ func TestSaveRejectsInvalid(t *testing.T) {
 // TestBuiltInDefaultIsLocalhostServer: the built-in fallback is a server
 // profile at the address agentmesh-deploy up serves (ADR 0030 Decision 1).
 func TestBuiltInDefaultIsLocalhostServer(t *testing.T) {
-	want := Profile{Name: "default", Mode: ModeServer, Server: "http://localhost:8420"}
+	want := Profile{Name: "default", Server: "http://localhost:8420"}
 	if got := DefaultProfile(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("DefaultProfile() = %+v, want %+v", got, want)
 	}
@@ -266,7 +258,7 @@ func TestBuiltInDefaultIsLocalhostServer(t *testing.T) {
 
 func TestResolveDefault(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.json")
-	c := Config{Path: path, Profiles: map[string]Profile{"lab": {Name: "lab", Mode: ModeLocal}}}
+	c := Config{Path: path, Profiles: map[string]Profile{"lab": {Name: "lab", Server: "https://h"}}}
 	p, err := c.Resolve("default")
 	if err != nil || !reflect.DeepEqual(p, DefaultProfile()) {
 		t.Fatalf("Resolve default = %+v, %v", p, err)
@@ -279,24 +271,18 @@ func TestResolveDefault(t *testing.T) {
 		t.Fatalf("Resolve other error = %v", err)
 	}
 	// A defined default wins over the built-in.
-	c.Profiles["default"] = Profile{Name: "default", Mode: ModeLocal, Identity: "me"}
+	c.Profiles["default"] = Profile{Name: "default", Server: "https://h", Identity: "me"}
 	if p, _ := c.Resolve("default"); p.Identity != "me" {
 		t.Fatalf("defined default ignored: %+v", p)
 	}
 	// An unsafe name is never resolved, even when "defined".
-	c.Profiles["../x"] = Profile{Name: "../x", Mode: ModeLocal}
+	c.Profiles["../x"] = Profile{Name: "../x", Server: "https://h"}
 	if _, err := c.Resolve("../x"); err == nil {
 		t.Fatal("unsafe profile name must be refused")
 	}
 }
 
-func TestSQLitePathAndCredentialDir(t *testing.T) {
-	if got := SQLitePath(Profile{Mode: ModeLocal}, "/d"); got != filepath.Join("/d", "agentmesh.sqlite") {
-		t.Fatalf("default sqlite = %q", got)
-	}
-	if got := SQLitePath(Profile{Mode: ModeLocal, SQLite: "/x/y.db"}, "/d"); got != "/x/y.db" {
-		t.Fatalf("explicit sqlite = %q", got)
-	}
+func TestCredentialDir(t *testing.T) {
 	if got := CredentialDir("/c", "lab"); got != filepath.Join("/c", "credentials", "lab") {
 		t.Fatalf("CredentialDir = %q", got)
 	}
@@ -416,7 +402,7 @@ func TestSetTUIRailWidthErrors(t *testing.T) {
 }
 
 func TestSetTUIRailWidthKeepsProfiles(t *testing.T) {
-	p := writeCfg(t, `{"profiles":{"lab":{"mode":"server","server":"https://x.example","identity":"pat"}},"tui":{"icons":"emoji"}}`)
+	p := writeCfg(t, `{"profiles":{"lab":{"server":"https://x.example","identity":"pat"}},"tui":{"icons":"emoji"}}`)
 	if err := SetTUIRailWidth(p, 30); err != nil {
 		t.Fatal(err)
 	}
@@ -478,7 +464,7 @@ func TestHookSettings(t *testing.T) {
 }
 
 func TestSavePreservesHooks(t *testing.T) {
-	p := writeCfg(t, `{"profiles":{"lab":{"mode":"server","server":"https://x.example"}},"hooks":{"status_stale_minutes":45}}`)
+	p := writeCfg(t, `{"profiles":{"lab":{"server":"https://x.example"}},"hooks":{"status_stale_minutes":45}}`)
 	if err := SetTUIRailWidth(p, 30); err != nil {
 		t.Fatal(err)
 	}
@@ -500,7 +486,7 @@ func TestSavePreservesHooks(t *testing.T) {
 
 func TestServerURLRule(t *testing.T) {
 	ok := func(server string, insecure bool) error {
-		return Profile{Mode: ModeServer, Server: server, InsecureHTTP: insecure}.Validate()
+		return Profile{Server: server, InsecureHTTP: insecure}.Validate()
 	}
 	for _, s := range []string{"https://h", "https://h:1", "http://127.0.0.1:1", "http://[::1]:1", "http://localhost:1"} {
 		if err := ok(s, false); err != nil {
@@ -524,19 +510,16 @@ func TestServerURLRule(t *testing.T) {
 
 func TestTrustMembers(t *testing.T) {
 	const thumb = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
-	base := Profile{Mode: ModeServer, Server: "https://h"}
+	base := Profile{Server: "https://h"}
 	bad := []struct {
 		name string
 		p    Profile
 		want string
 	}{
-		{"short thumbprint", Profile{Mode: ModeServer, Server: "https://h", RootThumbprint: thumb[:42]}, "root_thumbprint"},
-		{"plus in thumbprint", Profile{Mode: ModeServer, Server: "https://h", RootThumbprint: thumb[:42] + "+"}, "root_thumbprint"},
-		{"padded thumbprint", Profile{Mode: ModeServer, Server: "https://h", RootThumbprint: thumb[:42] + "="}, "root_thumbprint"},
-		{"installation case", Profile{Mode: ModeServer, Server: "https://h", Installation: "Prod"}, "installation"},
-		{"local thumbprint", Profile{Mode: ModeLocal, RootThumbprint: thumb}, "root_thumbprint is only valid in server mode"},
-		{"local installation", Profile{Mode: ModeLocal, Installation: "prod"}, "installation is only valid in server mode"},
-		{"local insecure_http", Profile{Mode: ModeLocal, InsecureHTTP: true}, "insecure_http is only valid in server mode"},
+		{"short thumbprint", Profile{Server: "https://h", RootThumbprint: thumb[:42]}, "root_thumbprint"},
+		{"plus in thumbprint", Profile{Server: "https://h", RootThumbprint: thumb[:42] + "+"}, "root_thumbprint"},
+		{"padded thumbprint", Profile{Server: "https://h", RootThumbprint: thumb[:42] + "="}, "root_thumbprint"},
+		{"installation case", Profile{Server: "https://h", Installation: "Prod"}, "installation"},
 	}
 	for _, c := range bad {
 		if err := c.p.Validate(); err == nil || !strings.Contains(err.Error(), c.want) {
@@ -556,5 +539,57 @@ func TestTrustMembers(t *testing.T) {
 	got := c.Profiles["lab"]
 	if !got.InsecureHTTP || got.RootThumbprint != thumb || got.Installation != "prod" {
 		t.Fatalf("round trip = %+v", got)
+	}
+}
+
+// TestProfileHasNoModeMember: a saved profile's JSON has no mode key (and no
+// sqlite key): a profile is a server profile.
+func TestProfileHasNoModeMember(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	c := Config{Path: path, Profiles: map[string]Profile{"lab": {Name: "lab", Server: "https://h:8443", Identity: "eric"}}}
+	if err := c.Save(); err != nil {
+		t.Fatal(err)
+	}
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Profiles map[string]map[string]json.RawMessage `json:"profiles"`
+	}
+	if err := json.Unmarshal(body, &doc); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"mode", "sqlite"} {
+		if _, ok := doc.Profiles["lab"][k]; ok {
+			t.Fatalf("saved profile has a %q member:\n%s", k, body)
+		}
+	}
+	if _, ok := doc.Profiles["lab"]["server"]; !ok {
+		t.Fatalf("saved profile has no server member:\n%s", body)
+	}
+}
+
+// TestOldLocalProfileRefused: an earlier build's local profile fails Load with
+// the path and the member (plan ruling 6: nothing special-cases old values).
+func TestOldLocalProfileRefused(t *testing.T) {
+	for _, body := range []string{
+		`{"profiles":{"default":{"mode":"local"}}}`,
+		`{"profiles":{"default":{"mode":"server","server":"https://h"}}}`,
+	} {
+		p := writeCfg(t, body)
+		_, err := Load(p)
+		if err == nil || !strings.Contains(err.Error(), p) || !strings.Contains(err.Error(), "mode") {
+			t.Fatalf("Load(%s) error = %v, want one naming %s and mode", body, err, p)
+		}
+	}
+}
+
+// TestOldSQLiteMemberRefused: the sqlite member went with local mode.
+func TestOldSQLiteMemberRefused(t *testing.T) {
+	p := writeCfg(t, `{"profiles":{"lab":{"server":"https://h","sqlite":"/tmp/a.sqlite"}}}`)
+	_, err := Load(p)
+	if err == nil || !strings.Contains(err.Error(), p) || !strings.Contains(err.Error(), "sqlite") {
+		t.Fatalf("Load error = %v, want one naming %s and sqlite", err, p)
 	}
 }

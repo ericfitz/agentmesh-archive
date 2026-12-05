@@ -130,6 +130,11 @@ func RunUninstall(ctx context.Context, args []string, environ []string, stdin io
 		o.Home = h
 	}
 	if err := Uninstall(o, stdout); err != nil {
+		var ue *usageError
+		if errors.As(err, &ue) {
+			_, _ = fmt.Fprintf(stderr, "agentmesh uninstall: %v\n", err)
+			return 2
+		}
 		return fail(stderr, err)
 	}
 	return 0
@@ -298,14 +303,12 @@ type purgeDir struct{ given, resolved string }
 // Names agentmesh writes at the top level of its two directories. Sources:
 // config.json (internal/profile, atomicfile), credentials/ (profile.CredentialDir,
 // internal/credential), trust/ (internal/trust.Dir); agentmesh.sqlite and its
-// -wal, -shm and -journal files (profile.SQLitePath, the SQLite engine),
+// -wal, -shm and -journal files (written by builds that had a local mode),
 // tokens/ (internal/client/server.go, internal/credential), sessions/
 // (internal/sessionstate.Dir, with .state.lock and .register.lock inside),
 // logs/ (internal/diaglog: the per-process mcp, tui and hook
 // files). A name may also carry atomicfile's ".tmp-<16 hex>" suffix or a
-// ".bak" suffix (config.json.bak). Finder's .DS_Store is allowed in both. A
-// profile's "sqlite" database in the data directory (any name) is allowed by
-// profileDatabases.
+// ".bak" suffix (config.json.bak). Finder's .DS_Store is allowed in both.
 var (
 	configDirNames = []string{"config.json", "credentials", "trust", "deploy", ".DS_Store"}
 	dataDirNames   = []string{"agentmesh.sqlite", "agentmesh.sqlite-wal", "agentmesh.sqlite-shm", "agentmesh.sqlite-journal", "tokens", "sessions", "logs", ".DS_Store"}
@@ -324,6 +327,12 @@ func (in *installer) planPurge() ([]purgeDir, error) {
 	data, err := profile.DataDir(in.Environ)
 	if err != nil {
 		return nil, err
+	}
+	// A config.json that does not load (an earlier build's mode or sqlite
+	// member, or a damaged file) is the operator's to fix or delete by hand: the
+	// purge cannot tell what it holds.
+	if _, err := profile.Load(filepath.Join(cfg, "config.json")); err != nil {
+		return nil, &usageError{fmt.Sprintf("refusing -purge: %v; fix or delete that file first; nothing was deleted", err)}
 	}
 	homes := []string{in.Home}
 	if up, ok := profile.Getenv(in.Environ, "USERPROFILE"); ok && up != "" {
@@ -344,9 +353,6 @@ func (in *installer) planPurge() ([]purgeDir, error) {
 		}
 		resolved := resolveExisting(abs)
 		allowed := d.allowed
-		if d.dir == data {
-			allowed = append(slices.Clone(allowed), profileDatabases(cfg, resolved)...)
-		}
 		if d.dir == cfg {
 			names, err := deployments(resolved)
 			if err != nil {
@@ -385,43 +391,6 @@ func deployments(cfg string) ([]string, error) {
 		}
 	}
 	return names, nil
-}
-
-// profileDatabases names the SQLite files (with their -wal, -shm and -journal
-// companions) of the profiles in cfg's config.json whose "sqlite" setting puts
-// the database directly in dataDir, when it is not a directory (a database
-// never is; a profile naming a user's directory must not make it pass). A
-// relative setting resolves against the working directory, as at run time. A
-// config.json that does not load adds nothing, so its databases count as
-// strangers (the refusal fails safe).
-func profileDatabases(cfg, dataDir string) []string {
-	c, err := profile.Load(filepath.Join(cfg, "config.json"))
-	if err != nil {
-		return nil
-	}
-	dirInfo, err := os.Stat(dataDir)
-	if err != nil {
-		return nil
-	}
-	var names []string
-	for _, p := range c.Profiles {
-		if p.SQLite == "" {
-			continue
-		}
-		abs, err := filepath.Abs(p.SQLite)
-		if err != nil {
-			continue
-		}
-		if parent, err := os.Stat(filepath.Dir(abs)); err != nil || !os.SameFile(parent, dirInfo) {
-			continue
-		}
-		if fi, err := os.Lstat(abs); err == nil && fi.IsDir() {
-			continue
-		}
-		base := filepath.Base(abs)
-		names = append(names, base, base+"-wal", base+"-shm", base+"-journal")
-	}
-	return names
 }
 
 // unexpectedEntries lists the top-level names of dir that are not allowed (a

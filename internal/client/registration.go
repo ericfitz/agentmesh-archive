@@ -3,7 +3,6 @@ package client
 import (
 	"context"
 	"crypto"
-	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -122,12 +121,10 @@ func RegisterIdentity(ctx context.Context, req RegisterRequest) (RegisterOutcome
 	server := strings.TrimSuffix(o.Server, "/")
 	switch {
 	case !sel.Defined && o.Server != "":
-		p = profile.Profile{Name: sel.Name, Mode: profile.ModeServer, Server: server, InsecureHTTP: o.InsecureHTTP, RootThumbprint: o.RootThumbprint, Installation: o.Installation}
+		p = profile.Profile{Name: sel.Name, Server: server, InsecureHTTP: o.InsecureHTTP, RootThumbprint: o.RootThumbprint, Installation: o.Installation}
 		creating = true
 	case !sel.Defined && sel.Name != "default":
 		return out, resolveErr(fmt.Errorf("profile %q is not defined in %s; pass -server to create it", sel.Name, sel.Config.Path))
-	case p.Mode == profile.ModeLocal:
-		return out, resolveErr(errors.New("register applies to server profiles only; a local profile needs no registration"))
 	case serverDisagrees(p, o.Server):
 		return out, serverDisagreesError(p, o.Server)
 	}
@@ -234,7 +231,7 @@ func RegisterIdentity(ctx context.Context, req RegisterRequest) (RegisterOutcome
 		if sel.Config.Profiles == nil {
 			sel.Config.Profiles = map[string]profile.Profile{}
 		}
-		sel.Config.Profiles[p.Name] = profile.Profile{Name: p.Name, Mode: profile.ModeServer, Server: p.Server, Identity: identity, InsecureHTTP: p.InsecureHTTP, RootThumbprint: p.RootThumbprint, Installation: p.Installation}
+		sel.Config.Profiles[p.Name] = profile.Profile{Name: p.Name, Server: p.Server, Identity: identity, InsecureHTTP: p.InsecureHTTP, RootThumbprint: p.RootThumbprint, Installation: p.Installation}
 		if err := sel.Config.Save(); err != nil {
 			return out, err
 		}

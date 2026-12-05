@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 
@@ -11,18 +12,41 @@ import (
 	"github.com/ericfitz/agentmesh/internal/testkit"
 )
 
+// TestRegisterHasNoLocalRefusal: register has no local-profile branch (ADR 0030
+// Proposal 8): on a defined profile it goes on to the server, and the refusal
+// text of the old branch is gone from the package (rg over the tree is the
+// task's check; a test that walks the module would need a testInputs row).
+func TestRegisterHasNoLocalRefusal(t *testing.T) {
+	e := testkit.NewProfileEnv(t)
+	e.Save(t, profile.Profile{Name: "default", Server: "http://127.0.0.1:1"})
+	_, err := RegisterIdentity(context.Background(), RegisterRequest{Options: Options{Profile: "default", Identity: "pat", Environ: e.Environ, Cwd: t.TempDir()}, Algorithm: keys.EdDSA})
+	if err == nil {
+		t.Fatal("register against a closed port succeeded")
+	}
+	var re *ResolveError
+	if errors.As(err, &re) {
+		t.Fatalf("a defined profile is refused before the server: %v", err)
+	}
+	body, err := os.ReadFile("registration.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if needle := "a local profile needs " + "no registration"; strings.Contains(string(body), needle) {
+		t.Errorf("registration.go still holds %q", needle)
+	}
+}
+
 // TestRegisterIdentityUsageErrors: every usage error is a *ResolveError with
 // today's text.
 func TestRegisterIdentityUsageErrors(t *testing.T) {
 	e := testkit.NewProfileEnv(t)
-	e.Save(t, profile.Profile{Name: "default", Mode: profile.ModeLocal}, profile.Profile{Name: "lab", Mode: profile.ModeServer, Server: "http://127.0.0.1:1"})
+	e.Save(t, profile.Profile{Name: "default", Server: "http://127.0.0.1:1"}, profile.Profile{Name: "lab", Server: "http://127.0.0.1:1"})
 	cases := []struct {
 		name string
 		o    Options
 		want string
 	}{
 		{"undefined without server", Options{Profile: "nope", Identity: "pat"}, `profile "nope" is not defined in `},
-		{"local", Options{Profile: "default", Identity: "pat"}, "register applies to server profiles only; a local profile needs no registration"},
 		{"server disagrees", Options{Profile: "lab", Identity: "pat", Server: "http://127.0.0.1:2"}, `profile "lab" uses server http://127.0.0.1:1; -server http://127.0.0.1:2 disagrees`},
 		{"no identity", Options{Profile: "lab"}, "identity is required"},
 	}

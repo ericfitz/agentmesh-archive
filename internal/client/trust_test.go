@@ -142,11 +142,11 @@ func (f *fakeDiscover) otherThanDiscover() int {
 func trustEnv(t *testing.T, server string, mod func(*profile.Profile)) *testkit.ProfileEnv {
 	t.Helper()
 	e := testkit.NewProfileEnv(t)
-	p := profile.Profile{Name: "lab", Mode: profile.ModeServer, Server: server}
+	p := profile.Profile{Name: "lab", Server: server}
 	if mod != nil {
 		mod(&p)
 	}
-	e.Save(t, profile.Profile{Name: "default", Mode: profile.ModeLocal}, p)
+	e.Save(t, profile.Profile{Name: "default", Server: "http://127.0.0.1:1"}, p)
 	saveCredential(t, e, "lab", "pat")
 	return e
 }
@@ -303,8 +303,8 @@ func TestExpectedValues(t *testing.T) {
 		var n notices
 		mustOpen(t, e, &n, nil)
 		// The operator now expects the other root, which the server serves.
-		e.Save(t, profile.Profile{Name: "default", Mode: profile.ModeLocal},
-			profile.Profile{Name: "lab", Mode: profile.ModeServer, Server: f.URL, RootThumbprint: other.thumb()})
+		e.Save(t, profile.Profile{Name: "default", Server: "http://127.0.0.1:1"},
+			profile.Profile{Name: "lab", Server: f.URL, RootThumbprint: other.thumb()})
 		f.set(func(x *fakeDiscover) { x.root = other })
 		if _, err := openLab(e, &n, nil); err == nil || !strings.Contains(err.Error(), "expects root") {
 			t.Fatalf("held pin disagrees with the profile: %v", err)
@@ -479,7 +479,7 @@ func pinnedLayerRecs(t *testing.T, root testRoot, n *notices, server string) (*t
 	t.Helper()
 	lg, recs := newRecs()
 	e := testkit.NewProfileEnv(t)
-	r := Resolved{Profile: profile.Profile{Name: "lab", Mode: profile.ModeServer, Server: server}, ConfigDir: e.Config, DataDir: e.Data}
+	r := Resolved{Profile: profile.Profile{Name: "lab", Server: server}, ConfigDir: e.Config, DataDir: e.Data}
 	st := trust.Store{Dir: trust.Dir(e.Config, "lab")}
 	b := trust.Bundle{TrustNumber: 1, Root: root.cert.Raw, Installation: "inst-one"}
 	if _, err := st.Accept(b, trust.Expect{Server: r.Profile.Server}, false); err != nil {
@@ -614,7 +614,7 @@ func TestServerURLChangeNeedsAcceptNewRoot(t *testing.T) {
 	mustOpen(t, e, &n, nil)
 	before := snapshot(t, trustStore(e).Dir)
 
-	e.Save(t, profile.Profile{Name: "default", Mode: profile.ModeLocal}, profile.Profile{Name: "lab", Mode: profile.ModeServer, Server: b.URL})
+	e.Save(t, profile.Profile{Name: "default", Server: "http://127.0.0.1:1"}, profile.Profile{Name: "lab", Server: b.URL})
 	_, err := openLab(e, &n, nil)
 	if err == nil || !isResolveError(err) || !strings.Contains(err.Error(), a.URL) || !strings.Contains(err.Error(), b.URL) || !strings.Contains(err.Error(), "-accept-new-root") {
 		t.Fatalf("Open at another URL: %v", err)
@@ -712,7 +712,7 @@ func TestAcceptNewRootNeedsDiscover(t *testing.T) {
 	var n notices
 	mustOpen(t, e, &n, nil)
 	before := snapshot(t, trustStore(e).Dir)
-	e.Save(t, profile.Profile{Name: "default", Mode: profile.ModeLocal}, profile.Profile{Name: "lab", Mode: profile.ModeServer, Server: b.URL})
+	e.Save(t, profile.Profile{Name: "default", Server: "http://127.0.0.1:1"}, profile.Profile{Name: "lab", Server: b.URL})
 	_, err := openLab(e, &n, func(o *Options) { o.AcceptNewRoot = true; o.NoDiscover = true })
 	if err == nil || !isResolveError(err) || !strings.Contains(err.Error(), "-accept-new-root") {
 		t.Fatalf("Open: %v", err)
@@ -873,7 +873,7 @@ func TestAcceptNewRootUnreachableDiscoverStops(t *testing.T) {
 	var n notices
 	mustOpen(t, e, &n, nil)
 	before := snapshot(t, trustStore(e).Dir)
-	e.Save(t, profile.Profile{Name: "default", Mode: profile.ModeLocal}, profile.Profile{Name: "lab", Mode: profile.ModeServer, Server: b.URL})
+	e.Save(t, profile.Profile{Name: "default", Server: "http://127.0.0.1:1"}, profile.Profile{Name: "lab", Server: b.URL})
 	b.Close()
 	_, err := openLab(e, &n, func(o *Options) { o.AcceptNewRoot = true })
 	if err == nil || !isResolveError(err) || !strings.Contains(err.Error(), "discover") {

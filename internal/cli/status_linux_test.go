@@ -31,7 +31,7 @@ func TestStatusReportServer(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("status: %d %q", code, errs)
 	}
-	for _, want := range []string{"profile: default (server, " + e.srv.URL + ")", "identity: pat", "  " + s.DisplayName + " (pat) since ", "  general [ordinary]"} {
+	for _, want := range []string{"profile: default (" + e.srv.URL + ")", "identity: pat", "  " + s.DisplayName + " (pat) since ", "  general [ordinary]"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("report lacks %q:\n%s", want, out)
 		}

@@ -122,7 +122,7 @@ func TestMCPRefusesLoginName(t *testing.T) {
 	if code := runMCP(t.Context(), nil, append(append([]string{}, e.Environ...), "AGENTMESH_IDENTITY=efitz"), strings.NewReader(""), &stdout, &stderr); code != 1 || stdout.Len() != 0 {
 		t.Fatalf("env identity: exit %d stdout %q stderr %q", code, stdout.String(), stderr.String())
 	}
-	e.writeProfile(t, profile.Profile{Name: "default", Mode: profile.ModeLocal, Identity: "efitz"})
+	e.writeProfile(t, profile.Profile{Name: "default", Server: "http://127.0.0.1:1", Identity: "efitz"})
 	stderr.Reset()
 	if code := runMCP(t.Context(), nil, e.Environ, strings.NewReader(""), &stdout, &stderr); code != 1 || stdout.Len() != 0 {
 		t.Fatalf("profile identity: exit %d stdout %q stderr %q", code, stdout.String(), stderr.String())

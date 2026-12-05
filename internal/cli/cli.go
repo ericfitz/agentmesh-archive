@@ -81,6 +81,12 @@ func runMCP(ctx context.Context, args []string, environ []string, _ io.Reader, _
 	if code != -1 {
 		return code
 	}
+	// A config.json that does not load (an earlier build's mode member, a damaged
+	// file) is a usage error before the protocol starts: stdout stays empty.
+	if _, err := client.SelectProfile(opts.Client); err != nil {
+		fail(stderr, err)
+		return 2
+	}
 	if err := mcpIdentityGuard(opts.Client); err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 1

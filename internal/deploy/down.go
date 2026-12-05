@@ -178,7 +178,7 @@ func (s state) purge(ctx context.Context, d docker, environ []string, stdin io.R
 	if found {
 		file := filepath.Join(filepath.Dir(s.Base), "config.json")
 		if cfg, err := profile.Load(file); err == nil {
-			if p, ok := cfg.Profiles[profileName]; ok && p.Mode == profile.ModeServer && p.Server == o.url() {
+			if p, ok := cfg.Profiles[profileName]; ok && p.Server == o.url() {
 				_, _ = fmt.Fprintf(stdout, "profile default in %s still points at it\n", file)
 			}
 		}

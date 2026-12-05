@@ -178,7 +178,7 @@ func TestCheckResolveErrorFixes(t *testing.T) {
 	if err := os.MkdirAll(configDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	cfg := `{"profiles":{"lab":{"mode":"server","server":"` + base + `","credential_process":["true"]}}}`
+	cfg := `{"profiles":{"lab":{"server":"` + base + `","credential_process":["true"]}}}`
 	if err := os.WriteFile(filepath.Join(configDir, "config.json"), []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)
 	}

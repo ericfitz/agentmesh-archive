@@ -6,6 +6,8 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -92,7 +94,7 @@ func TestOpenUsageExits(t *testing.T) {
 	}
 
 	// A server profile without a credential is a usage error too.
-	e.writeProfile(t, profile.Profile{Name: "lab", Mode: profile.ModeServer, Server: "http://127.0.0.1:1", Identity: "pat"})
+	e.writeProfile(t, profile.Profile{Name: "lab", Server: "http://127.0.0.1:1", Identity: "pat"})
 	stderr.Reset()
 	if c, code = open(ctx, client.Options{Environ: e.Environ, Cwd: e.Home, Profile: "lab"}, &stderr); c != nil || code != 2 ||
 		!strings.Contains(stderr.String(), "run agentmesh register") {
@@ -100,14 +102,18 @@ func TestOpenUsageExits(t *testing.T) {
 	}
 }
 
-// TestOpenRefusesLocalProfile: a profile of mode local is a usage error (exit
-// 2) that names the way to a local server, and creates nothing.
-func TestOpenRefusesLocalProfile(t *testing.T) {
+// TestOpenRefusesOldLocalConfig: a config.json an earlier build wrote (a
+// profile with a mode member) is a usage error (exit 2) that names the file and
+// the member, and creates nothing.
+func TestOpenRefusesOldLocalConfig(t *testing.T) {
 	e := newTestEnv(t)
-	e.writeProfile(t, profile.Profile{Name: "old", Mode: profile.ModeLocal, Identity: "pat"})
+	path := filepath.Join(e.ConfigDir, "config.json")
+	if err := os.WriteFile(path, []byte(`{"profiles":{"old":{"mode":"local","identity":"pat"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	var stderr bytes.Buffer
 	c, code := open(context.Background(), client.Options{Environ: e.Environ, Cwd: e.Home, Profile: "old"}, &stderr)
-	if c != nil || code != 2 || !strings.Contains(stderr.String(), `mode "local" is not supported`) || !strings.Contains(stderr.String(), "agentmesh-deploy up") {
+	if c != nil || code != 2 || !strings.Contains(stderr.String(), path) || !strings.Contains(stderr.String(), "mode") {
 		t.Fatalf("code %d, stderr %q", code, stderr.String())
 	}
 }
@@ -116,7 +122,7 @@ func TestOpenRefusesLocalProfile(t *testing.T) {
 // and the failure comes with the first call.
 func TestOpenDialsNothingInServerMode(t *testing.T) {
 	e := newTestEnv(t)
-	e.writeProfile(t, profile.Profile{Name: "lab", Mode: profile.ModeServer, Server: "http://127.0.0.1:1", Identity: "pat"})
+	e.writeProfile(t, profile.Profile{Name: "lab", Server: "http://127.0.0.1:1", Identity: "pat"})
 	key, err := keys.Generate(keys.EdDSA)
 	if err != nil {
 		t.Fatal(err)

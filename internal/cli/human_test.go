@@ -12,7 +12,7 @@ import (
 
 func TestLoginHumanNoOIDC(t *testing.T) {
 	e := newTestEnv(t)
-	e.writeProfile(t, profile.Profile{Name: "lab", Mode: profile.ModeServer, Server: "http://127.0.0.1:1"})
+	e.writeProfile(t, profile.Profile{Name: "lab", Server: "http://127.0.0.1:1"})
 	var out, errb testkit.LockedBuffer
 	code := RunLogin(context.Background(), []string{"-profile", "lab", "-human"}, e.Environ, nil, &out, &errb)
 	if code != 2 || !strings.Contains(errb.String(), "oidc") || out.String() != "" {
@@ -22,7 +22,7 @@ func TestLoginHumanNoOIDC(t *testing.T) {
 
 func TestLoginHumanIdentityRefused(t *testing.T) {
 	e := newTestEnv(t)
-	e.writeProfile(t, profile.Profile{Name: "lab", Mode: profile.ModeServer, Server: "http://127.0.0.1:1",
+	e.writeProfile(t, profile.Profile{Name: "lab", Server: "http://127.0.0.1:1",
 		OIDC: &profile.OIDC{Issuer: "https://idp.example", ClientID: "cid", RedirectPort: 8765, Scopes: []string{"openid"}}})
 	var out, errb testkit.LockedBuffer
 	code := RunLogin(context.Background(), []string{"-profile", "lab", "-human", "-identity", "sam"}, e.Environ, nil, &out, &errb)

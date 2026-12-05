@@ -32,7 +32,7 @@ func TestRegisterIdentityWithCredential(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p := cfg.Profiles["default"]; p.Mode != profile.ModeServer || p.Server != base || p.Identity != "pat" {
+	if p := cfg.Profiles["default"]; p.Server != base || p.Identity != "pat" {
 		t.Fatalf("profile %+v", p)
 	}
 	if _, err := os.Stat(filepath.Join(e.Config, "credentials")); !os.IsNotExist(err) {

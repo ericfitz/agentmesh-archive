@@ -71,9 +71,8 @@ func TestSelectNameExplicitSkipsRepoFile(t *testing.T) {
 }
 
 func TestResolveIdentityOrder(t *testing.T) {
-	server := Profile{Name: "lab", Mode: ModeServer, Server: "https://h", Identity: "fromprofile"}
-	bare := Profile{Name: "lab", Mode: ModeServer, Server: "https://h"}
-	local := Profile{Name: "loc", Mode: ModeLocal}
+	server := Profile{Name: "lab", Server: "https://h", Identity: "fromprofile"}
+	bare := Profile{Name: "lab", Server: "https://h"}
 	tests := []struct {
 		name       string
 		p          Profile
@@ -88,8 +87,6 @@ func TestResolveIdentityOrder(t *testing.T) {
 		{"one credential", bare, IdentitySelection{Credentials: []string{"c"}}, "c", "credential", ""},
 		{"two credentials", bare, IdentitySelection{Credentials: []string{"c", "d"}}, "", "", "identity is required: pass -identity, set AGENTMESH_IDENTITY, or set identity in profile \"lab\""},
 		{"no credentials", bare, IdentitySelection{}, "", "", "identity is required"},
-		{"local never infers", local, IdentitySelection{Credentials: []string{"c"}}, "", "", "identity is required: pass -identity, set AGENTMESH_IDENTITY, or set identity in profile \"loc\""},
-		{"local with flag", local, IdentitySelection{Flag: "me"}, "me", "flag", ""},
 		{"invalid flag", server, IdentitySelection{Flag: "a/b"}, "", "", "a/b"},
 		{"invalid env", server, IdentitySelection{Env: "a/b"}, "", "", "a/b"},
 		{"invalid credential file name", bare, IdentitySelection{Credentials: []string{"a/b"}}, "", "", "a/b"},
@@ -97,16 +94,15 @@ func TestResolveIdentityOrder(t *testing.T) {
 		{"colon env", server, IdentitySelection{Env: "a:b"}, "", "", "a:b"},
 		{"backslash flag", server, IdentitySelection{Flag: `a\b`}, "", "", `a\\b`},
 		{"reserved flag", server, IdentitySelection{Flag: "CON"}, "", "", "CON"},
-		{"fallback on local", local, IdentitySelection{Fallback: "efitz"}, "efitz", "os-user", ""},
-		{"flag beats fallback", local, IdentitySelection{Flag: "pat", Fallback: "efitz"}, "pat", "flag", ""},
+		{"flag beats fallback", bare, IdentitySelection{Flag: "pat", Fallback: "efitz"}, "pat", "flag", ""},
 		{"profile identity beats fallback", server, IdentitySelection{Fallback: "efitz"}, "fromprofile", "profile", ""},
 		{"credential beats fallback", bare, IdentitySelection{Credentials: []string{"c"}, Fallback: "efitz"}, "c", "credential", ""},
 		{"fallback among two credentials", bare, IdentitySelection{Credentials: []string{"c", "efitz"}, Fallback: "efitz"}, "efitz", "os-user", ""},
 		{"fallback not among two credentials", bare, IdentitySelection{Credentials: []string{"c", "d"}, Fallback: "efitz"}, "", "", "identity is required: pass -identity"},
 		{"fallback with no credentials on a server", bare, IdentitySelection{Fallback: "efitz"}, "", "", "identity is required: pass -identity"},
-		{"invalid fallback", local, IdentitySelection{Fallback: "a:b"}, "", "", "(os-user)"},
-		{"empty fallback", local, IdentitySelection{Fallback: ""}, "", "", "identity is required: pass -identity"},
-		{"reserved profile identity", Profile{Name: "lab", Mode: ModeServer, Server: "https://h", Identity: "lpt1"}, IdentitySelection{}, "", "", "lpt1"},
+		{"invalid fallback", bare, IdentitySelection{Credentials: []string{"a:b", "c"}, Fallback: "a:b"}, "", "", "(os-user)"},
+		{"empty fallback", bare, IdentitySelection{Fallback: ""}, "", "", "identity is required: pass -identity"},
+		{"reserved profile identity", Profile{Name: "lab", Server: "https://h", Identity: "lpt1"}, IdentitySelection{}, "", "", "lpt1"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -127,7 +123,7 @@ func TestResolveIdentityOrder(t *testing.T) {
 // TestResolveIdentityRequiredIsSentinel: the final error wraps
 // ErrIdentityRequired and keeps its text.
 func TestResolveIdentityRequiredIsSentinel(t *testing.T) {
-	p := Profile{Name: "lab", Mode: ModeServer, Server: "https://h"}
+	p := Profile{Name: "lab", Server: "https://h"}
 	_, _, err := p.ResolveIdentity(IdentitySelection{})
 	if !errors.Is(err, ErrIdentityRequired) {
 		t.Fatalf("err %v does not wrap ErrIdentityRequired", err)

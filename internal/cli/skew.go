@@ -7,7 +7,6 @@ import (
 	"github.com/ericfitz/agentmesh/internal/bus"
 	"github.com/ericfitz/agentmesh/internal/client"
 	"github.com/ericfitz/agentmesh/internal/mcpserver"
-	"github.com/ericfitz/agentmesh/internal/profile"
 )
 
 // now is the command's clock: client.Options.Now (tests only) or time.Now.
@@ -20,10 +19,10 @@ func (c *opCmd) now() time.Time {
 
 // measureSkew is the clock skew (server minus client, issue #81) from the
 // health document's `now`, measured around the request that fetched it. Only
-// a server profile has two clocks, and a document without a time (an older
-// server) has nothing to measure: ok is false for both. Diagnostic only.
+// a document without a time (an older server) has nothing to measure: ok is
+// false for it. Diagnostic only.
 func measureSkew(c *client.Conn, h bus.Health, sent, received time.Time) (time.Duration, bool) {
-	if c.Resolved.Profile.Mode != profile.ModeServer || h.Now <= 0 {
+	if h.Now <= 0 {
 		return 0, false
 	}
 	return client.ClockSkew(sent, received, h.Now), true

@@ -30,10 +30,10 @@ func saveCredential(t *testing.T, e *testkit.ProfileEnv, profileName, identity s
 func TestResolveOrder(t *testing.T) {
 	e := testkit.NewProfileEnv(t)
 	e.Save(t,
-		profile.Profile{Name: "default", Mode: profile.ModeLocal, Identity: "pat"},
-		profile.Profile{Name: "lab", Mode: profile.ModeServer, Server: "http://127.0.0.1:1"},
-		profile.Profile{Name: "repo", Mode: profile.ModeServer, Server: "http://127.0.0.1:2"},
-		profile.Profile{Name: "envp", Mode: profile.ModeServer, Server: "http://127.0.0.1:3"},
+		profile.Profile{Name: "default", Server: "http://127.0.0.1:1", Identity: "pat"},
+		profile.Profile{Name: "lab", Server: "http://127.0.0.1:1"},
+		profile.Profile{Name: "repo", Server: "http://127.0.0.1:2"},
+		profile.Profile{Name: "envp", Server: "http://127.0.0.1:3"},
 	)
 	saveCredential(t, e, "lab", "kim")
 	saveCredential(t, e, "repo", "kim")
@@ -109,7 +109,7 @@ func TestResolveOrder(t *testing.T) {
 
 	t.Run("two credentials and no setting", func(t *testing.T) {
 		e2 := testkit.NewProfileEnv(t)
-		e2.Save(t, profile.Profile{Name: "default", Mode: profile.ModeServer, Server: "http://127.0.0.1:1"})
+		e2.Save(t, profile.Profile{Name: "default", Server: "http://127.0.0.1:1"})
 		saveCredential(t, e2, "default", "kim")
 		saveCredential(t, e2, "default", "lee")
 		if _, err := Resolve(Options{Cwd: t.TempDir(), Environ: e2.Environ}); err == nil || !strings.Contains(err.Error(), "identity is required") {
@@ -153,7 +153,7 @@ func TestResolveReadsOnlyGivenEnviron(t *testing.T) {
 	t.Setenv("AGENTMESH_PROFILE", "from-process-env")
 	t.Setenv("AGENTMESH_IDENTITY", "from-process-env")
 	e := testkit.NewProfileEnv(t)
-	e.Save(t, profile.Profile{Name: "default", Mode: profile.ModeLocal, Identity: "pat"})
+	e.Save(t, profile.Profile{Name: "default", Server: "http://127.0.0.1:1", Identity: "pat"})
 	r, err := Resolve(Options{Cwd: t.TempDir(), Environ: e.Environ})
 	if err != nil || r.Profile.Name != "default" || r.Identity != "pat" {
 		t.Fatalf("%+v, %v", r, err)
@@ -166,10 +166,10 @@ func TestResolveReadsOnlyGivenEnviron(t *testing.T) {
 func TestResolveHumanIdentity(t *testing.T) {
 	e := testkit.NewProfileEnv(t)
 	e.Save(t,
-		profile.Profile{Name: "default", Mode: profile.ModeLocal, Identity: "eric"},
-		profile.Profile{Name: "repo", Mode: profile.ModeLocal, Identity: "agentmesh"},
-		profile.Profile{Name: "homerepo", Mode: profile.ModeLocal, Identity: "efitz-home"},
-		profile.Profile{Name: "lab", Mode: profile.ModeLocal, Identity: "eric"},
+		profile.Profile{Name: "default", Server: "http://127.0.0.1:1", Identity: "eric"},
+		profile.Profile{Name: "repo", Server: "http://127.0.0.1:1", Identity: "agentmesh"},
+		profile.Profile{Name: "homerepo", Server: "http://127.0.0.1:1", Identity: "efitz-home"},
+		profile.Profile{Name: "lab", Server: "http://127.0.0.1:1", Identity: "eric"},
 	)
 	repoWith := func(name string) string {
 		dir := t.TempDir()
@@ -186,8 +186,6 @@ func TestResolveHumanIdentity(t *testing.T) {
 		o            Options
 		identity, id string
 	}{
-		{"repo profile gives the login name", Options{Cwd: repoWith("repo")}, "efitz", "os-user"},
-		{"home repo profile gives the login name", Options{Cwd: repoWith("homerepo")}, "efitz", "os-user"},
 		{"identity flag wins in a repo", Options{Cwd: repoWith("repo"), Identity: "sam"}, "sam", "flag"},
 		{"profile flag keeps its identity", Options{Cwd: repoWith("repo"), Profile: "lab"}, "eric", "profile"},
 		{"default fallback keeps its identity", Options{Cwd: t.TempDir()}, "eric", "profile"},
@@ -226,7 +224,7 @@ func TestResolveHumanIdentity(t *testing.T) {
 // still do.
 func TestResolveHumanIdentityServerRepo(t *testing.T) {
 	e := testkit.NewProfileEnv(t)
-	e.Save(t, profile.Profile{Name: "repo", Mode: profile.ModeServer, Server: "http://127.0.0.1:1"})
+	e.Save(t, profile.Profile{Name: "repo", Server: "http://127.0.0.1:1"})
 	saveCredential(t, e, "repo", "agentmesh")
 	dir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(dir, ".local"), 0o755); err != nil {
@@ -252,8 +250,7 @@ func TestResolveHumanIdentityServerRepo(t *testing.T) {
 
 // open note: mcp-only-client 3
 func TestResolveServerFlag(t *testing.T) {
-	lab := profile.Profile{Name: "lab", Mode: profile.ModeServer, Server: "https://h:1"}
-	loc := profile.Profile{Name: "loc", Mode: profile.ModeLocal}
+	lab := profile.Profile{Name: "lab", Server: "https://h:1"}
 	cases := []struct {
 		name      string
 		saved     []profile.Profile
@@ -267,7 +264,6 @@ func TestResolveServerFlag(t *testing.T) {
 		{"undefined default", nil, "", "https://h:1/", "default", "https://h:1", ""},
 		{"defined, same server", []profile.Profile{lab}, "lab", "https://h:1/", "lab", "https://h:1", ""},
 		{"defined, other server", []profile.Profile{lab}, "lab", "https://h:2", "", "", "disagrees"},
-		{"defined local", []profile.Profile{loc}, "loc", "https://h:1", "", "", "-server applies to server profiles"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -286,7 +282,7 @@ func TestResolveServerFlag(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if r.Profile.Name != c.wantName || r.Profile.Mode != profile.ModeServer || r.Profile.Server != c.wantSrv {
+			if r.Profile.Name != c.wantName || r.Profile.Server != c.wantSrv {
 				t.Fatalf("profile %+v", r.Profile)
 			}
 			if c.saved == nil {
@@ -300,16 +296,14 @@ func TestResolveServerFlag(t *testing.T) {
 
 // open note: mcp-only-client 4
 func TestResolveCredentialFlag(t *testing.T) {
-	proc := profile.Profile{Name: "proc", Mode: profile.ModeServer, Server: "https://h:1", CredentialProcess: []string{"x"}}
-	loc := profile.Profile{Name: "loc", Mode: profile.ModeLocal}
-	oidc := profile.Profile{Name: "oidc", Mode: profile.ModeServer, Server: "https://h:1", OIDC: &profile.OIDC{Issuer: "https://i", ClientID: "c", RedirectPort: 8123, Scopes: []string{"openid"}}}
+	proc := profile.Profile{Name: "proc", Server: "https://h:1", CredentialProcess: []string{"x"}}
+	oidc := profile.Profile{Name: "oidc", Server: "https://h:1", OIDC: &profile.OIDC{Issuer: "https://i", ClientID: "c", RedirectPort: 8123, Scopes: []string{"openid"}}}
 	cases := []struct {
 		name  string
 		p     profile.Profile
 		human bool
 		want  string
 	}{
-		{"local", loc, false, `-credential applies to server profiles; profile "loc" is local`},
 		{"credential_process", proc, false, `profile "proc" sets credential_process; -credential cannot be combined with it`},
 		{"human sign-in", oidc, true, "-credential does not apply to a human sign-in"},
 	}
@@ -388,7 +382,7 @@ func TestInMemoryProfileTrustOptions(t *testing.T) {
 		t.Fatal("a malformed thumbprint resolved")
 	}
 
-	pinned := profile.Profile{Name: "lab", Mode: profile.ModeServer, Server: "https://h:1", RootThumbprint: testThumb, Installation: "prod"}
+	pinned := profile.Profile{Name: "lab", Server: "https://h:1", RootThumbprint: testThumb, Installation: "prod"}
 	other := strings.Repeat("B", 43)
 	_, err = resolve(t, []profile.Profile{pinned}, Options{Server: "https://h:1", RootThumbprint: other})
 	refused(t, err, "disagrees")
@@ -402,9 +396,6 @@ func TestInMemoryProfileTrustOptions(t *testing.T) {
 	if _, err = resolve(t, []profile.Profile{pinned}, Options{Server: "https://h:1", RootThumbprint: testThumb, Installation: "prod"}); err != nil {
 		t.Fatalf("agreeing options: %v", err)
 	}
-	loc := profile.Profile{Name: "lab", Mode: profile.ModeLocal}
-	_, err = resolve(t, []profile.Profile{loc}, Options{Installation: "prod"})
-	refused(t, err, "apply to server profiles")
 }
 
 // TestBuiltInDefaultNamesDeploy: with no config.json the built-in default is
@@ -434,7 +425,7 @@ func TestBuiltInDefaultNamesDeploy(t *testing.T) {
 	})
 	t.Run("a defined default has no hint", func(t *testing.T) {
 		e := testkit.NewProfileEnv(t)
-		e.Save(t, profile.Profile{Name: "default", Mode: profile.ModeServer, Server: "http://127.0.0.1:1"})
+		e.Save(t, profile.Profile{Name: "default", Server: "http://127.0.0.1:1"})
 		_, err := Resolve(Options{Cwd: t.TempDir(), Environ: e.Environ})
 		if err == nil || strings.Contains(err.Error(), hint) {
 			t.Fatalf("Resolve = %v, want the identity error without the deploy hint", err)

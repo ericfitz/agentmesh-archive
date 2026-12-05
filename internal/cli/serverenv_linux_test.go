@@ -139,7 +139,7 @@ func TestServerEnvFixture(t *testing.T) {
 			t.Fatalf("a second register rewrote the key: %v", err)
 		}
 		pat, sam := e.conn(t, "pat"), e.conn(t, "sam")
-		if pat.Resolved.Identity != "pat" || sam.Resolved.Identity != "sam" || pat.Resolved.Profile.Mode != profile.ModeServer {
+		if pat.Resolved.Identity != "pat" || sam.Resolved.Identity != "sam" {
 			t.Fatalf("resolved %+v %+v", pat.Resolved, sam.Resolved)
 		}
 		if _, err := sam.Bus.ListChannels(context.Background()); err != nil {

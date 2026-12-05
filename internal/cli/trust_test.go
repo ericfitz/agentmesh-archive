@@ -108,7 +108,7 @@ func wakeConn(t *testing.T, e *testEnv, w *wakeServer) *client.Conn {
 // wakeConnLog is wakeConn with an injected logger.
 func wakeConnLog(t *testing.T, e *testEnv, w *wakeServer, lg *slog.Logger) *client.Conn {
 	t.Helper()
-	e.writeProfile(t, profile.Profile{Name: "lab", Mode: profile.ModeServer, Server: w.URL})
+	e.writeProfile(t, profile.Profile{Name: "lab", Server: w.URL})
 	key, err := keys.Generate(keys.EdDSA)
 	if err != nil {
 		t.Fatal(err)

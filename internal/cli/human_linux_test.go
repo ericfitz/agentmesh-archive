@@ -58,7 +58,7 @@ func startHumanServer(t *testing.T, e *testEnv, profileName string) *humanServer
 	}
 	port := l.Addr().(*net.TCPAddr).Port
 	_ = l.Close()
-	e.writeProfile(t, profile.Profile{Name: profileName, Mode: profile.ModeServer, Server: base,
+	e.writeProfile(t, profile.Profile{Name: profileName, Server: base,
 		OIDC: &profile.OIDC{Issuer: prov.URL(), ClientID: "cid", RedirectPort: port, Scopes: []string{"openid", "email"}}})
 
 	h := &humanServer{base: base, srv: srv, set: set, prov: prov, browser: &browserSeam{}}

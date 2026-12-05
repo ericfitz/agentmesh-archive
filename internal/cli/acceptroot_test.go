@@ -131,7 +131,7 @@ func TestAcceptNewRootFlag(t *testing.T) {
 		},
 		"login": {
 			setup: func(t *testing.T, e *testEnv, s *rootServer) {
-				e.writeProfile(t, profile.Profile{Name: "lab", Mode: profile.ModeServer, Server: s.URL, Identity: "pat"})
+				e.writeProfile(t, profile.Profile{Name: "lab", Server: s.URL, Identity: "pat"})
 				key, err := keys.Generate(keys.EdDSA)
 				if err != nil {
 					t.Fatal(err)
@@ -148,7 +148,7 @@ func TestAcceptNewRootFlag(t *testing.T) {
 		},
 		"login -human": {
 			setup: func(t *testing.T, e *testEnv, s *rootServer) {
-				e.writeProfile(t, profile.Profile{Name: "lab", Mode: profile.ModeServer, Server: s.URL,
+				e.writeProfile(t, profile.Profile{Name: "lab", Server: s.URL,
 					OIDC: &profile.OIDC{Issuer: "http://127.0.0.1:1", ClientID: "cid", RedirectPort: 1, Scopes: []string{"openid"}}})
 			},
 			run: func(e *testEnv, s *rootServer, extra ...string) (int, string, string) {

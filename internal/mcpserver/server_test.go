@@ -45,7 +45,7 @@ func newTestEnv(t *testing.T) *testEnv {
 	}
 	e.Environ = []string{"HOME=" + e.Home, "AGENTMESH_CONFIG_DIR=" + e.ConfigDir, "AGENTMESH_DATA_DIR=" + e.DataDir, "PATH=" + os.Getenv("PATH")}
 	e.Config = profile.Config{Path: e.ConfigDir + "/config.json", Profiles: map[string]profile.Profile{
-		"default": {Name: "default", Mode: profile.ModeServer, Server: "http://127.0.0.1:1", Identity: "pat"},
+		"default": {Name: "default", Server: "http://127.0.0.1:1", Identity: "pat"},
 	}}
 	if err := e.Config.Save(); err != nil {
 		t.Fatal(err)

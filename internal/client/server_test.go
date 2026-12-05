@@ -51,7 +51,7 @@ func (c *countingRT) total() int {
 // The register command in the missing-credential error is the caller's.
 func TestServerOpenWithoutCredentialNamesCaller(t *testing.T) {
 	e := testkit.NewProfileEnv(t)
-	e.Save(t, profile.Profile{Name: "default", Mode: profile.ModeLocal}, profile.Profile{Name: "lab", Mode: profile.ModeServer, Server: "http://127.0.0.1:1"})
+	e.Save(t, profile.Profile{Name: "default", Server: "http://127.0.0.1:1"}, profile.Profile{Name: "lab", Server: "http://127.0.0.1:1"})
 	_, err := Open(context.Background(), Options{Environ: e.Environ, Cwd: t.TempDir(), Profile: "lab", Identity: "pat", RegisterCommand: "agentmesh-mcponly register"})
 	if err == nil || !strings.Contains(err.Error(), "run agentmesh-mcponly register") || strings.Contains(err.Error(), "run agentmesh register") {
 		t.Fatalf("err %v", err)
@@ -60,7 +60,7 @@ func TestServerOpenWithoutCredentialNamesCaller(t *testing.T) {
 
 func TestServerOpenWithoutCredential(t *testing.T) {
 	e := testkit.NewProfileEnv(t)
-	e.Save(t, profile.Profile{Name: "default", Mode: profile.ModeLocal}, profile.Profile{Name: "lab", Mode: profile.ModeServer, Server: "http://127.0.0.1:1"})
+	e.Save(t, profile.Profile{Name: "default", Server: "http://127.0.0.1:1"}, profile.Profile{Name: "lab", Server: "http://127.0.0.1:1"})
 	_, err := Open(context.Background(), Options{Environ: e.Environ, Cwd: t.TempDir(), Profile: "lab", Identity: "pat"})
 	if err == nil || !strings.Contains(err.Error(), "run agentmesh register") || !strings.Contains(err.Error(), `"pat"`) || !strings.Contains(err.Error(), `"lab"`) {
 		t.Fatalf("err %v", err)
@@ -78,7 +78,7 @@ func TestServerOpenRefusesWideCredential(t *testing.T) {
 		t.Skip("Unix modes")
 	}
 	e := testkit.NewProfileEnv(t)
-	e.Save(t, profile.Profile{Name: "lab", Mode: profile.ModeServer, Server: "http://127.0.0.1:1"})
+	e.Save(t, profile.Profile{Name: "lab", Server: "http://127.0.0.1:1"})
 	saveCredential(t, e, "lab", "pat")
 	path := filepath.Join(profile.CredentialDir(e.Config, "lab"), "pat")
 	if err := os.Chmod(path, 0o644); err != nil {
@@ -91,7 +91,7 @@ func TestServerOpenRefusesWideCredential(t *testing.T) {
 
 func TestServerOpenNeverExchangesBeforeFirstCall(t *testing.T) {
 	e := testkit.NewProfileEnv(t)
-	e.Save(t, profile.Profile{Name: "lab", Mode: profile.ModeServer, Server: "http://127.0.0.1:1"})
+	e.Save(t, profile.Profile{Name: "lab", Server: "http://127.0.0.1:1"})
 	saveCredential(t, e, "lab", "pat")
 	rt := &countingRT{}
 	// NoDiscover: Open's one call is the discover of the trust step
@@ -134,7 +134,7 @@ func TestServerTokenEndpoint401IsNotRetried(t *testing.T) {
 	}))
 	defer srv.Close()
 	e := testkit.NewProfileEnv(t)
-	e.Save(t, profile.Profile{Name: "lab", Mode: profile.ModeServer, Server: srv.URL})
+	e.Save(t, profile.Profile{Name: "lab", Server: srv.URL})
 	saveCredential(t, e, "lab", "pat")
 	c, err := Open(context.Background(), Options{Environ: e.Environ, Cwd: t.TempDir(), Profile: "lab", NoDiscover: true})
 	if err != nil {

@@ -247,5 +247,5 @@ func registerServerProfile(t *testing.T, e *testkit.ProfileEnv, base, identity s
 	if err := (credential.Store{Dir: profile.CredentialDir(e.Config, "lab")}).Save(identity, k); err != nil {
 		t.Fatal(err)
 	}
-	e.Save(t, profile.Profile{Name: "default", Mode: profile.ModeLocal}, profile.Profile{Name: "lab", Mode: profile.ModeServer, Server: base})
+	e.Save(t, profile.Profile{Name: "default", Server: "http://127.0.0.1:1"}, profile.Profile{Name: "lab", Server: base})
 }

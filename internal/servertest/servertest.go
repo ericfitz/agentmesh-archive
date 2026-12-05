@@ -196,7 +196,6 @@ func (s *Server) MakeAdmin(t testing.TB, identity string, on bool) {
 func (s *Server) Profile(name, identity string) profile.Profile {
 	return profile.Profile{
 		Name:           name,
-		Mode:           profile.ModeServer,
 		Server:         s.URL,
 		Identity:       identity,
 		RootThumbprint: pki.Thumbprint(s.Trust.Root.Raw),

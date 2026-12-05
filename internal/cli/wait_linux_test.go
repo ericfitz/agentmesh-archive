@@ -119,7 +119,7 @@ func TestWaitHarnessGoneExits4(t *testing.T) {
 
 func TestWaitErrorExits2(t *testing.T) {
 	e := newServerEnv(t)
-	e.writeProfile(t, profile.Profile{Name: "lab", Mode: profile.ModeServer, Server: "http://127.0.0.1:1", Identity: "pat"})
+	e.writeProfile(t, profile.Profile{Name: "lab", Server: "http://127.0.0.1:1", Identity: "pat"})
 	key, err := keys.Generate(keys.EdDSA)
 	if err != nil {
 		t.Fatal(err)

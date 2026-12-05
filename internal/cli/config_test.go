@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -14,7 +15,7 @@ import (
 
 func TestConfigRepoCreatesProfile(t *testing.T) {
 	e := newTestEnv(t)
-	e.writeProfile(t, profile.Profile{Name: "default", Mode: profile.ModeServer, Server: "https://h:8443"})
+	e.writeProfile(t, profile.Profile{Name: "default", Server: "https://h:8443"})
 	repo := filepath.Join(t.TempDir(), "lab-repo")
 	if err := os.MkdirAll(filepath.Join(repo, ".git"), 0o755); err != nil {
 		t.Fatal(err)
@@ -36,8 +37,8 @@ func TestConfigRepoCreatesProfile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := profile.Profile{Name: "lab-repo", Mode: profile.ModeServer, Server: "https://h:8443", Identity: "lab-repo"}
-	if got := cfg.Profiles["lab-repo"]; got.Mode != want.Mode || got.Server != want.Server || got.Identity != want.Identity {
+	want := profile.Profile{Name: "lab-repo", Server: "https://h:8443", Identity: "lab-repo"}
+	if got := cfg.Profiles["lab-repo"]; got.Server != want.Server || got.Identity != want.Identity {
 		t.Fatalf("profile = %+v, want %+v", got, want)
 	}
 	if d := cfg.Profiles["default"]; d.Server != "https://h:8443" {
@@ -149,7 +150,7 @@ func TestConfigRepoNeedsAValidIdentity(t *testing.T) {
 func TestConfigCopiesDefaultServer(t *testing.T) {
 	e := newTestEnv(t)
 	thumb := strings.Repeat("A", 43)
-	e.writeProfile(t, profile.Profile{Name: "default", Mode: profile.ModeServer, Server: "http://10.0.0.5:8420", RootThumbprint: thumb, Installation: "lab", InsecureHTTP: true})
+	e.writeProfile(t, profile.Profile{Name: "default", Server: "http://10.0.0.5:8420", RootThumbprint: thumb, Installation: "lab", InsecureHTTP: true})
 	repo := filepath.Join(t.TempDir(), "lab-repo")
 	mkRepo(t, repo)
 	if err := os.WriteFile(filepath.Join(repo, ".gitignore"), []byte("node_modules"), 0o644); err != nil {
@@ -163,7 +164,7 @@ func TestConfigCopiesDefaultServer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := profile.Profile{Name: "lab-repo", Mode: profile.ModeServer, Server: "http://10.0.0.5:8420", Identity: "lab-repo", RootThumbprint: thumb, Installation: "lab", InsecureHTTP: true}
+	want := profile.Profile{Name: "lab-repo", Server: "http://10.0.0.5:8420", Identity: "lab-repo", RootThumbprint: thumb, Installation: "lab", InsecureHTTP: true}
 	if got := cfg.Profiles["lab-repo"]; !reflect.DeepEqual(got, want) {
 		t.Fatalf("profile = %+v, want %+v", got, want)
 	}
@@ -177,7 +178,7 @@ func TestConfigCopiesDefaultServer(t *testing.T) {
 
 func TestConfigDoesNotCopyOIDCOrCredentialProcess(t *testing.T) {
 	e := newTestEnv(t)
-	e.writeProfile(t, profile.Profile{Name: "default", Mode: profile.ModeServer, Server: "https://h:8443", Identity: "pat",
+	e.writeProfile(t, profile.Profile{Name: "default", Server: "https://h:8443", Identity: "pat",
 		CredentialProcess: []string{"/bin/cred"}, OIDC: &profile.OIDC{Issuer: "https://idp.example", ClientID: "c", RedirectPort: 8400, Scopes: []string{"openid"}}})
 	repo := filepath.Join(t.TempDir(), "lab-repo")
 	mkRepo(t, repo)
@@ -247,7 +248,7 @@ func TestConfigDryRunRefusesWithoutDefault(t *testing.T) {
 
 func TestConfigSelectedExistingProfileNeedsNoDefault(t *testing.T) {
 	e := newTestEnv(t)
-	e.Config.Profiles = map[string]profile.Profile{"lab-repo": {Name: "lab-repo", Mode: profile.ModeServer, Server: "https://h:8443", Identity: "x"}}
+	e.Config.Profiles = map[string]profile.Profile{"lab-repo": {Name: "lab-repo", Server: "https://h:8443", Identity: "x"}}
 	if err := e.Config.Save(); err != nil {
 		t.Fatal(err)
 	}
@@ -549,7 +550,7 @@ func TestConfigRemoveUndefinedProfile(t *testing.T) {
 
 func TestConfigRemoveKeepsCredentials(t *testing.T) {
 	e := newTestEnv(t)
-	e.writeProfile(t, profile.Profile{Name: "default", Mode: profile.ModeServer, Server: "https://h:8443"})
+	e.writeProfile(t, profile.Profile{Name: "default", Server: "https://h:8443"})
 	repo := removeRepo(t, e, "lab-repo")
 	credDir := profile.CredentialDir(e.ConfigDir, "lab-repo")
 	if err := os.MkdirAll(credDir, 0o700); err != nil {
@@ -570,33 +571,44 @@ func TestConfigRemoveKeepsCredentials(t *testing.T) {
 	}
 }
 
-func TestConfigRefusesLocalOrEmptyDefault(t *testing.T) {
-	for name, d := range map[string]profile.Profile{
-		"local": {Name: "default", Mode: profile.ModeLocal, Identity: "pat"},
-	} {
-		for _, dry := range []bool{false, true} {
-			t.Run(name, func(t *testing.T) {
-				e := newTestEnv(t)
-				e.writeProfile(t, d)
-				before, _ := os.ReadFile(filepath.Join(e.ConfigDir, "config.json"))
-				_, stderr := configRefusal(t, e, dry)
-				for _, w := range []string{"defines no default server profile to copy the server from", "agentmesh-deploy up", "agentmesh register -server URL"} {
-					if !strings.Contains(stderr, w) {
-						t.Fatalf("stderr %q lacks %q", stderr, w)
-					}
-				}
-				after, _ := os.ReadFile(filepath.Join(e.ConfigDir, "config.json"))
-				if !bytes.Equal(before, after) {
-					t.Fatal("a refused config changed config.json")
-				}
-			})
-		}
+// TestConfigRefusesOldLocalConfig: a config.json an earlier build wrote (a
+// profile with a mode member) does not load, so config fails (exit 1, as for any
+// config.json that does not load), names the file and the member, and changes
+// nothing.
+func TestConfigRefusesOldLocalConfig(t *testing.T) {
+	for _, dry := range []bool{false, true} {
+		t.Run(fmt.Sprintf("dry=%v", dry), func(t *testing.T) {
+			e := newTestEnv(t)
+			path := filepath.Join(e.ConfigDir, "config.json")
+			raw := []byte(`{"profiles":{"default":{"mode":"local","identity":"pat"}}}`)
+			if err := os.WriteFile(path, raw, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			repo := filepath.Join(t.TempDir(), "lab-repo")
+			mkRepo(t, repo)
+			args := []string{}
+			if dry {
+				args = append(args, "-dry-run")
+			}
+			t.Chdir(repo)
+			var out, errb bytes.Buffer
+			if code := RunConfig(t.Context(), args, e.Environ, nil, &out, &errb); code != 1 || !strings.Contains(errb.String(), path) || !strings.Contains(errb.String(), "mode") {
+				t.Fatalf("exit = %d, stderr %q", code, errb.String())
+			}
+			if _, err := os.Stat(filepath.Join(repo, ".local", "agentmesh.json")); !os.IsNotExist(err) {
+				t.Fatalf("a refused config wrote .local/agentmesh.json: %v", err)
+			}
+			after, _ := os.ReadFile(path)
+			if !bytes.Equal(raw, after) {
+				t.Fatal("a refused config changed config.json")
+			}
+		})
 	}
 }
 
 func TestConfigNoRegisterLineWithCredential(t *testing.T) {
 	e := newTestEnv(t)
-	e.writeProfile(t, profile.Profile{Name: "default", Mode: profile.ModeServer, Server: "https://h:8443"})
+	e.writeProfile(t, profile.Profile{Name: "default", Server: "https://h:8443"})
 	repo := filepath.Join(t.TempDir(), "lab-repo")
 	mkRepo(t, repo)
 	dir := profile.CredentialDir(e.ConfigDir, "lab-repo")
@@ -619,33 +631,19 @@ func TestConfigNoRegisterLineWithCredential(t *testing.T) {
 // config already wrote (a second run changes nothing).
 func TestConfigCopyIsASnapshot(t *testing.T) {
 	e := newTestEnv(t)
-	e.writeProfile(t, profile.Profile{Name: "default", Mode: profile.ModeServer, Server: "https://one:8443"})
+	e.writeProfile(t, profile.Profile{Name: "default", Server: "https://one:8443"})
 	repo := filepath.Join(t.TempDir(), "lab-repo")
 	mkRepo(t, repo)
 	o := ConfigOptions{Home: e.Home, Cwd: repo, Environ: e.Environ}
 	if err := Config(o, &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
 	}
-	e.writeProfile(t, profile.Profile{Name: "default", Mode: profile.ModeServer, Server: "https://two:8443"})
+	e.writeProfile(t, profile.Profile{Name: "default", Server: "https://two:8443"})
 	if err := Config(o, &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
 	}
 	cfg, _ := profile.Load(filepath.Join(e.ConfigDir, "config.json"))
 	if got := cfg.Profiles["lab-repo"].Server; got != "https://one:8443" {
 		t.Fatalf("repository profile server = %q, want the first copy", got)
-	}
-}
-
-func TestConfigExistingLocalRepositoryProfileNamesDeploy(t *testing.T) {
-	e := newTestEnv(t)
-	e.writeProfile(t, profile.Profile{Name: "lab-repo", Mode: profile.ModeLocal, Identity: "x"})
-	repo := filepath.Join(t.TempDir(), "lab-repo")
-	mkRepo(t, repo)
-	var out bytes.Buffer
-	if err := Config(ConfigOptions{Home: e.Home, Cwd: repo, Environ: e.Environ}, &out); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(out.String(), "agentmesh-deploy up") || strings.Contains(out.String(), "register` to create your credential on \n") {
-		t.Fatalf("output:\n%s", out.String())
 	}
 }

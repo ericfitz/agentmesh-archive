@@ -45,7 +45,7 @@ func TestOpenServerHumanSignIn(t *testing.T) {
 		Claims: map[string]any{"sub": "u1", "email": "eric@corp.example"}})
 	base := startHumanServer(t, prov)
 	e := testkit.NewProfileEnv(t)
-	e.Save(t, profile.Profile{Name: "lab", Mode: profile.ModeServer, Server: base,
+	e.Save(t, profile.Profile{Name: "lab", Server: base,
 		OIDC: &profile.OIDC{Issuer: prov.URL(), ClientID: "cid", RedirectPort: freePort(t), Scopes: []string{"openid", "email"}}})
 	b := &testBrowser{}
 	var announced atomic.Value
@@ -94,7 +94,7 @@ func TestOpenServerHumanSignIn(t *testing.T) {
 	}
 
 	// Deferred: Open obtains nothing and the caller drives the source.
-	e.Save(t, profile.Profile{Name: "lab2", Mode: profile.ModeServer, Server: base,
+	e.Save(t, profile.Profile{Name: "lab2", Server: base,
 		OIDC: &profile.OIDC{Issuer: prov.URL(), ClientID: "cid", RedirectPort: freePort(t), Scopes: []string{"openid"}}})
 	d := o
 	d.Profile, d.HumanDeferSignIn = "lab2", true
@@ -113,7 +113,7 @@ func TestOpenServerHumanSignInProviderRefusal(t *testing.T) {
 	prov := oidctest.New(t, oidctest.Options{Audience: "pai", AuthorizeError: "access_denied"})
 	base := startHumanServer(t, prov)
 	e := testkit.NewProfileEnv(t)
-	e.Save(t, profile.Profile{Name: "lab", Mode: profile.ModeServer, Server: base,
+	e.Save(t, profile.Profile{Name: "lab", Server: base,
 		OIDC: &profile.OIDC{Issuer: prov.URL(), ClientID: "cid", RedirectPort: freePort(t), Scopes: []string{"openid"}}})
 	_, err := Open(context.Background(), Options{Environ: e.Environ, Cwd: t.TempDir(), Profile: "lab", HumanSignIn: true, HumanOpenBrowser: (&testBrowser{}).open})
 	var re *ResolveError

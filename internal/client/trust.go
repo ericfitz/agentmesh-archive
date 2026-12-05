@@ -282,7 +282,7 @@ type LayerOptions struct {
 
 // NewLayer is the trust layer over inner: it keeps the trust store current and
 // verifies every human message of receive, history and search (Decisions 33,
-// 40, 44 and 45). A local profile gets none.
+// 40, 44 and 45).
 func NewLayer(inner bus.Bus, o LayerOptions) bus.Bus {
 	if o.Now == nil {
 		o.Now = time.Now

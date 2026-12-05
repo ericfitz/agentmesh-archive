@@ -3,13 +3,13 @@ package mcpcli
 import (
 	"fmt"
 	"net"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 
 	"github.com/ericfitz/agentmesh/internal/fileacl"
-	"github.com/ericfitz/agentmesh/internal/profile"
 )
 
 func lines(s string) []string {
@@ -29,16 +29,23 @@ func TestCheckNoServerAndLocalProfile(t *testing.T) {
 			t.Errorf("%s with no server: code %d, stdout %q, stderr %q", c, code, out, errs)
 		}
 	}
-	// A profile of mode local is refused with the local-mode message.
-	cfg := profile.Config{Path: filepath.Join(cfgDir, "config.json"), Profiles: map[string]profile.Profile{"default": {Name: "default", Mode: profile.ModeLocal}}}
-	if err := cfg.Save(); err != nil {
+	// A config.json an earlier build wrote (a profile with a mode member) does not
+	// load: the refusal names the file and the member.
+	cfgPath := filepath.Join(cfgDir, "config.json")
+	if err := os.MkdirAll(cfgDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfgPath, []byte(`{"profiles":{"default":{"mode":"local"}}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	for _, c := range []string{"check", "config"} {
 		code, out, errs := run([]string{c, "-identity", "pat"}, environ)
-		if code != 2 || out != "" || !strings.Contains(errs, `profile "default": mode "local" is not supported: every profile is a server profile (agentmesh-deploy up starts a local server)`) {
-			t.Errorf("%s with a local profile: code %d, stdout %q, stderr %q", c, code, out, errs)
+		if code != 2 || out != "" || !strings.Contains(errs, cfgPath) || !strings.Contains(errs, "mode") {
+			t.Errorf("%s with an old local profile: code %d, stdout %q, stderr %q", c, code, out, errs)
 		}
+	}
+	if err := os.Remove(cfgPath); err != nil {
+		t.Fatal(err)
 	}
 	// An undefined named profile with no -server is a usage error too.
 	for _, c := range []string{"check", "config"} {

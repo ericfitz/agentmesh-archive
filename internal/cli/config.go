@@ -152,7 +152,7 @@ func (in *installer) repo(root string) error {
 		} else if err := validIdentity(id); err != nil {
 			return &usageError{fmt.Sprintf("-identity %q: %v", id, err)}
 		}
-		p = profile.Profile{Name: name, Mode: profile.ModeServer, Server: d.Server, Identity: id,
+		p = profile.Profile{Name: name, Server: d.Server, Identity: id,
 			RootThumbprint: d.RootThumbprint, Installation: d.Installation, InsecureHTTP: d.InsecureHTTP}
 		if err := in.addProfile(cfg, p); err != nil {
 			return err
@@ -277,7 +277,7 @@ func homeDerivedIdentity(dir string, home func() (string, error), user func() st
 // when it exists.
 func (in *installer) addProfile(cfg profile.Config, p profile.Profile) error {
 	if in.DryRun {
-		in.say("would add profile %s (mode %s, identity %s) to %s", p.Name, p.Mode, p.Identity, cfg.Path)
+		in.say("would add profile %s (server %s, identity %s) to %s", p.Name, profile.RedactURL(p.Server), p.Identity, cfg.Path)
 		return nil
 	}
 	if old, err := atomicfile.Read(cfg.Path); err == nil {
@@ -291,7 +291,7 @@ func (in *installer) addProfile(cfg profile.Config, p profile.Profile) error {
 	if err := cfg.Save(); err != nil {
 		return err
 	}
-	in.say("added profile %s (mode %s, identity %s) to %s", p.Name, p.Mode, p.Identity, cfg.Path)
+	in.say("added profile %s (server %s, identity %s) to %s", p.Name, profile.RedactURL(p.Server), p.Identity, cfg.Path)
 	return nil
 }
 
@@ -313,11 +313,11 @@ func (in *installer) repoFile(root string, existing *repoconfig.File, name strin
 	return nil
 }
 
-// usableServer reports whether p is a server profile with a server: the only
+// usableServer reports whether p has a server: the only
 // kind `config` copies from and the only kind that makes `install` stay quiet
 // about where a server comes from.
 func usableServer(p profile.Profile) bool {
-	return p.Mode == profile.ModeServer && p.Server != ""
+	return p.Server != ""
 }
 
 const nextNoServer = "next: run `agentmesh-deploy up` to start a local server, or `agentmesh register -server URL` to use an existing one"

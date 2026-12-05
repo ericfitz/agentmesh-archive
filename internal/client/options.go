@@ -90,13 +90,6 @@ func (e *ResolveError) Unwrap() error { return e.Err }
 
 func resolveErr(err error) error { return &ResolveError{Err: err} }
 
-// LocalModeError is the ResolveError for a profile of mode local: no binary
-// has a local mode, every profile is a server profile (ADR 0030 Decision 1;
-// the member goes with it in Task 19).
-func LocalModeError(profileName string) error {
-	return resolveErr(fmt.Errorf("profile %q: mode %q is not supported: every profile is a server profile (agentmesh-deploy up starts a local server)", profileName, profile.ModeLocal))
-}
-
 // deployHint ends the identity and credential errors of the built-in default
 // profile, the one a fresh install resolves: it names the two ways to get a
 // server (plan 3 ruling 8). Other profiles are the operator's choice and get
@@ -159,13 +152,13 @@ func Resolve(o Options) (Resolved, error) {
 	r.ProfileSource = src
 	r.Credentials = credential.Store{Dir: profile.CredentialDir(r.ConfigDir, r.Profile.Name)}
 	var creds []string
-	if r.Profile.Mode == profile.ModeServer && !o.HumanSignIn && o.Credential == "" {
+	if !o.HumanSignIn && o.Credential == "" {
 		if creds, err = r.Credentials.List(); err != nil {
 			return Resolved{}, resolveErr(err)
 		}
 	}
 	if o.HumanSignIn {
-		if r.Profile.Mode != profile.ModeServer || r.Profile.OIDC == nil {
+		if r.Profile.OIDC == nil {
 			return Resolved{}, resolveErr(fmt.Errorf("profile %q has no oidc setting: on a server profile a human signs in through the corporate provider", r.Profile.Name))
 		}
 		r.IdentitySource = "sign-in"
@@ -184,8 +177,7 @@ func Resolve(o Options) (Resolved, error) {
 
 // resolveProfile is Config.Resolve plus the -server flag: with server set, an
 // undefined name (the built-in default included) is an in-memory server
-// profile, a defined server profile must name the same server, and a defined
-// local profile is refused.
+// profile, a defined server profile must name the same server.
 func resolveProfile(cfg profile.Config, name string, o Options) (profile.Profile, error) {
 	server := o.Server
 	if server == "" {
@@ -202,12 +194,10 @@ func resolveProfile(cfg profile.Config, name string, o Options) (profile.Profile
 	p, defined := cfg.Profiles[name]
 	switch {
 	case !defined:
-		p = profile.Profile{Name: name, Mode: profile.ModeServer, Server: want, InsecureHTTP: o.InsecureHTTP, RootThumbprint: o.RootThumbprint, Installation: o.Installation}
+		p = profile.Profile{Name: name, Server: want, InsecureHTTP: o.InsecureHTTP, RootThumbprint: o.RootThumbprint, Installation: o.Installation}
 		if err := p.Validate(); err != nil {
 			return profile.Profile{}, resolveErr(fmt.Errorf("profile %q: %w", name, err))
 		}
-	case p.Mode == profile.ModeLocal:
-		return profile.Profile{}, resolveErr(fmt.Errorf("profile %q is a local profile; -server applies to server profiles", name))
 	case serverDisagrees(p, server):
 		return profile.Profile{}, serverDisagreesError(p, server)
 	}
@@ -222,9 +212,6 @@ func resolveProfile(cfg profile.Config, name string, o Options) (profile.Profile
 // -insecure-http on a profile without insecure_http. An unset option agrees
 // with anything. Resolve, RegisterIdentity and the mcpcli target step share it.
 func CheckTrustOptions(o Options, p profile.Profile) error {
-	if p.Mode == profile.ModeLocal && (o.InsecureHTTP || o.RootThumbprint != "" || o.Installation != "") {
-		return resolveErr(fmt.Errorf("-insecure-http, -root-thumbprint and -installation apply to server profiles; profile %q is local", p.Name))
-	}
 	switch {
 	case o.RootThumbprint != "" && o.RootThumbprint != p.RootThumbprint:
 		return resolveErr(fmt.Errorf("profile %q has root_thumbprint %q; -root-thumbprint %s disagrees", p.Name, p.RootThumbprint, o.RootThumbprint))
@@ -258,16 +245,14 @@ func (e credentialProcessConflict) Is(target error) bool {
 	return target == ErrCredentialProcessConflict
 }
 
-// checkCredentialFlag refuses -credential where it has no meaning: a local
-// profile, a credential_process profile and a human sign-in. open note:
+// checkCredentialFlag refuses -credential where it has no meaning: a
+// credential_process profile and a human sign-in. open note:
 // mcp-only-client 4 (the flag's key file is read-only; see Options.Credential).
 func checkCredentialFlag(o Options, p profile.Profile) error {
 	if o.Credential == "" {
 		return nil
 	}
 	switch {
-	case p.Mode == profile.ModeLocal:
-		return resolveErr(fmt.Errorf("-credential applies to server profiles; profile %q is local", p.Name))
 	case len(p.CredentialProcess) > 0:
 		return resolveErr(credentialProcessConflict{fmt.Sprintf("profile %q sets credential_process; -credential cannot be combined with it", p.Name)})
 	case o.HumanSignIn:

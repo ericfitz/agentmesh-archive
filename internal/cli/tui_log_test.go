@@ -28,7 +28,7 @@ func TestTUILogFlagUsage(t *testing.T) {
 func TestTUIFailedStartRemovesItsLog(t *testing.T) {
 	pinTUI(t, 80, 24)
 	e := newTestEnv(t)
-	e.writeProfile(t, profile.Profile{Name: "lab", Mode: profile.ModeServer, Server: "http://127.0.0.1:1"}) // no oidc: the open fails
+	e.writeProfile(t, profile.Profile{Name: "lab", Server: "http://127.0.0.1:1"}) // no oidc: the open fails
 	def := filepath.Join(e.DataDir, "logs", fmt.Sprintf("tui-%d.log", os.Getpid()))
 	var errb testkit.LockedBuffer
 	if code := RunTUI(context.Background(), []string{"-profile", "lab"}, e.Environ, strings.NewReader(""), io.Discard, &errb); code != 2 {

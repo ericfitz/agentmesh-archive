@@ -13,7 +13,7 @@ import (
 )
 
 func serverConn() *client.Conn {
-	return &client.Conn{Resolved: client.Resolved{Profile: profile.Profile{Mode: profile.ModeServer}}}
+	return &client.Conn{Resolved: client.Resolved{Profile: profile.Profile{}}}
 }
 
 // Issue #81: health and status report the skew of a server profile and warn

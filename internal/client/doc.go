@@ -4,8 +4,7 @@
 // the identity's credential, and the caller holds a bus.Bus whose remote
 // implementation is the one the wire tests exercise. The built-in default is
 // the server agentmesh-deploy up starts on this machine. The package links no
-// core, server or Store package; a profile of mode local is refused
-// (LocalModeError).
+// core, server or Store package.
 //
 // Every function that reads the environment takes it from Options.Environ.
 package client

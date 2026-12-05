@@ -62,7 +62,7 @@ func TestRegisterCreatesServerProfile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p := cfg.Profiles["lab"]; p.Mode != profile.ModeServer || p.Server != base || p.Identity != "pat" {
+	if p := cfg.Profiles["lab"]; p.Server != base || p.Identity != "pat" {
 		t.Fatalf("profile = %+v", p)
 	}
 	if _, ok := cfg.Profiles["default"]; !ok {
@@ -145,15 +145,6 @@ func TestRegisterCreatesServerProfile(t *testing.T) {
 	cfg, _ = profile.Load(filepath.Join(e.ConfigDir, "config.json"))
 	if _, ok := cfg.Profiles["fresh"]; ok {
 		t.Fatal("a refused register created the profile")
-	}
-
-	// A local profile needs no registration.
-	e.writeProfile(t, profile.Profile{Name: "old", Mode: profile.ModeLocal})
-	if code, _, errs = register("-profile", "old"); code != 2 || !strings.Contains(errs, "register applies to server profiles only; a local profile needs no registration") {
-		t.Fatalf("local: code %d %q", code, errs)
-	}
-	if code, _, _ = register("-profile", "old", "-server", base); code != 2 {
-		t.Fatalf("local with -server: code %d", code)
 	}
 
 	// An unreachable server fails with exit 1 and writes nothing.

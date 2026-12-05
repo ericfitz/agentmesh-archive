@@ -53,7 +53,7 @@ func newTestEnv(t *testing.T) *testEnv {
 	}
 	e.Environ = []string{"HOME=" + e.Home, "AGENTMESH_CONFIG_DIR=" + e.ConfigDir, "AGENTMESH_DATA_DIR=" + e.DataDir, "PATH=" + os.Getenv("PATH")}
 	e.Config = profile.Config{Path: filepath.Join(e.ConfigDir, "config.json"), Profiles: map[string]profile.Profile{
-		"default": {Name: "default", Mode: profile.ModeServer, Server: "http://127.0.0.1:1", Identity: "pat"},
+		"default": {Name: "default", Server: "http://127.0.0.1:1", Identity: "pat"},
 	}}
 	if err := e.Config.Save(); err != nil {
 		t.Fatal(err)
@@ -128,7 +128,7 @@ func (e *testEnv) writeProfile(t *testing.T, p profile.Profile) {
 // config` copies the server from (plan 3 ruling 7).
 func (e *testEnv) serverDefault(t *testing.T) {
 	t.Helper()
-	e.writeProfile(t, profile.Profile{Name: "default", Mode: profile.ModeServer, Server: "http://localhost:8420"})
+	e.writeProfile(t, profile.Profile{Name: "default", Server: "http://localhost:8420"})
 }
 
 // writeState writes a session state file under DataDir.
@@ -216,7 +216,7 @@ func (s stubSessions) Watch(ctx context.Context, in bus.WatchInput) (bus.WatchRe
 func adminEnv(t *testing.T) *testEnv {
 	t.Helper()
 	e := newTestEnv(t)
-	e.writeProfile(t, profile.Profile{Name: "default", Mode: profile.ModeServer, Server: "http://127.0.0.1:1", Identity: "pat",
+	e.writeProfile(t, profile.Profile{Name: "default", Server: "http://127.0.0.1:1", Identity: "pat",
 		OIDC: &profile.OIDC{Issuer: "https://idp.example", ClientID: "cid", RedirectPort: 8765, Scopes: []string{"openid"}}})
 	return e
 }

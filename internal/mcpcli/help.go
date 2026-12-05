@@ -54,8 +54,8 @@ func Help(topic string) (string, bool) {
 const helpOverview = usageLine + `
 
 agentmesh-mcponly connects an AI agent to an agentmesh server over MCP. It is a
-client only: it has no local mode and never opens a server's database. The
-server's administrator gives you its URL and, usually, an enrollment token.
+client only: it never opens a server's database. The server's
+administrator gives you its URL and, usually, an enrollment token.
 
 Connect an agent in four steps. If a step prints FAIL or another error, run
 agentmesh-mcponly help troubleshoot.

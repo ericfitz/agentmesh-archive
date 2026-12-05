@@ -242,8 +242,8 @@ func TestRestore(t *testing.T) {
 			t.Fatalf("admins add: %d %s%s", code, so, se)
 		}
 		env := testkit.NewProfileEnv(t)
-		env.Save(t, profile.Profile{Name: "default", Mode: profile.ModeLocal},
-			profile.Profile{Name: "lab", Mode: profile.ModeServer, Server: issuer})
+		env.Save(t, profile.Profile{Name: "default", Server: "http://127.0.0.1:1"},
+			profile.Profile{Name: "lab", Server: issuer})
 		if err := (credential.Store{Dir: profile.CredentialDir(env.Config, "lab")}).Save("pat", pat.key); err != nil {
 			t.Fatal(err)
 		}

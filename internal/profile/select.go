@@ -65,9 +65,9 @@ type IdentitySelection struct {
 }
 
 // ResolveIdentity picks the identity: the flag, the environment, the
-// profile's identity, then, in server mode only, the one credential file when
-// exactly one exists, then Fallback when set (in server mode only when it is
-// one of the credential files). The source is "flag", "env",
+// profile's identity, then the one credential file when
+// exactly one exists, then Fallback when set and it is
+// one of the credential files. The source is "flag", "env",
 // "profile", "credential" or "os-user".
 func (p Profile) ResolveIdentity(sel IdentitySelection) (identity, source string, err error) {
 	pick := func(id, src string) (string, string, error) {
@@ -83,10 +83,8 @@ func (p Profile) ResolveIdentity(sel IdentitySelection) (identity, source string
 		return pick(sel.Env, "env")
 	case p.Identity != "" && !sel.SkipProfile:
 		return pick(p.Identity, "profile")
-	case p.Mode == ModeServer && len(sel.Credentials) == 1 && !sel.SkipProfile:
+	case len(sel.Credentials) == 1 && !sel.SkipProfile:
 		return pick(sel.Credentials[0], "credential")
-	case sel.Fallback != "" && p.Mode != ModeServer:
-		return pick(sel.Fallback, "os-user")
 	case sel.Fallback != "" && slices.Contains(sel.Credentials, sel.Fallback):
 		return pick(sel.Fallback, "os-user")
 	}

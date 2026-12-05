@@ -41,7 +41,7 @@ func TestWatchFlags(t *testing.T) {
 func TestWatchErrorExits2(t *testing.T) {
 	e := newTestEnv(t)
 	ctx := context.Background()
-	e.writeProfile(t, profile.Profile{Name: "lab", Mode: profile.ModeServer, Server: "http://127.0.0.1:1", Identity: "pat"})
+	e.writeProfile(t, profile.Profile{Name: "lab", Server: "http://127.0.0.1:1", Identity: "pat"})
 	key, err := keys.Generate(keys.EdDSA)
 	if err != nil {
 		t.Fatal(err)
@@ -77,7 +77,7 @@ func TestWatchUsesStateFileProfile(t *testing.T) {
 		http.Error(w, "boom", http.StatusInternalServerError)
 	}))
 	defer srv.Close()
-	e.writeProfile(t, profile.Profile{Name: "lab", Mode: profile.ModeServer, Server: srv.URL})
+	e.writeProfile(t, profile.Profile{Name: "lab", Server: srv.URL})
 	key, err := keys.Generate(keys.EdDSA)
 	if err != nil {
 		t.Fatal(err)

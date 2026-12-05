@@ -295,19 +295,11 @@ func mustCompact(t *testing.T, s string) []byte {
 	return b
 }
 
-func TestUninstallPurgeAllowsFinderAndProfileDatabases(t *testing.T) {
+func TestUninstallPurgeAllowsFinder(t *testing.T) {
 	f := newUninstFixture(t)
-	work := filepath.Join(f.e.DataDir, "work.sqlite")
-	cfg, err := json.Marshal(map[string]any{"profiles": map[string]any{"work": map[string]any{"mode": "local", "sqlite": work}}})
-	if err != nil {
-		t.Fatal(err)
-	}
 	for p, body := range map[string]string{
-		filepath.Join(f.e.ConfigDir, "config.json"): string(cfg),
-		filepath.Join(f.e.ConfigDir, ".DS_Store"):   "x",
-		filepath.Join(f.e.DataDir, ".DS_Store"):     "x",
-		work:                                        "x",
-		work + "-wal":                               "x",
+		filepath.Join(f.e.ConfigDir, ".DS_Store"): "x",
+		filepath.Join(f.e.DataDir, ".DS_Store"):   "x",
 	} {
 		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 			t.Fatal(err)
@@ -324,47 +316,6 @@ func TestUninstallPurgeAllowsFinderAndProfileDatabases(t *testing.T) {
 		if _, err := os.Stat(d); !os.IsNotExist(err) {
 			t.Errorf("%s still exists (%v)", d, err)
 		}
-	}
-}
-
-// A database is allowed only where a profile puts it: the same name elsewhere,
-// or any name when config.json does not load, is still a stranger.
-func TestUninstallPurgeProfileDatabaseElsewhereIsAStranger(t *testing.T) {
-	for _, tc := range []struct{ name, config string }{
-		{"profile names another directory", `{"profiles":{"work":{"mode":"local","sqlite":"/elsewhere/work.sqlite"}}}`},
-		{"config.json does not load", `{"profiles":`},
-		{"profile names a directory", ""}, // config set below: sqlite is <data>/work.sqlite, a directory
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			f := newUninstFixture(t)
-			files := map[string]string{
-				filepath.Join(f.e.ConfigDir, "config.json"): tc.config,
-				filepath.Join(f.e.DataDir, "work.sqlite"):   "x",
-			}
-			if tc.config == "" {
-				work := filepath.Join(f.e.DataDir, "work.sqlite")
-				cfg, err := json.Marshal(map[string]any{"profiles": map[string]any{"work": map[string]any{"mode": "local", "sqlite": work}}})
-				if err != nil {
-					t.Fatal(err)
-				}
-				files = map[string]string{filepath.Join(f.e.ConfigDir, "config.json"): string(cfg), filepath.Join(work, "notes.txt"): "mine"}
-			}
-			for p, body := range files {
-				if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
-					t.Fatal(err)
-				}
-			}
-			out, err := f.uninstall(t, true, false)
-			if err == nil || !strings.Contains(err.Error(), "work.sqlite") {
-				t.Fatalf("err = %v, want a refusal naming work.sqlite\n%s", err, out)
-			}
-			if _, err := os.Stat(f.e.ConfigDir); err != nil {
-				t.Errorf("config directory deleted despite the refusal: %v", err)
-			}
-		})
 	}
 }
 

@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/ericfitz/agentmesh/internal/bus"
-	"github.com/ericfitz/agentmesh/internal/profile"
 )
 
 // RunStatus implements `agentmesh status`: a human-readable report (the
@@ -29,10 +28,6 @@ func RunStatus(ctx context.Context, args []string, environ []string, stdin io.Re
 	}
 	defer func() { _ = c.Close() }()
 
-	where := c.Resolved.Profile.Server
-	if c.Resolved.Profile.Mode == profile.ModeLocal {
-		where = profile.SQLitePath(c.Resolved.Profile, c.Resolved.DataDir)
-	}
 	ids, err := c.Bus.Identities(ctx)
 	if err != nil {
 		return fail(stderr, err)
@@ -62,7 +57,7 @@ func RunStatus(ctx context.Context, args []string, environ []string, stdin io.Re
 
 	var b []byte
 	p := func(format string, a ...any) { b = fmt.Appendf(b, format, a...) }
-	p("profile: %s (%s, %s)\n", c.Resolved.Profile.Name, c.Resolved.Profile.Mode, where)
+	p("profile: %s (%s)\n", c.Resolved.Profile.Name, c.Resolved.Profile.Server)
 	p("identity: %s\n", c.Resolved.Identity)
 	if herr == nil {
 		b = append(b, skewLines(c, hd, sent, received)...)

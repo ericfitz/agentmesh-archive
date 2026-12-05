@@ -241,14 +241,14 @@ func TestUpBrokenConfigSaysUp(t *testing.T) {
 	}
 }
 
-func TestUpProfileNotices(t *testing.T) {
+func TestUpOldLocalConfigSaysUp(t *testing.T) {
 	f := newFake(t)
 	port := answering(t)
 	p := writeConfig(t, f.dir, `{"profiles":{"default":{"mode":"local"}}}`)
 	before := readFile(t, p)
-	code, _, errs := upRun(f, port)
-	if code != 0 || !strings.Contains(errs, "local-mode") {
-		t.Fatalf("exit %d: %s", code, errs)
+	code, out, errs := upRun(f, port)
+	if code != 1 || !strings.Contains(out, "deployment default is up at") || !strings.Contains(errs, p) || !strings.Contains(errs, "mode") {
+		t.Fatalf("exit %d\n%s\n%s", code, out, errs)
 	}
 	if !bytes.Equal(before, readFile(t, p)) {
 		t.Fatal("profile changed")

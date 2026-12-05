@@ -43,7 +43,7 @@ func TestURLErrorsNeverEchoSecrets(t *testing.T) {
 	} {
 		errs := []error{
 			OIDC{Issuer: s, ClientID: "c"}.Validate(),
-			validServer(Profile{Mode: ModeServer, Server: s}),
+			validServer(Profile{Server: s}),
 		}
 		for i, err := range errs {
 			if err == nil {

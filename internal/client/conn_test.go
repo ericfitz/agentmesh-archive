@@ -3,24 +3,28 @@ package client
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
-	"github.com/ericfitz/agentmesh/internal/profile"
 	"github.com/ericfitz/agentmesh/internal/testkit"
 )
 
-// TestOpenRefusesLocalMode: a profile of mode local is a ResolveError with the
-// message that names the way to a local server, and nothing is created (Task 19
-// removes the mode with the branch).
-func TestOpenRefusesLocalMode(t *testing.T) {
+// TestOpenRefusesOldLocalConfig: a config.json an earlier build wrote (a
+// profile with a mode member) fails Open with a ResolveError that names the file
+// and the member, and nothing is created (the strict loader refuses it; ADR 0030
+// plan 3 ruling 6).
+func TestOpenRefusesOldLocalConfig(t *testing.T) {
 	e := testkit.NewProfileEnv(t)
-	e.Save(t, profile.Profile{Name: "lab", Mode: profile.ModeLocal})
+	path := filepath.Join(e.Config, "config.json")
+	if err := os.WriteFile(path, []byte(`{"profiles":{"lab":{"mode":"local"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	_, err := Open(context.Background(), Options{Environ: e.Environ, Cwd: t.TempDir(), Profile: "lab", Identity: "pat"})
-	const want = `profile "lab": mode "local" is not supported: every profile is a server profile (agentmesh-deploy up starts a local server)`
 	var re *ResolveError
-	if !errors.As(err, &re) || err.Error() != want {
-		t.Fatalf("Open = %v, want a ResolveError %q", err, want)
+	if !errors.As(err, &re) || !strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), "mode") {
+		t.Fatalf("Open = %v (%T), want a ResolveError naming %s and mode", err, err, path)
 	}
 	matches, _ := filepath.Glob(filepath.Join(e.Data, "*"))
 	if len(matches) != 0 {

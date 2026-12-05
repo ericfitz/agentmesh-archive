@@ -21,7 +21,6 @@ const (
 func wantProfile(o options, thumbprint, installation string) profile.Profile {
 	p := profile.Profile{
 		Name:           profileName,
-		Mode:           profile.ModeServer,
 		Server:         o.url(),
 		RootThumbprint: thumbprint,
 		Installation:   installation,
@@ -88,11 +87,8 @@ func reconcileProfile(configDir string, want profile.Profile) (line, notice stri
 		}
 		return fmt.Sprintf("profile default: written to %s", file), "", nil
 	}
-	if cur.Mode != profile.ModeServer || cur.Server != want.Server {
-		who := "a local-mode profile"
-		if cur.Mode == profile.ModeServer {
-			who = "a profile for " + profile.RedactURL(cur.Server)
-		}
+	if cur.Server != want.Server {
+		who := "a profile for " + profile.RedactURL(cur.Server)
 		return "", fmt.Sprintf("%s: profile %q in %s is %s; it was not changed. To use this deployment, register under another profile: %s",
 			Program, profileName, file, who, registerCommand(want)), nil
 	}

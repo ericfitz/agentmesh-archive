@@ -31,8 +31,8 @@ import (
 )
 
 const (
-	// tokenLifetime is the bearer's lifetime; leaf validity (168 hours) is far above twice it.
-	tokenLifetime = time.Hour
+	// defaultTokenLifetime is the bearer's lifetime when Options.TokenLifetime is 0.
+	defaultTokenLifetime = time.Hour
 	// stopTimeout bounds the wait for Serve to return at cleanup.
 	stopTimeout = 30 * time.Second
 	// startTimeout bounds the wait for Serve to listen.
@@ -45,6 +45,9 @@ type Options struct {
 	Now          func() time.Time // nil: time.Now; the clock of the trust fixture, both cores and the issuer
 	Registration identities.Mode  // "": identities.ModeOpen
 	Notifier     notify.Notifier  // nil: Serve's default
+	// TokenLifetime is the bearer's lifetime (cmd.Run's token_lifetime_seconds);
+	// 0: one hour. Leaf validity (168 hours) must stay above twice it.
+	TokenLifetime time.Duration
 }
 
 // Server is a running server and the handles a test uses beside the wire.
@@ -53,7 +56,10 @@ type Server struct {
 	DSN   string      // the schema-scoped DSN
 	Store store.Store // a handle on the server's database
 	// Core is a second core over Store with the same Config and clock (plan
-	// ruling 3); it has no trust source and serves no requests.
+	// ruling 3); it has no trust source and serves no requests. Its writes do
+	// not wake the serving core's watchers: the two cores have separate
+	// in-process notifiers (Start does not share Options.Notifier with this
+	// core), so a wake needs a write through the wire.
 	Core  *core.Core
 	Trust *trusttest.Fixture
 
@@ -84,6 +90,10 @@ func Start(t testing.TB, o Options) *Server {
 	if mode == "" {
 		mode = identities.ModeOpen
 	}
+	life := o.TokenLifetime
+	if life == 0 {
+		life = defaultTokenLifetime
+	}
 	ctx := context.Background()
 
 	dsn := pgtest.DSN(t)
@@ -104,7 +114,7 @@ func Start(t testing.TB, o Options) *Server {
 		t.Fatalf("servertest: listen: %v", err)
 	}
 	url := "http://" + ln.Addr().String()
-	issuer, err := token.NewIssuer(ctx, url, mgr, tokenLifetime, now)
+	issuer, err := token.NewIssuer(ctx, url, mgr, life, now)
 	if err != nil {
 		_ = ln.Close()
 		t.Fatalf("servertest: issuer: %v", err)
@@ -210,7 +220,15 @@ func (s *Server) Register(t testing.TB, configDir, dataDir, profileName, identit
 	if err != nil {
 		t.Fatalf("servertest: select profile: %v", err)
 	}
-	if !sel.Defined {
+	if sel.Defined {
+		// A defined profile must already name this server and its trust, or
+		// the registration would silently talk to another installation.
+		d := sel.Profile
+		if d.Server != p.Server || d.RootThumbprint != p.RootThumbprint || d.Installation != p.Installation {
+			t.Fatalf("servertest: profile %q in %s names server %q, root_thumbprint %q, installation %q; this server is %q, %q, %q",
+				profileName, configDir, d.Server, d.RootThumbprint, d.Installation, p.Server, p.RootThumbprint, p.Installation)
+		}
+	} else {
 		o.Server, o.RootThumbprint, o.Installation = p.Server, p.RootThumbprint, p.Installation
 	}
 	ctx := context.Background()

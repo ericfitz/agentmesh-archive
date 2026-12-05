@@ -2,17 +2,22 @@ package servertest
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/ericfitz/agentmesh/internal/auth/keys"
 	"github.com/ericfitz/agentmesh/internal/bus"
 	"github.com/ericfitz/agentmesh/internal/client"
 	"github.com/ericfitz/agentmesh/internal/core/identities"
+	"github.com/ericfitz/agentmesh/internal/dbtest"
 	"github.com/ericfitz/agentmesh/internal/pgtest"
 )
 
@@ -24,7 +29,10 @@ type clock struct {
 	t  time.Time
 }
 
-func newClock() *clock { return &clock{t: time.Now().Truncate(time.Millisecond)} }
+// newClock starts 30 days before real now, so a component that reads the real clock disagrees with the fake one and fails.
+func newClock() *clock {
+	return &clock{t: time.Now().Add(-30 * 24 * time.Hour).Truncate(time.Millisecond)}
+}
 
 func (c *clock) Now() time.Time {
 	c.mu.Lock()
@@ -121,8 +129,8 @@ func TestFakeClockSurvivesTwoHours(t *testing.T) {
 	o.HTTP = &http.Client{Transport: cnt}
 	listChannels(t, o)
 	before := cnt.n.Load()
-	if before > 1 {
-		t.Fatalf("exchanges before the advance: %d, want at most 1", before)
+	if before != 0 {
+		t.Fatalf("exchanges before the advance: %d, want 0 (Register cached the bearer)", before)
 	}
 	cfg := Pinned()
 	clk.Advance(time.Duration(cfg.SessionLeaseSeconds+cfg.LeaseSkewSeconds+7200) * time.Second)
@@ -192,13 +200,79 @@ func TestTwoServersDoNotShareData(t *testing.T) {
 
 func TestEnrollmentRegistration(t *testing.T) {
 	s := Start(t, Options{Registration: identities.ModeEnrollment})
+	p := s.Profile("lab", "pat")
+	register := func(d dirs, token string) error {
+		o := d.options("lab", "pat", nil)
+		o.Server, o.RootThumbprint, o.Installation = s.URL, p.RootThumbprint, p.Installation
+		_, err := client.RegisterIdentity(context.Background(), client.RegisterRequest{Options: o, EnrollmentToken: token, Algorithm: keys.EdDSA})
+		return err
+	}
+	if err := register(newDirs(t), ""); bus.CodeOf(err) != bus.CodeForbidden {
+		t.Fatalf("registration without a token: %v, want code forbidden", err)
+	}
+	tok, _, err := (identities.Service{Core: s.Core}).CreateEnrollmentToken(context.Background(), identities.TokenInput{})
+	if err != nil {
+		t.Fatal(err)
+	}
 	d := newDirs(t)
-	o := d.options("lab", "pat", nil)
-	o.Server = s.URL
-	o.RootThumbprint = s.Profile("lab", "pat").RootThumbprint
-	o.Installation = s.Profile("lab", "pat").Installation
-	_, err := client.RegisterIdentity(context.Background(), client.RegisterRequest{Options: o, Algorithm: "EdDSA"})
-	if err == nil {
-		t.Fatal("a registration without a token succeeded under enrollment")
+	if err := register(d, tok); err != nil {
+		t.Fatalf("registration with a valid token: %v", err)
+	}
+	listChannels(t, d.options("lab", "pat", nil))
+}
+
+func TestRegisterRefusesMismatchedProfile(t *testing.T) {
+	a, b := Start(t, Options{}), Start(t, Options{})
+	d := newDirs(t)
+	a.Register(t, d.config, d.data, "lab", "pat", nil)
+	ft := &fakeT{TB: t}
+	func() {
+		defer func() { _ = recover() }() // fakeT.Fatalf stops the goroutine by panicking
+		b.Register(ft, d.config, d.data, "lab", "pat", nil)
+	}()
+	if !ft.failed || !strings.Contains(ft.msg, "names server") {
+		t.Fatalf("Register on a profile of another server: failed=%v msg=%q", ft.failed, ft.msg)
+	}
+}
+
+// fakeT records a Fatalf instead of ending the test.
+type fakeT struct {
+	testing.TB
+	failed bool
+	msg    string
+}
+
+func (f *fakeT) Fatalf(format string, args ...any) {
+	f.failed, f.msg = true, fmt.Sprintf(format, args...)
+	panic("fakeT: fatal")
+}
+
+func TestCleanupStopsServerAndDropsSchema(t *testing.T) {
+	var url, dsn string
+	t.Run("server", func(t *testing.T) {
+		s := Start(t, Options{})
+		url, dsn = s.URL, s.DSN
+		if _, err := http.Get(url + "/v1/discover"); err != nil {
+			t.Fatalf("the server does not answer while the test runs: %v", err)
+		}
+	})
+	if resp, err := http.Get(url + "/v1/discover"); err == nil {
+		_ = resp.Body.Close()
+		t.Fatal("the URL still answers after the test ended")
+	}
+	name := regexp.MustCompile(`p_[0-9]+_[0-9a-f]{8}`).FindString(dsn)
+	if name == "" {
+		t.Fatalf("no schema name in the DSN")
+	}
+	_, db, err := dbtest.PostgresDB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := db.QueryRow("SELECT count(*) FROM pg_namespace WHERE nspname = $1", name).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Fatalf("schema %s still exists", name)
 	}
 }

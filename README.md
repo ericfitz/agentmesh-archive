@@ -77,7 +77,7 @@ Requirements: Go 1.27, Docker, golangci-lint v2.14.0, vacuum 0.36.2 (`go install
 - The database holds no private key. The server signs bearers with a leaf certificate that each process makes in memory, under an intermediate key that lives in a file or a key service and a root that stays outside the server (`docs/ops/signing-keys.md`), so read access to the database does not let anyone mint a token. Write access to it is still equivalent to the admin flag.
 - The Postgres database must use a UTF-8 ctype (text-search normalization relies on `[[:alnum:]]` matching non-ASCII letters).
 - `make generate`: regenerate `internal/gen` from `api/openapi.yaml`.
-- `make check-gates`: the negative halves of the gate (unreachable Postgres, no Docker and no variable, and others), runnable alone.
+- `make check-gates`: the negative halves of the gate, runnable alone: an unreachable Postgres fails the suites, unit tests exclude the suites, nothing skips in the test wiring, the generator reacts to the schema, and an unknown bus transport is refused.
 - `make check-gates-selftest`: the harness's own test; mutates a throwaway worktree of `HEAD` and proves each gate check fires.
 - `scripts/ci-sim.sh`: the CI `verify` job locally against a Chainguard Postgres 18 container (`CI_SIM_NAME`, `CI_SIM_PORT`).
 - `scripts/ci-gate-negative.sh <expected-text>`: the CI negative jobs' assertion; `make verify` must fail with that text and never print `verify: OK`.

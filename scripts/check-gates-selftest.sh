@@ -803,7 +803,7 @@ block_m7_deps_rule_fires() {
 
 # --- 13. transport-check-fires -----------------------------------------------------------
 # Without the os.Exit(2) of the transport selection an unknown
-# AGENTMESH_BUS_TRANSPORT falls through to the suite; check 6 must FAIL.
+# AGENTMESH_BUS_TRANSPORT falls through to the suite; check 5 must FAIL.
 block_transport_check_fires() {
 	local label=transport-check-fires log="$tmp/b13.log" f="$wt/internal/conformance/bus/main_test.go"
 	begin

@@ -16,7 +16,8 @@
 # The script never reads the ambient AGENTMESH_TEST_POSTGRES_DSN: checks 1 and
 # 2 set their own value, checks 3 and 4 touch no database. No check needs Docker
 # on the host (check 5: the bus suite exits on an unknown AGENTMESH_BUS_TRANSPORT
-# before dbtest.Run starts anything). All scratch files live in a temp dir removed on exit; nothing is written under the repository.
+# before dbtest.Run starts anything). All scratch files live in a temp dir
+# removed on exit; nothing is written under the repository.
 # shellcheck disable=SC2329  # the step functions run through the group dispatch at the end
 set -euo pipefail
 

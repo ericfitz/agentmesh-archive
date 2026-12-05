@@ -33,7 +33,8 @@ func opBridge(b bus.Bridge) opBridgeOut {
 }
 
 // RunBridges implements `agentmesh bridges create|list|get|remove`
-// (administrator only). Where no Slack bridge is wired (a server started without one) every action is unavailable (not retryable).
+// (administrator only). Where no Slack bridge is wired (a server started
+// without one) every action is unavailable (not retryable).
 func RunBridges(ctx context.Context, args []string, environ []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	return opDispatch(ctx, "bridges", map[string]opRunFunc{
 		"create": runBridgesCreate,

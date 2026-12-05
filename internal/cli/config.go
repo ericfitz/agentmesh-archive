@@ -129,7 +129,7 @@ func (in *installer) repo(root string) error {
 	}
 	cfg, err := profile.Load(filepath.Join(cfgDir, "config.json"))
 	if err != nil {
-		return err
+		return &usageError{err.Error()}
 	}
 	p, defined := cfg.Profiles[name]
 	if !defined {
@@ -196,7 +196,7 @@ func (in *installer) unconfigure(root string) error {
 	}
 	cfg, err := profile.Load(filepath.Join(cfgDir, "config.json"))
 	if err != nil {
-		return err
+		return &usageError{err.Error()}
 	}
 	_, defined := cfg.Profiles[name]
 	base := filepath.Base(root)

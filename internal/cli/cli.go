@@ -74,8 +74,9 @@ func Main(ctx context.Context, args []string, environ []string, stdin io.Reader,
 }
 
 // runMCP is `agentmesh mcp [-profile P] [-identity I] [-log-file PATH]`: the stdio MCP server.
-// The protocol owns stdout, so a failure is exit 1 with one line on stderr and
-// nothing on stdout; the server's own diagnostics go to its log file.
+// The protocol owns stdout, so a failure is one line on stderr and nothing on
+// stdout (exit 2 for a config.json that does not load, else 1); the server's
+// own diagnostics go to its log file.
 func runMCP(ctx context.Context, args []string, environ []string, _ io.Reader, _, stderr io.Writer) int {
 	opts, code := mcpOptions(args, environ, stderr)
 	if code != -1 {

@@ -243,9 +243,13 @@ func TestMCPOnly(t *testing.T) {
 		if err := os.WriteFile(path, []byte(`{"profiles":{"default":{"mode":"local"}}}`), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		for _, c := range []string{"check", "config"} {
+		// serve exits before the protocol too (plan 3 ruling 1), with nothing on
+		// stdout; a resolution failure on a loadable config.json still reaches
+		// the agent as validation at the first tool call
+		// (mcpserver TestToolsReportUnresolvedIdentity).
+		for _, c := range []string{"check", "config", "serve"} {
 			r := runOnly(fresh, c, "-identity", "quinn")
-			if r.code != 2 || !strings.Contains(r.err, path) || !strings.Contains(r.err, "mode") {
+			if r.code != 2 || !strings.Contains(r.err, path) || !strings.Contains(r.err, "mode") || (c == "serve" && r.stdout != "") {
 				t.Errorf("%s: exit %d, stdout %q, stderr %q", c, r.code, r.stdout, r.err)
 			}
 		}

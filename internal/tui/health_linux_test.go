@@ -28,7 +28,7 @@ func TestHOpensHealthWithLines(t *testing.T) {
 	body := healthBody(f)
 	for _, want := range []string{
 		"version agentmesh v" + version.Version,
-		"mode http://localhost:8420",
+		"server http://localhost:8420",
 		"identity eric · eric/tui · session " + f.c.sessionID(),
 		"sessions 2 live · channels 3 (1 memory, 0 tasks)",
 		"  sam ",

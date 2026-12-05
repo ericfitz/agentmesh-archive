@@ -131,7 +131,7 @@ func (m Model) healthLines() []string {
 	var b strings.Builder
 	p := func(format string, a ...any) { _, _ = fmt.Fprintf(&b, format, a...) }
 	p("%s %s\n", dim.Render("version"), "agentmesh v"+version.Version)
-	p("%s %s\n", dim.Render("mode"), m.host.Describe)
+	p("%s %s\n", dim.Render("server"), m.host.Describe)
 	p("%s %s · %s · session %s\n", dim.Render("identity"), m.c.identity, m.c.displayName(), m.c.sessionID())
 	live := 0
 	for _, id := range m.identities {

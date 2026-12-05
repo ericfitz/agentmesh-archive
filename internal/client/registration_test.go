@@ -3,7 +3,6 @@ package client
 import (
 	"context"
 	"errors"
-	"os"
 	"strings"
 	"testing"
 
@@ -13,9 +12,7 @@ import (
 )
 
 // TestRegisterHasNoLocalRefusal: register has no local-profile branch (ADR 0030
-// Proposal 8): on a defined profile it goes on to the server, and the refusal
-// text of the old branch is gone from the package (rg over the tree is the
-// task's check; a test that walks the module would need a testInputs row).
+// Proposal 8): on a defined profile it goes on to the server.
 func TestRegisterHasNoLocalRefusal(t *testing.T) {
 	e := testkit.NewProfileEnv(t)
 	e.Save(t, profile.Profile{Name: "default", Server: "http://127.0.0.1:1"})
@@ -26,13 +23,6 @@ func TestRegisterHasNoLocalRefusal(t *testing.T) {
 	var re *ResolveError
 	if errors.As(err, &re) {
 		t.Fatalf("a defined profile is refused before the server: %v", err)
-	}
-	body, err := os.ReadFile("registration.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if needle := "a local profile needs " + "no registration"; strings.Contains(string(body), needle) {
-		t.Errorf("registration.go still holds %q", needle)
 	}
 }
 

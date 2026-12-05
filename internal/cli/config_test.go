@@ -572,9 +572,8 @@ func TestConfigRemoveKeepsCredentials(t *testing.T) {
 }
 
 // TestConfigRefusesOldLocalConfig: a config.json an earlier build wrote (a
-// profile with a mode member) does not load, so config fails (exit 1, as for any
-// config.json that does not load), names the file and the member, and changes
-// nothing.
+// profile with a mode member) does not load, so config is a usage error (exit 2, as
+// for every command), names the file and the member, and changes nothing.
 func TestConfigRefusesOldLocalConfig(t *testing.T) {
 	for _, dry := range []bool{false, true} {
 		t.Run(fmt.Sprintf("dry=%v", dry), func(t *testing.T) {
@@ -592,7 +591,7 @@ func TestConfigRefusesOldLocalConfig(t *testing.T) {
 			}
 			t.Chdir(repo)
 			var out, errb bytes.Buffer
-			if code := RunConfig(t.Context(), args, e.Environ, nil, &out, &errb); code != 1 || !strings.Contains(errb.String(), path) || !strings.Contains(errb.String(), "mode") {
+			if code := RunConfig(t.Context(), args, e.Environ, nil, &out, &errb); code != 2 || !strings.Contains(errb.String(), path) || !strings.Contains(errb.String(), "mode") {
 				t.Fatalf("exit = %d, stderr %q", code, errb.String())
 			}
 			if _, err := os.Stat(filepath.Join(repo, ".local", "agentmesh.json")); !os.IsNotExist(err) {

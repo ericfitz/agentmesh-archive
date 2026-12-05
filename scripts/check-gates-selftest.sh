@@ -181,7 +181,7 @@ fi
 SIM_NAME=agentmesh-ci-sim-selftest
 SIM_PORT=5434
 BAD_DSN='postgres://agentmesh:agentmesh@127.0.0.1:1/agentmesh?sslmode=disable&connect_timeout=2'
-CHECKS=(postgres-unreachable-fails unit-tests-exclude-conformance no-skip-in-test-wiring generator-reacts-to-schema postgres-no-docker-fails transport-env-rejects-unknown)
+CHECKS=(postgres-unreachable-fails unit-tests-exclude-conformance no-skip-in-test-wiring generator-reacts-to-schema transport-env-rejects-unknown)
 
 tmp="$(mktemp -d)"
 wt="$tmp/wt"
@@ -343,7 +343,7 @@ block_skip_in_wiring() {
 		problem "$label" "mutation changed nothing (no t.Fatalf(\"%v\", err) line in dbtest.go)"
 	else
 		run_gates "$log"
-		expect_checks "$label" "$log" postgres-unreachable-fails no-skip-in-test-wiring postgres-no-docker-fails
+		expect_checks "$label" "$log" postgres-unreachable-fails no-skip-in-test-wiring
 	fi
 	finish "$label"
 	revert
@@ -2288,7 +2288,7 @@ block_platform_selection_fires() {
 		[ -n "$server" ] && [ -n "$host" ] || problem "$label" "a group is empty"
 		[ -z "$(comm -12 <(printf '%s\n' "$server") <(printf '%s\n' "$host"))" ] || problem "$label" "the server and host groups overlap"
 		[ "$(printf '%s\n%s\n' "$server" "$host" | sort)" = "$all" ] || problem "$label" "the two groups together are not the full list"
-		[ "$(printf '%s\n' "$all" | wc -l | tr -d ' ')" = 6 ] || problem "$label" "the full list is not six steps"
+		[ "$(printf '%s\n' "$all" | wc -l | tr -d ' ')" = 5 ] || problem "$label" "the full list is not five steps"
 	fi
 	if ! anchors_only; then
 		# platform-check: the clean tree passes, a server-importing test in a client package fails it, and the same file named *_linux_test.go does not

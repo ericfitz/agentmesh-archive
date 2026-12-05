@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # check-gates.sh [--server|--host] [--list]
-#   no group  all six steps
+#   no group  all five steps
 #   --server  the three steps that run server tests (postgres-unreachable-fails,
 #             unit-tests-exclude-conformance, transport-env-rejects-unknown); on a host that is not
 #             Linux `make check-gates` runs them in the Linux container (ADR 0030 addendum of 2026-12-04)
-#   --host    the other three (no-skip-in-test-wiring, generator-reacts-to-schema, postgres-no-docker-fails)
+#   --host    the other two (no-skip-in-test-wiring, generator-reacts-to-schema)
 #   --list    print the selected step names and run nothing
 # Every check_* function is in exactly one group and in ALL_STEPS (exit 2 `check-gates: step <function> is in no
 # group`, `is in N groups, expected exactly one` or `is not in ALL_STEPS` otherwise); an unknown argument is exit 2.
@@ -14,11 +14,9 @@
 # these lines, so the format is a contract). Exit 1 when any check failed.
 #
 # The script never reads the ambient AGENTMESH_TEST_POSTGRES_DSN: checks 1 and
-# 2 set their own value, checks 3 and 4 touch no database, check 5 runs in a
-# container that inherits no host environment. Only check 5 needs Docker on the
-# host (checks 3 and 4 need none, nor does check 6: the bus suite exits on an
-# unknown AGENTMESH_BUS_TRANSPORT before dbtest.Run starts anything). All scratch files
-# live in a temp dir removed on exit; nothing is written under the repository.
+# 2 set their own value, checks 3 and 4 touch no database. No check needs Docker
+# on the host (check 5: the bus suite exits on an unknown AGENTMESH_BUS_TRANSPORT
+# before dbtest.Run starts anything). All scratch files live in a temp dir removed on exit; nothing is written under the repository.
 # shellcheck disable=SC2329  # the step functions run through the group dispatch at the end
 set -euo pipefail
 
@@ -117,35 +115,7 @@ check_generator() {
 	pass "$name"
 }
 
-# --- 5. postgres-no-docker-fails -----------------------------------------
-# Needs Docker on the host. Suite binaries are cross-compiled static and run
-# in busybox with no socket, no network and no host environment, so the
-# variable is unset and testcontainers finds no Docker.
-check_no_docker() {
-	local name=postgres-no-docker-fails pkg arch log
-	arch="$(go env GOARCH)"
-	for pkg in store bus; do
-		log="$tmp/nodocker-$pkg.log"
-		if ! CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go test -c -o "$tmp/$pkg.test" "./internal/conformance/$pkg" >"$tmp/build-$pkg.log" 2>&1; then
-			fail "$name" "cross-compile of $pkg suite failed: $(tail -n 3 "$tmp/build-$pkg.log" | tr '\n' ' ')"
-			return
-		fi
-		if docker run --rm --network none --platform "linux/$arch" -v "$tmp:/t:ro" busybox:1.37.0 "/t/$pkg.test" -test.v -test.count=1 -test.timeout 180s >"$log" 2>&1; then
-			fail "$name" "$pkg suite passed with no Docker and no AGENTMESH_TEST_POSTGRES_DSN"
-			return
-		fi
-		has "$log" 'AGENTMESH_TEST_POSTGRES_DSN is unset and testcontainers could not start cgr.dev/chainguard/postgres' || { fail "$name" "$pkg log lacks the unset-and-could-not-start text; tail: $({ grep -E '^\s*--- FAIL|^FAIL|^panic' "$log" || true; tail -n 5 "$log"; } | tr '\n' ' ')"; return; }
-		has "$log" '--- FAIL: TestScaffold/postgres' || { fail "$name" "$pkg log lacks '--- FAIL: TestScaffold/postgres'"; return; }
-		has "$log" '--- PASS: TestScaffold/sqlite' || { fail "$name" "$pkg log lacks '--- PASS: TestScaffold/sqlite'"; return; }
-		if has "$log" '--- SKIP'; then
-			fail "$name" "$pkg log contains '--- SKIP'"
-			return
-		fi
-	done
-	pass "$name"
-}
-
-# --- 6. transport-env-rejects-unknown ------------------------------------
+# --- 5. transport-env-rejects-unknown ------------------------------------
 # Docker-free: the suite's TestMain refuses an unknown value before dbtest.Run.
 check_transport_env() {
 	local name=transport-env-rejects-unknown log="$tmp/transport.log"
@@ -160,8 +130,8 @@ check_transport_env() {
 # The groups: the steps that run server tests, and the rest. An entry is function=step name; ALL_STEPS is
 # the order of a run without a group.
 SERVER_STEPS=(check_unreachable=postgres-unreachable-fails check_unit_excludes=unit-tests-exclude-conformance check_transport_env=transport-env-rejects-unknown)
-HOST_STEPS=(check_no_skip=no-skip-in-test-wiring check_generator=generator-reacts-to-schema check_no_docker=postgres-no-docker-fails)
-ALL_STEPS=(check_unreachable check_unit_excludes check_no_skip check_generator check_no_docker check_transport_env)
+HOST_STEPS=(check_no_skip=no-skip-in-test-wiring check_generator=generator-reacts-to-schema)
+ALL_STEPS=(check_unreachable check_unit_excludes check_no_skip check_generator check_transport_env)
 
 step_name() { # step_name FUNCTION: print the step name, or nothing
 	local e

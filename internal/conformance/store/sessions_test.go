@@ -7,7 +7,7 @@ import (
 
 	"github.com/ericfitz/agentmesh/internal/dbtest"
 	ab2store "github.com/ericfitz/agentmesh/internal/store"
-	"github.com/ericfitz/agentmesh/internal/store/sqlstore"
+	"github.com/ericfitz/agentmesh/internal/store/postgres"
 )
 
 func sessionX(id, identity, hash string, opened, lease int64) ab2store.Session {
@@ -40,7 +40,7 @@ func sessionIDs(ss []ab2store.Session) []string {
 
 func TestSessionOpenRoundTrip(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		mustIdentity(t, s, "pat")
 		mustIdentity(t, s, "sam")
 		in := sessionX("s1", "pat", "hash1", 10, 100)
@@ -76,7 +76,7 @@ func TestSessionOpenRoundTrip(t *testing.T) {
 
 func TestSessionOpenRejects(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		mustIdentity(t, s, "pat")
 		sessionOpen(t, s, sessionX("s1", "pat", "hash1", 1, 10))
 		cases := []struct {
@@ -100,7 +100,7 @@ func TestSessionOpenRejects(t *testing.T) {
 
 func TestSessionRenewLeaseAndClose(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		mustIdentity(t, s, "pat")
 		sessionOpen(t, s, sessionX("s1", "pat", "hash1", 1, 10))
 		mustTx(t, s, func(ctx context.Context, tx ab2store.Tx) error { return tx.RenewLease(ctx, "s1", 50) })
@@ -129,7 +129,7 @@ func TestSessionRenewLeaseAndClose(t *testing.T) {
 
 func TestSessionRegisterWatchReplaces(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		mustIdentity(t, s, "pat")
 		sessionOpen(t, s, sessionX("s1", "pat", "hash1", 1, 10))
 		mustTx(t, s, func(ctx context.Context, tx ab2store.Tx) error { return tx.RegisterWatch(ctx, "s1", "w1", 20) })
@@ -147,7 +147,7 @@ func TestSessionRegisterWatchReplaces(t *testing.T) {
 
 func TestSessionPendingTokenAndTagsCursor(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		mustIdentity(t, s, "pat")
 		sessionOpen(t, s, sessionX("s1", "pat", "hash1", 1, 10))
 		mustTx(t, s, func(ctx context.Context, tx ab2store.Tx) error {
@@ -169,7 +169,7 @@ func TestSessionPendingTokenAndTagsCursor(t *testing.T) {
 
 func TestSessionCursorsUpsertAndDelete(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		mustIdentity(t, s, "pat")
 		a := mustChannel(t, s, "a", ab2store.KindOrdinary, "pat", nil)
 		b := mustChannel(t, s, "b", ab2store.KindOrdinary, "pat", nil)
@@ -219,7 +219,7 @@ func TestSessionCursorsUpsertAndDelete(t *testing.T) {
 
 func TestSessionDeleteLapsedBefore(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		mustIdentity(t, s, "pat")
 		ch := mustChannel(t, s, "a", ab2store.KindOrdinary, "pat", nil)
 		sessionOpen(t, s, sessionX("old1", "pat", "h1", 1, 10))
@@ -267,7 +267,7 @@ func TestSessionDeleteLapsedBefore(t *testing.T) {
 
 func TestSessionCursorsDeletedWithChannel(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		mustIdentity(t, s, "pat")
 		ch := mustChannel(t, s, "a", ab2store.KindOrdinary, "pat", nil)
 		sessionOpen(t, s, sessionX("s1", "pat", "h1", 1, 10))
@@ -290,7 +290,7 @@ func TestSessionCursorsDeletedWithChannel(t *testing.T) {
 // database collation disagree).
 func TestSessionListIsByteOrder(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		mustIdentity(t, s, "pat")
 		for i, id := range byteOrderNames {
 			sessionOpen(t, s, sessionX(id, "pat", "h"+itoa(int64(i)), 1, 1000))

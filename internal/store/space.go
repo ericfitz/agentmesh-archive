@@ -5,8 +5,9 @@ import "context"
 // Usage is what the database holds. Bytes is the enforced measure; DiskBytes
 // is the physical size. Logical is true when deleting a row lowers Bytes by
 // exactly its size_bytes (Postgres: the sum of size_bytes over
-// sqlstore.MeasuredTables, which dead tuples do not inflate); false when Bytes
-// must be measured again after a delete (no engine does today).
+// postgres.MeasuredTables, which dead tuples do not inflate). It is a seam: a
+// Store whose Bytes needs measuring again after a delete would report false,
+// and the budget sweep then reclaims freed pages; Postgres always reports true.
 type Usage struct {
 	Bytes, DiskBytes int64
 	Logical          bool

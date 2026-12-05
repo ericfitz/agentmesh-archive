@@ -16,7 +16,6 @@ import (
 	"github.com/ericfitz/agentmesh/internal/dbtest"
 	ab2store "github.com/ericfitz/agentmesh/internal/store"
 	"github.com/ericfitz/agentmesh/internal/store/postgres"
-	"github.com/ericfitz/agentmesh/internal/store/sqlstore"
 )
 
 // testSchemaRE matches the per-test Postgres schemas this package creates.
@@ -28,7 +27,7 @@ const staleAfter = time.Hour
 var sweepOnce sync.Once
 
 // migrationsFor returns a fresh copy of the engine's production migration set.
-func migrationsFor(e dbtest.Engine) []sqlstore.Migration {
+func migrationsFor(e dbtest.Engine) []postgres.Migration {
 	if e.Name != "postgres" {
 		panic("conformance/store: unknown engine " + e.Name)
 	}
@@ -44,9 +43,9 @@ func migrationsFor(e dbtest.Engine) []sqlstore.Migration {
 // number of times, including zero, and defaults opts.Now to fixedNow. rawDSN
 // returns the schema-scoped DSN for a plain *sql.DB (never print
 // it).
-func isolate(t testing.TB, e dbtest.Engine) (reopen func(opts sqlstore.Options) (ab2store.Store, error), rawDSN func() string) {
+func isolate(t testing.TB, e dbtest.Engine) (reopen func(opts postgres.Options) (ab2store.Store, error), rawDSN func() string) {
 	t.Helper()
-	withNow := func(o sqlstore.Options) sqlstore.Options {
+	withNow := func(o postgres.Options) postgres.Options {
 		if o.Now == nil {
 			o.Now = func() int64 { return fixedNow }
 		}
@@ -89,8 +88,8 @@ func isolate(t testing.TB, e dbtest.Engine) (reopen func(opts sqlstore.Options) 
 		if err != nil {
 			t.Fatal(err)
 		}
-		return func(o sqlstore.Options) (ab2store.Store, error) {
-				return register(postgres.Open(context.Background(), dsn, postgres.Options{Store: withNow(o)}))
+		return func(o postgres.Options) (ab2store.Store, error) {
+				return register(postgres.Open(context.Background(), dsn, withNow(o)))
 			},
 			func() string { return dsn }
 	}
@@ -99,7 +98,7 @@ func isolate(t testing.TB, e dbtest.Engine) (reopen func(opts sqlstore.Options) 
 }
 
 // openStore is isolate plus one reopen(opts) that must succeed.
-func openStore(t testing.TB, e dbtest.Engine, opts sqlstore.Options) (s ab2store.Store, reopen func(opts sqlstore.Options) (ab2store.Store, error), rawDSN func() string) {
+func openStore(t testing.TB, e dbtest.Engine, opts postgres.Options) (s ab2store.Store, reopen func(opts postgres.Options) (ab2store.Store, error), rawDSN func() string) {
 	t.Helper()
 	reopen, rawDSN = isolate(t, e)
 	s, err := reopen(opts)

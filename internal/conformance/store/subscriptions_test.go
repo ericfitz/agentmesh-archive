@@ -7,7 +7,7 @@ import (
 
 	"github.com/ericfitz/agentmesh/internal/dbtest"
 	ab2store "github.com/ericfitz/agentmesh/internal/store"
-	"github.com/ericfitz/agentmesh/internal/store/sqlstore"
+	"github.com/ericfitz/agentmesh/internal/store/postgres"
 )
 
 func subList(t *testing.T, s ab2store.Store, identity string) []ab2store.Subscription {
@@ -27,7 +27,7 @@ func subscribe(t *testing.T, s ab2store.Store, identity string, ch, acked, now i
 
 func TestSubscriptionIdempotent(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		mustIdentity(t, s, "kim")
 		ch := mustChannel(t, s, "a", ab2store.KindOrdinary, "", nil)
 		subscribe(t, s, "kim", ch.ID, 3, fixedNow+1)
@@ -42,7 +42,7 @@ func TestSubscriptionIdempotent(t *testing.T) {
 
 func TestSubscriptionRejectsUnknown(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		mustIdentity(t, s, "kim")
 		ch := mustChannel(t, s, "a", ab2store.KindOrdinary, "", nil)
 		for name, c := range map[string]struct {
@@ -67,7 +67,7 @@ func TestSubscriptionRejectsUnknown(t *testing.T) {
 
 func TestSubscriptionUnsubscribeAndList(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		mustIdentity(t, s, "kim")
 		mustIdentity(t, s, "pat")
 		a := mustChannel(t, s, "a", ab2store.KindOrdinary, "", nil)
@@ -93,7 +93,7 @@ func TestSubscriptionUnsubscribeAndList(t *testing.T) {
 
 func TestSubscriptionAdvanceAckedMarkIsMax(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		mustIdentity(t, s, "kim")
 		ch := mustChannel(t, s, "a", ab2store.KindOrdinary, "", nil)
 		subscribe(t, s, "kim", ch.ID, 2, fixedNow)
@@ -110,7 +110,7 @@ func TestSubscriptionAdvanceAckedMarkIsMax(t *testing.T) {
 
 func TestSubscriptionDeletedWithChannel(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		mustIdentity(t, s, "kim")
 		a := mustChannel(t, s, "a", ab2store.KindOrdinary, "", nil)
 		b := mustChannel(t, s, "b", ab2store.KindOrdinary, "", nil)

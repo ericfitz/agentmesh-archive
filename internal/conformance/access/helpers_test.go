@@ -11,7 +11,6 @@ import (
 	"github.com/ericfitz/agentmesh/internal/dbtest"
 	"github.com/ericfitz/agentmesh/internal/store"
 	"github.com/ericfitz/agentmesh/internal/store/postgres"
-	"github.com/ericfitz/agentmesh/internal/store/sqlstore"
 )
 
 const now int64 = 1_700_000_000_000
@@ -20,7 +19,7 @@ const now int64 = 1_700_000_000_000
 // on cleanup).
 func openStore(t *testing.T, e dbtest.Engine) store.Store {
 	t.Helper()
-	opts := sqlstore.Options{Now: func() int64 { return now }}
+	opts := postgres.Options{Now: func() int64 { return now }}
 	var (
 		s   store.Store
 		err error
@@ -42,7 +41,7 @@ func openStore(t *testing.T, e dbtest.Engine) store.Store {
 		if dsn, err = postgres.WithSearchPath(base, name); err != nil {
 			t.Fatal(err)
 		}
-		s, err = postgres.Open(context.Background(), dsn, postgres.Options{Store: opts})
+		s, err = postgres.Open(context.Background(), dsn, opts)
 	default:
 		t.Fatalf("unknown engine %q", e.Name)
 	}

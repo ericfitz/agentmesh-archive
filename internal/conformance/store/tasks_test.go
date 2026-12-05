@@ -8,12 +8,12 @@ import (
 
 	"github.com/ericfitz/agentmesh/internal/dbtest"
 	ab2store "github.com/ericfitz/agentmesh/internal/store"
-	"github.com/ericfitz/agentmesh/internal/store/sqlstore"
+	"github.com/ericfitz/agentmesh/internal/store/postgres"
 )
 
 func TestTaskLiveMemoriesOnChannel(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		tl := mustChannel(t, s, "tl", ab2store.KindTasks, "", nil)
 		other := mustChannel(t, s, "other", ab2store.KindTasks, "", nil)
 		mem := func(ch ab2store.Channel) int64 {
@@ -45,7 +45,7 @@ func TestTaskLiveMemoriesOnChannel(t *testing.T) {
 
 func TestTaskChannelLastActivity(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		tl := mustChannel(t, s, "tl", ab2store.KindTasks, "", nil)
 		other := mustChannel(t, s, "other", ab2store.KindTasks, "", nil)
 		last := func() int64 {
@@ -85,7 +85,7 @@ func TestTaskChannelLastActivity(t *testing.T) {
 
 func TestTaskKindIsStored(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		tl := mustChannel(t, s, "tl", ab2store.KindTasks, "", nil)
 		mc := mustChannel(t, s, "mc", ab2store.KindMemory, "", nil)
 		tmem := mustAppend(t, s, ab2store.NewMessage{ChannelID: tl.ID, Sender: "pat", Content: "m"})

@@ -13,7 +13,7 @@ import (
 
 	"github.com/ericfitz/agentmesh/internal/dbtest"
 	ab2store "github.com/ericfitz/agentmesh/internal/store"
-	"github.com/ericfitz/agentmesh/internal/store/sqlstore"
+	"github.com/ericfitz/agentmesh/internal/store/postgres"
 )
 
 // The size_bytes columns and the eviction queries built on them (postgres
@@ -61,7 +61,7 @@ func sumOf(t *testing.T, db *sql.DB, table, cond string) int64 {
 
 func TestSizeBytesFormula(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, rawDSN := openStore(t, e, sqlstore.Options{})
+		s, _, rawDSN := openStore(t, e, postgres.Options{})
 		mustScope(t, s, "job1", 1)
 		mustIdentity(t, s, "pat")
 		ch := mustChannel(t, s, "a", ab2store.KindOrdinary, "", []ab2store.ACLEntry{{Identity: "pat", Permissions: []ab2store.Permission{ab2store.PermRead}}})
@@ -95,7 +95,7 @@ func TestSizeBytesFormula(t *testing.T) {
 		})
 
 		db := rawDB(t, e, rawDSN)
-		for _, table := range sqlstore.MeasuredTables {
+		for _, table := range postgres.MeasuredTables {
 			cols, ok := countedColumns[table]
 			if !ok {
 				t.Errorf("%s has no entry in countedColumns", table)
@@ -195,21 +195,21 @@ func cascadeClosure(t *testing.T, e dbtest.Engine, db *sql.DB, roots ...string) 
 
 func TestMeasuredTablesCoverCascades(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		_, _, rawDSN := openStore(t, e, sqlstore.Options{})
+		_, _, rawDSN := openStore(t, e, postgres.Options{})
 		db := rawDB(t, e, rawDSN)
 		closure := cascadeClosure(t, e, db, "messages", "channels", "bridge_messages", "enrollment_tokens", "memory_access")
 		measured := map[string]bool{}
-		for _, m := range sqlstore.MeasuredTables {
+		for _, m := range postgres.MeasuredTables {
 			measured[m] = true
 		}
 		for table := range closure {
 			if !measured[table] {
-				t.Errorf("%s is deleted by an eviction delete or its cascade but is not in sqlstore.MeasuredTables", table)
+				t.Errorf("%s is deleted by an eviction delete or its cascade but is not in postgres.MeasuredTables", table)
 			}
 		}
 		for table := range measured {
 			if !closure[table] {
-				t.Errorf("%s is in sqlstore.MeasuredTables but no eviction delete reaches it", table)
+				t.Errorf("%s is in postgres.MeasuredTables but no eviction delete reaches it", table)
 			}
 			q := "SELECT count(*) FROM pragma_table_xinfo(?) WHERE name = 'size_bytes'"
 			if e.Name == "postgres" {
@@ -225,7 +225,7 @@ func TestMeasuredTablesCoverCascades(t *testing.T) {
 
 func TestSweepBytesIncludeCascades(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, rawDSN := openStore(t, e, sqlstore.Options{})
+		s, _, rawDSN := openStore(t, e, postgres.Options{})
 		db := rawDB(t, e, rawDSN)
 		ch := mustChannel(t, s, "a", ab2store.KindOrdinary, "", nil)
 		ord := mustAppend(t, s, ab2store.NewMessage{ChannelID: ch.ID, Sender: "p", Content: "m", Tags: []string{"x", "yy"}})
@@ -265,7 +265,7 @@ func TestSweepBytesIncludeCascades(t *testing.T) {
 
 func TestOrphanedBridgeMessages(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, rawDSN := openStore(t, e, sqlstore.Options{})
+		s, _, rawDSN := openStore(t, e, postgres.Options{})
 		db := rawDB(t, e, rawDSN)
 		mustScope(t, s, "job1", 1)
 		ch := mustChannel(t, s, "a", ab2store.KindOrdinary, "", nil)
@@ -321,7 +321,7 @@ func TestOrphanedBridgeMessages(t *testing.T) {
 
 func TestExpiredEnrollmentTokens(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, rawDSN := openStore(t, e, sqlstore.Options{})
+		s, _, rawDSN := openStore(t, e, postgres.Options{})
 		db := rawDB(t, e, rawDSN)
 		const now = 1000
 		mustTx(t, s, func(ctx context.Context, tx ab2store.Tx) error {
@@ -356,7 +356,7 @@ func TestExpiredEnrollmentTokens(t *testing.T) {
 
 func TestIdleTaskChannels(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, rawDSN := openStore(t, e, sqlstore.Options{})
+		s, _, rawDSN := openStore(t, e, postgres.Options{})
 		db := rawDB(t, e, rawDSN)
 		const T = 1000
 		mustScope(t, s, "job1", 1)
@@ -497,7 +497,7 @@ func TestIdleTaskChannels(t *testing.T) {
 
 func TestIdleMemories(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, rawDSN := openStore(t, e, sqlstore.Options{})
+		s, _, rawDSN := openStore(t, e, postgres.Options{})
 		db := rawDB(t, e, rawDSN)
 		const T = 1000
 		mc := channelAt(t, s, "memories", ab2store.KindMemory, 100)
@@ -578,7 +578,7 @@ func TestEvictionLeft(t *testing.T) {
 			})
 			return l
 		}
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		if l := left(s); l != (ab2store.EvictionLeft{}) {
 			t.Fatalf("empty bus: %+v, want all false", l)
 		}
@@ -619,7 +619,7 @@ func TestEvictionLeft(t *testing.T) {
 			}, ab2store.EvictionLeft{Ordinary: true}},
 		} {
 			t.Run(c.name, func(t *testing.T) {
-				s, _, _ := openStore(t, e, sqlstore.Options{})
+				s, _, _ := openStore(t, e, postgres.Options{})
 				c.add(t, s)
 				if l := left(s); l != c.want {
 					t.Errorf("EvictionLeft = %+v, want %+v", l, c.want)
@@ -635,7 +635,7 @@ func TestEvictionLeft(t *testing.T) {
 
 func TestTouchChannelRead(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		ch := mustChannel(t, s, "a", ab2store.KindTasks, "", nil)
 		touch := func(id, at int64) {
 			t.Helper()

@@ -12,7 +12,6 @@ import (
 	"github.com/ericfitz/agentmesh/internal/server/config"
 	"github.com/ericfitz/agentmesh/internal/store"
 	"github.com/ericfitz/agentmesh/internal/store/postgres"
-	"github.com/ericfitz/agentmesh/internal/store/sqlstore"
 )
 
 // flags holds the flag values `agentmesh-server` and `agentmesh-server admin` share (choice 14).
@@ -118,7 +117,7 @@ func adminLogger(cfg config.Config, stderr io.Writer) *slog.Logger {
 
 // openStore opens the Postgres store cfg names (Validate guarantees it is set).
 func openStore(ctx context.Context, cfg config.Config, logger *slog.Logger) (store.Store, error) {
-	st, err := postgres.Open(ctx, cfg.Postgres, postgres.Options{Store: sqlstore.Options{Logger: logger}})
+	st, err := postgres.Open(ctx, cfg.Postgres, postgres.Options{Logger: logger})
 	if err != nil {
 		return nil, fmt.Errorf("opening the postgres store: %w", err)
 	}

@@ -9,7 +9,7 @@ import (
 
 	"github.com/ericfitz/agentmesh/internal/dbtest"
 	ab2store "github.com/ericfitz/agentmesh/internal/store"
-	"github.com/ericfitz/agentmesh/internal/store/sqlstore"
+	"github.com/ericfitz/agentmesh/internal/store/postgres"
 )
 
 // Bridges, the message map, drops and Slack user bindings (Slack bridge spec 8).
@@ -43,7 +43,7 @@ func getBridge(t *testing.T, s ab2store.Store, id int64) ab2store.Bridge {
 
 func TestBridgeLifecycle(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		mustScope(t, s, "job1", 1)
 		c1 := mustChannel(t, s, "job1-chat", ab2store.KindOrdinary, "", nil)
 		c2 := mustChannel(t, s, "job1-other", ab2store.KindOrdinary, "", nil)
@@ -126,7 +126,7 @@ func TestBridgeLifecycle(t *testing.T) {
 
 func TestBridgeListOrder(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		mustScope(t, s, "job1", 1)
 		for i, n := range []string{"job1-b", "job1-a", "job1-c"} {
 			newBridge(t, s, int64(i+1), n) // a bridge outlives its channel: no channel row needed
@@ -155,7 +155,7 @@ func TestBridgeListOrder(t *testing.T) {
 
 func TestBridgeRejects(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		ok := ab2store.Bridge{ChannelID: 1, ChannelName: "c", Scope: "job1", SlackName: "n"}
 		for name, mut := range map[string]func(*ab2store.Bridge){
 			"empty SlackName":  func(b *ab2store.Bridge) { b.SlackName = "" },
@@ -232,7 +232,7 @@ func TestBridgeRejects(t *testing.T) {
 
 func TestBridgeMessages(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		mustScope(t, s, "job1", 1)
 		b := newBridge(t, s, 1, "c")
 		other := newBridge(t, s, 2, "d")
@@ -291,7 +291,7 @@ func TestBridgeMessages(t *testing.T) {
 
 func TestBridgeThreadRootsOrderAndLimit(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		mustScope(t, s, "job1", 1)
 		b := newBridge(t, s, 1, "c")
 		mustTx(t, s, func(ctx context.Context, tx ab2store.Tx) error {
@@ -324,7 +324,7 @@ func TestBridgeThreadRootsOrderAndLimit(t *testing.T) {
 
 func TestBridgeDrops(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, rawDSN := openStore(t, e, sqlstore.Options{})
+		s, _, rawDSN := openStore(t, e, postgres.Options{})
 		mustScope(t, s, "job1", 1)
 		b := newBridge(t, s, 1, "c")
 		for i := 0; i < 2; i++ {
@@ -351,7 +351,7 @@ func TestBridgeDrops(t *testing.T) {
 
 func TestBridgeCursorMonotonic(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		mustScope(t, s, "job1", 1)
 		b := newBridge(t, s, 1, "c")
 		for _, ts := range []string{ts3, ts2, ts3} {
@@ -365,7 +365,7 @@ func TestBridgeCursorMonotonic(t *testing.T) {
 
 func TestDeleteBridgeCascades(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, rawDSN := openStore(t, e, sqlstore.Options{})
+		s, _, rawDSN := openStore(t, e, postgres.Options{})
 		mustScope(t, s, "job1", 1)
 		b := newBridge(t, s, 1, "c")
 		mustTx(t, s, func(ctx context.Context, tx ab2store.Tx) error {
@@ -389,7 +389,7 @@ func TestDeleteBridgeCascades(t *testing.T) {
 
 func TestSlackUsers(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		mustScope(t, s, "job1", 1)
 		mustIdentity(t, s, "eric")
 		mustIdentity(t, s, "kim")
@@ -472,7 +472,7 @@ func TestSlackUsers(t *testing.T) {
 // arguments, and changes nothing.
 func TestBridgeWritersReadOnly(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		mustScope(t, s, "job1", 1)
 		mustIdentity(t, s, "pat")
 		c := mustChannel(t, s, "job1-chat", ab2store.KindOrdinary, "", nil)

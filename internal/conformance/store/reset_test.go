@@ -10,7 +10,7 @@ import (
 	"github.com/ericfitz/agentmesh/internal/dbtest"
 	"github.com/ericfitz/agentmesh/internal/search"
 	ab2store "github.com/ericfitz/agentmesh/internal/store"
-	"github.com/ericfitz/agentmesh/internal/store/sqlstore"
+	"github.com/ericfitz/agentmesh/internal/store/postgres"
 )
 
 const resetWord = "zyxwvuquux"
@@ -86,7 +86,7 @@ func requireCounts(t *testing.T, db *sql.DB, want int, tables ...string) {
 
 func TestResetDataWipesDataKeepsRegistry(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, rawDSN := openStore(t, e, sqlstore.Options{})
+		s, _, rawDSN := openStore(t, e, postgres.Options{})
 		chID, maxSeq := resetFixtures(t, s)
 		db := rawDB(t, e, rawDSN)
 		requireCounts(t, db, 1, "messages", "channels", "sessions", "receipts", "notices", "memory_access")
@@ -171,7 +171,7 @@ func trustFixtures(t *testing.T, s ab2store.Store) trustSnapshot {
 
 func TestResetKeepsTrustMaterial(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		want := trustFixtures(t, s)
 		for range 2 { // a second run is a no-op
 			mustTx(t, s, func(ctx context.Context, tx ab2store.Tx) error { return tx.ResetData(ctx) })
@@ -184,7 +184,7 @@ func TestResetKeepsTrustMaterial(t *testing.T) {
 
 func TestResetRegistryKeepsTrustMaterial(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		want := trustFixtures(t, s)
 		for _, keep := range []string{"", ""} {
 			mustTx(t, s, func(ctx context.Context, tx ab2store.Tx) error {
@@ -202,7 +202,7 @@ func TestResetRegistryKeepsTrustMaterial(t *testing.T) {
 
 func TestResetRegistryKeepsOne(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, rawDSN := openStore(t, e, sqlstore.Options{})
+		s, _, rawDSN := openStore(t, e, postgres.Options{})
 		_, maxSeq := resetFixtures(t, s)
 		db := rawDB(t, e, rawDSN)
 		reset := func(keep string) error {
@@ -259,7 +259,7 @@ func TestResetRegistryKeepsOne(t *testing.T) {
 
 func TestResetDataReadOnly(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		for name, f := range map[string]func(context.Context, ab2store.Tx) error{
 			"ResetData":     func(ctx context.Context, tx ab2store.Tx) error { return tx.ResetData(ctx) },
 			"ResetRegistry": func(ctx context.Context, tx ab2store.Tx) error { return tx.ResetRegistry(ctx, "") },
@@ -283,7 +283,7 @@ func humanAt(t *testing.T, s ab2store.Store, email, issuer, subject string) {
 
 func TestResetRegistryReferences(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, rawDSN := openStore(t, e, sqlstore.Options{})
+		s, _, rawDSN := openStore(t, e, postgres.Options{})
 		db := rawDB(t, e, rawDSN)
 		humanAt(t, s, "eric@corp.example", "https://idp", "guid-1")
 		humanAt(t, s, "kim@corp.example", "", "")
@@ -334,7 +334,7 @@ func TestResetRegistryReferences(t *testing.T) {
 
 func TestResetRegistryKeepsHumanAdmittedByGroup(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, rawDSN := openStore(t, e, sqlstore.Options{})
+		s, _, rawDSN := openStore(t, e, postgres.Options{})
 		db := rawDB(t, e, rawDSN)
 		humanAt(t, s, "kim@corp.example", "https://idp", "guid-2")
 		humanAt(t, s, "eric@corp.example", "", "")
@@ -377,7 +377,7 @@ func TestResetRegistryKeepsHumanAdmittedByGroup(t *testing.T) {
 
 func TestResetDataKeepsHumans(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, rawDSN := openStore(t, e, sqlstore.Options{})
+		s, _, rawDSN := openStore(t, e, postgres.Options{})
 		db := rawDB(t, e, rawDSN)
 		humanAt(t, s, "eric@corp.example", "https://idp", "guid-1")
 		for _, r := range []ab2store.Reference{

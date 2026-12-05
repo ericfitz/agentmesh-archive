@@ -9,7 +9,7 @@ import (
 	"github.com/ericfitz/agentmesh/internal/dbtest"
 	"github.com/ericfitz/agentmesh/internal/search"
 	ab2store "github.com/ericfitz/agentmesh/internal/store"
-	"github.com/ericfitz/agentmesh/internal/store/sqlstore"
+	"github.com/ericfitz/agentmesh/internal/store/postgres"
 )
 
 // searchCorpus is the fixed corpus of Milestone 2 Task 11: row r<n> has seq n.
@@ -59,7 +59,7 @@ func TestSearchTextMatchesAgreeAcrossEngines(t *testing.T) {
 		{"limit keeps the newest", "rate", false, 2, []int64{17, 5}},
 	}
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		ch := map[string]ab2store.Channel{
 			"a": mustChannel(t, s, "a", ab2store.KindOrdinary, "", nil),
 			"b": mustChannel(t, s, "b", ab2store.KindOrdinary, "", nil),

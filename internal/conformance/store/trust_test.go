@@ -9,7 +9,7 @@ import (
 
 	"github.com/ericfitz/agentmesh/internal/dbtest"
 	ab2store "github.com/ericfitz/agentmesh/internal/store"
-	"github.com/ericfitz/agentmesh/internal/store/sqlstore"
+	"github.com/ericfitz/agentmesh/internal/store/postgres"
 )
 
 func trustIntermediate(thumb string) ab2store.TrustCertificate {
@@ -50,7 +50,7 @@ func trustCerts(t *testing.T, s ab2store.Store, kind string) []ab2store.TrustCer
 
 func TestTrustCertificates(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		if got := trustCerts(t, s, ab2store.TrustLeaf); got == nil || len(got) != 0 {
 			t.Fatalf("empty store lists %#v, want empty non-nil", got)
 		}
@@ -143,7 +143,7 @@ func readCRLs(t *testing.T, s ab2store.Store) []ab2store.TrustCRL {
 
 func TestPutCRL(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		put := func(c ab2store.TrustCRL) error {
 			return s.Tx(context.Background(), func(ctx context.Context, tx ab2store.Tx) error { return tx.PutCRL(ctx, c) })
 		}
@@ -204,7 +204,7 @@ func bumpTrust(t *testing.T, s ab2store.Store, now int64) int64 {
 
 func TestTrustNumber(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, reopen, _ := openStore(t, e, sqlstore.Options{})
+		s, reopen, _ := openStore(t, e, postgres.Options{})
 		read := func(s ab2store.Store) (n int64) {
 			mustRead(t, s, func(ctx context.Context, tx ab2store.Tx) (err error) {
 				n, err = tx.TrustNumber(ctx)
@@ -247,7 +247,7 @@ func TestTrustNumber(t *testing.T) {
 		}
 
 		// Concurrent bumps from two handles never return the same number.
-		s2, err := reopen(sqlstore.Options{})
+		s2, err := reopen(postgres.Options{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -299,7 +299,7 @@ func TestTrustNumber(t *testing.T) {
 
 func TestExpiredLeaves(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		old := trustIntermediate("i")
 		old.NotAfter = 1 // an expired intermediate is never listed
 		putTrust(t, s, old, trustLeaf("a", "k", 100), trustLeaf("b", "k", 200), trustLeaf("c", "k", 300), trustLeaf("d", "k", 400))
@@ -336,7 +336,7 @@ func TestExpiredLeaves(t *testing.T) {
 
 func TestDeleteTrustCertificates(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		ids := putTrust(t, s, trustIntermediate("i"), trustLeaf("a", "k", 100), trustLeaf("b", "k", 200), trustLeaf("c", "k", 300))
 		del := func(ids ...int64) (n int, err error) {
 			err = s.Tx(context.Background(), func(ctx context.Context, tx ab2store.Tx) (err error) {

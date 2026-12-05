@@ -10,7 +10,7 @@ import (
 
 	"github.com/ericfitz/agentmesh/internal/dbtest"
 	ab2store "github.com/ericfitz/agentmesh/internal/store"
-	"github.com/ericfitz/agentmesh/internal/store/sqlstore"
+	"github.com/ericfitz/agentmesh/internal/store/postgres"
 )
 
 // TestSeqConcurrentWriters is the Decision 54 concurrent-writer test: 8
@@ -27,7 +27,7 @@ func TestSeqConcurrentWriters(t *testing.T) {
 		const writers, perWriter = 8, 50
 		const total = writers * perWriter
 
-		first, reopen, _ := openStore(t, e, sqlstore.Options{})
+		first, reopen, _ := openStore(t, e, postgres.Options{})
 		mustIdentity(t, first, "w")
 		channels := make([]int64, 3)
 		for i := range channels {
@@ -35,13 +35,13 @@ func TestSeqConcurrentWriters(t *testing.T) {
 		}
 		stores := []ab2store.Store{first}
 		for range writers - 1 {
-			s, err := reopen(sqlstore.Options{})
+			s, err := reopen(postgres.Options{})
 			if err != nil {
 				t.Fatalf("reopen: %v", err)
 			}
 			stores = append(stores, s)
 		}
-		reader, err := reopen(sqlstore.Options{})
+		reader, err := reopen(postgres.Options{})
 		if err != nil {
 			t.Fatal(err)
 		}

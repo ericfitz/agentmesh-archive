@@ -8,7 +8,7 @@ import (
 
 	"github.com/ericfitz/agentmesh/internal/dbtest"
 	ab2store "github.com/ericfitz/agentmesh/internal/store"
-	"github.com/ericfitz/agentmesh/internal/store/sqlstore"
+	"github.com/ericfitz/agentmesh/internal/store/postgres"
 )
 
 // Decision (Eric, 2026-10-21), Milestone 3 item 8: EmptyChannelsBefore and
@@ -69,7 +69,7 @@ func deleteIfEmpty(t *testing.T, s ab2store.Store, id, before int64) bool {
 
 func TestChannelEmptyBefore(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		mustIdentity(t, s, "pat")
 		const old, cutoff, young = 100, 1000, 2000
 		channelAt(t, s, "b-empty-old", ab2store.KindOrdinary, old)
@@ -150,7 +150,7 @@ func TestChannelEmptyBefore(t *testing.T) {
 // A deleted channel's ACL rows go with it (the cascade of a normal delete).
 func TestChannelEmptyDeleteCascadesACL(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, rawDSN := openStore(t, e, sqlstore.Options{})
+		s, _, rawDSN := openStore(t, e, postgres.Options{})
 		mustIdentity(t, s, "pat")
 		ch := channelAt(t, s, "gone", ab2store.KindOrdinary, 1)
 		if n := scalar[int](t, rawDB(t, e, rawDSN), "SELECT count(*) FROM channel_acl"); n == 0 {
@@ -171,7 +171,7 @@ func TestChannelEmptyDeleteCascadesACL(t *testing.T) {
 // or live bridge is never offered, an archived bridge does not pin it.
 func TestEmptyChannelsIgnoreIdleSubscribers(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, rawDSN := openStore(t, e, sqlstore.Options{})
+		s, _, rawDSN := openStore(t, e, postgres.Options{})
 		const old, cutoff = 100, 1000
 		subscriber := map[string]string{
 			"sub-no-session": "nosess", "sub-live": "live", "sub-resumable": "resumable",

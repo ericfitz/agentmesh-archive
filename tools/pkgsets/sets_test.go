@@ -417,7 +417,7 @@ func TestRealServerOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	hasAll(t, got, "internal/server/cmd", "internal/store/postgres", "internal/slackbridge", "internal/keyprovider/awskms", "cmd/agentmesh-server",
-		"internal/core", "internal/server", "internal/store/postgres", "internal/store/sqlstore", "internal/gen/spec", "internal/auth/token")
+		"internal/core", "internal/server", "internal/store/postgres", "internal/gen/spec", "internal/auth/token")
 	hasNone(t, got, "internal/pki", "internal/client", "internal/cli", "internal/bus")
 }
 

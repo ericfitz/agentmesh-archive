@@ -142,7 +142,7 @@ rules:
     why: "The status text is opaque and the status document echoes it (admin Test 13582: the stored text contains the payload's own 'xxe_test_success' and 'DOCTYPE' strings); no package of this module imports encoding/xml, so nothing parses it. CATS's heuristic reads the echo as entity expansion."
     when: {response_code: 200, path: "/v1/sessions/{session}/status", fuzzer: XxeInjectionInStringFields, result_reason: {contains: "XXE"}}
   - id: NOSQL_HEURISTIC_200
-    why: "The store is SQL with bound parameters (internal/store/sqlstore); CATS matched its own stored payload echoed in the task document."
+    why: "The store is SQL with bound parameters (internal/store/postgres); CATS matched its own stored payload echoed in the task document."
     when: {response_code: 200, fuzzer: NoSqlInjectionInStringFields, result_reason: "NoSQL injection vulnerability detected"}
   - id: LEADING_ZEROS_QUERY_2XX
     why: "A query parameter is a string the server parses as the declared integer (strconv); 007 is 7, and watch answers 204 when nothing arrives within watch_max_seconds. CATS expects 4xx."
@@ -169,7 +169,7 @@ rules:
     why: "RandomResources put a small integer in the id path variable (round 3 agent Test 5050 /v1/tasks/465, Test 5025 /v1/memories/69) that names a record the campaign itself created (task and memory ids are the sequence numbers of their first revision, api/openapi.yaml getMemory description), and reading a record the caller may read is the documented 200 (getTask, getMemory, listMemoryRevisions). A task row read through /v1/memories/{id} is deliberate: internal/core/memories/memories.go Get serves it after the read check and skips only the last-access touch."
     when: {response_code: 200, fuzzer: RandomResources, method: GET, path: {in: ["/v1/tasks/{id}", "/v1/memories/{id}", "/v1/memories/{id}/revisions"]}}
   - id: NOSQL_HEURISTIC_201
-    why: "Same cause as NOSQL_HEURISTIC_200 at createTask's 201: the store is SQL with bound parameters (internal/store/sqlstore) and the created task document echoes the subject CATS sent (round 3 Step 8 run-20261108T180340Z Test 2883); the operation reaches 201 only since the refData of Task 8.4."
+    why: "Same cause as NOSQL_HEURISTIC_200 at createTask's 201: the store is SQL with bound parameters (internal/store/postgres) and the created task document echoes the subject CATS sent (round 3 Step 8 run-20261108T180340Z Test 2883); the operation reaches 201 only since the refData of Task 8.4."
     when: {response_code: 201, path: "/v1/channels/{channel}/tasks", method: POST, fuzzer: NoSqlInjectionInStringFields, result_reason: "NoSQL injection vulnerability detected"}
   - id: REGISTER_MAX_BOUNDARY_NOT_A_KEY_400
     why: "AllFieldsAtMaxBoundary fills x (and kid) to their maxLength of 64 characters; an Ed25519 x is exactly 43 base64url characters (32 bytes), so the filled value is not a key and go-jose refuses it (jose.JSONWebKey.UnmarshalJSON in the register handler, internal/server/auth_handlers.go). The bound is the transport ceiling (keys.MaxJWKMemberBytes, TestSpecBounds), not the key's exact length; 400 validation is the documented answer."

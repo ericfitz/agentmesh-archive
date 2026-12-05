@@ -16,7 +16,6 @@ import (
 	"github.com/ericfitz/agentmesh/internal/dbtest"
 	ab2store "github.com/ericfitz/agentmesh/internal/store"
 	"github.com/ericfitz/agentmesh/internal/store/postgres"
-	"github.com/ericfitz/agentmesh/internal/store/sqlstore"
 	"github.com/ericfitz/agentmesh/internal/trusttest"
 )
 
@@ -93,7 +92,7 @@ func openStore(t *testing.T, e dbtest.Engine) (s ab2store.Store, reopen func() (
 // the same database passes it as -postgres.
 func openStoreDSN(t *testing.T, e dbtest.Engine) (s ab2store.Store, reopen func() (ab2store.Store, error), dsn string) {
 	t.Helper()
-	opts := sqlstore.Options{Now: func() int64 { return fixedNowMs }}
+	opts := postgres.Options{Now: func() int64 { return fixedNowMs }}
 	register := func(s ab2store.Store, err error) (ab2store.Store, error) {
 		if err == nil {
 			t.Cleanup(func() { _ = s.Close() })
@@ -135,7 +134,7 @@ func openStoreDSN(t *testing.T, e dbtest.Engine) (s ab2store.Store, reopen func(
 			t.Fatal(err)
 		}
 		reopen = func() (ab2store.Store, error) {
-			return register(postgres.Open(context.Background(), dsn, postgres.Options{Store: opts}))
+			return register(postgres.Open(context.Background(), dsn, opts))
 		}
 	default:
 		t.Fatalf("unknown engine %q", e.Name)

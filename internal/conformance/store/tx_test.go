@@ -17,13 +17,13 @@ import (
 	"github.com/ericfitz/agentmesh/internal/core"
 	"github.com/ericfitz/agentmesh/internal/dbtest"
 	ab2store "github.com/ericfitz/agentmesh/internal/store"
-	"github.com/ericfitz/agentmesh/internal/store/sqlstore"
+	"github.com/ericfitz/agentmesh/internal/store/postgres"
 )
 
 func TestNextSeqNeedsAppend(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
 		ctx := context.Background()
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		err := s.Tx(ctx, func(ctx context.Context, tx ab2store.Tx) error {
 			_, err := tx.NextSeq(ctx)
 			return err
@@ -61,7 +61,7 @@ func TestNextSeqNeedsAppend(t *testing.T) {
 func TestReadRejectsWrites(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
 		ctx := context.Background()
-		s, _, rawDSN := openStore(t, e, sqlstore.Options{})
+		s, _, rawDSN := openStore(t, e, postgres.Options{})
 		for name, write := range map[string]func(context.Context, ab2store.Tx) error{
 			"SetNotice": func(ctx context.Context, tx ab2store.Tx) error {
 				return tx.SetNotice(ctx, ab2store.Notice{Kind: "capacity", Message: "m", SetAt: 1})
@@ -96,7 +96,7 @@ func TestReadRejectsWrites(t *testing.T) {
 func TestLeaseAndNotices(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
 		ctx := context.Background()
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		lease := func(name, owner string, now, until int64) bool {
 			t.Helper()
 			var got bool
@@ -167,7 +167,7 @@ func TestLeaseAndNotices(t *testing.T) {
 // first call and nil after. Postgres recognizes it and re-runs.
 func TestTxRetriesInjectedSerializationFailure(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		calls := 0
 		err := s.Tx(context.Background(), func(context.Context, ab2store.Tx) error {
 			calls++
@@ -215,8 +215,8 @@ func (b *barrier) wait() bool {
 // come from COMMIT; every write statement must return nil.
 func TestTxSerializationFailureAtCommitIsRetried(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		a, reopen, _ := openStore(t, e, sqlstore.Options{})
-		b, err := reopen(sqlstore.Options{})
+		a, reopen, _ := openStore(t, e, postgres.Options{})
+		b, err := reopen(postgres.Options{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -295,14 +295,14 @@ func TestTxSerializationFailureAtCommitIsRetried(t *testing.T) {
 
 func TestTxGivesUpAfterAttempts(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		// Decision (Eric, 2026-10-21): Gate 0 item 3
 		const wantDefault = 5
-		if got := s.(*sqlstore.Store).Attempts(); got != wantDefault {
+		if got := s.(*postgres.Store).Attempts(); got != wantDefault {
 			t.Errorf("default Attempts = %d, want %d", got, wantDefault)
 		}
 
-		s2, _, _ := openStore(t, e, sqlstore.Options{TxAttempts: 2})
+		s2, _, _ := openStore(t, e, postgres.Options{TxAttempts: 2})
 		calls := 0
 		err := s2.Tx(context.Background(), func(context.Context, ab2store.Tx) error {
 			calls++
@@ -316,7 +316,7 @@ func TestTxGivesUpAfterAttempts(t *testing.T) {
 
 func TestTxNonRetryableErrorPassesThrough(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		boom := errors.New("boom")
 		calls := 0
 		err := s.Tx(context.Background(), func(ctx context.Context, tx ab2store.Tx) error {
@@ -352,7 +352,7 @@ func TestTxRetriesAFailureConvertedInsideFn(t *testing.T) {
 		t.Fatalf("engine %q is not postgres", e.Name)
 	}
 	{
-		s, _, _ := openStore(t, e, sqlstore.Options{TxAttempts: 3})
+		s, _, _ := openStore(t, e, postgres.Options{TxAttempts: 3})
 		calls := 0
 		err := s.Tx(context.Background(), func(context.Context, ab2store.Tx) error {
 			calls++
@@ -393,7 +393,7 @@ func TestTxRetriesAFailureConvertedInsideFn(t *testing.T) {
 // store outage: unavailable (503), never internal (500), on both engines.
 func TestTxOutageConvertedInsideFnIsUnavailable(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		for name, cause := range map[string]error{
 			"net error":     &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connection refused")},
 			"conn done":     sql.ErrConnDone,

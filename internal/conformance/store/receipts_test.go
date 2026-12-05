@@ -9,7 +9,7 @@ import (
 
 	"github.com/ericfitz/agentmesh/internal/dbtest"
 	ab2store "github.com/ericfitz/agentmesh/internal/store"
-	"github.com/ericfitz/agentmesh/internal/store/sqlstore"
+	"github.com/ericfitz/agentmesh/internal/store/postgres"
 )
 
 func receiptPut(t *testing.T, s ab2store.Store, r ab2store.Receipt) {
@@ -28,7 +28,7 @@ func receiptGet(t *testing.T, s ab2store.Store, identity, key string, now int64)
 
 func TestReceiptRoundTrip(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		want := ab2store.Receipt{Identity: "pat", Key: "k1", Fingerprint: "fp1", Result: []byte(`{"seq":7}`), ExpiresAt: fixedNow + 1000}
 		receiptPut(t, s, want)
 		got, ok := receiptGet(t, s, "pat", "k1", fixedNow)
@@ -54,7 +54,7 @@ func TestReceiptRoundTrip(t *testing.T) {
 
 func TestReceiptReplace(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		receiptPut(t, s, ab2store.Receipt{Identity: "pat", Key: "k", Fingerprint: "old", Result: []byte("1"), ExpiresAt: fixedNow + 10})
 		receiptPut(t, s, ab2store.Receipt{Identity: "pat", Key: "k", Fingerprint: "new", Result: []byte("2"), ExpiresAt: fixedNow + 20})
 		got, ok := receiptGet(t, s, "pat", "k", fixedNow)
@@ -66,7 +66,7 @@ func TestReceiptReplace(t *testing.T) {
 
 func TestReceiptDeleteExpired(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		for i, exp := range []int64{fixedNow - 2, fixedNow, fixedNow + 5} {
 			receiptPut(t, s, ab2store.Receipt{Identity: "pat", Key: string(rune('a' + i)), Fingerprint: "f", Result: []byte("r"), ExpiresAt: exp})
 		}
@@ -94,7 +94,7 @@ func TestReceiptDeleteExpired(t *testing.T) {
 // such bytes while Postgres failed with a raw SQLSTATE 22021).
 func TestReceiptRejectsInvalid(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		ok := ab2store.Receipt{Identity: "pat", Key: "k", Fingerprint: "f", Result: []byte(`{"seq":1}`), ExpiresAt: fixedNow + 10}
 		for name, mutate := range map[string]func(*ab2store.Receipt){
 			"empty identity":        func(r *ab2store.Receipt) { r.Identity = "" },
@@ -147,7 +147,7 @@ func TestReceiptRejectsInvalid(t *testing.T) {
 // 32766 variables and its expression depth of 1000.
 func TestReceiptDeleteExpiredBeyondBindLimit(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		const n = 17000 // 34000 variables in one statement
 		mustTx(t, s, func(ctx context.Context, tx ab2store.Tx) error {
 			for i := range n {
@@ -188,7 +188,7 @@ func TestReceiptDeleteExpiredBeyondBindLimit(t *testing.T) {
 func TestReceiptRejectsWritesInRead(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
 		ctx := context.Background()
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		receiptPut(t, s, ab2store.Receipt{Identity: "pat", Key: "old", Fingerprint: "f", Result: []byte("1"), ExpiresAt: fixedNow - 1})
 		for name, write := range map[string]func(context.Context, ab2store.Tx) error{
 			"PutReceipt": func(ctx context.Context, tx ab2store.Tx) error {
@@ -223,7 +223,7 @@ func TestReceiptRejectsWritesInRead(t *testing.T) {
 // to return 0 without error) and deletes nothing.
 func TestReceiptDeleteExpiredRejectsBadLimit(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		receiptPut(t, s, ab2store.Receipt{Identity: "pat", Key: "old", Fingerprint: "f", Result: []byte("1"), ExpiresAt: fixedNow - 1})
 		for _, limit := range []int{0, -1} {
 			err := s.Tx(context.Background(), func(ctx context.Context, tx ab2store.Tx) error {
@@ -251,7 +251,7 @@ func TestReceiptDeleteExpiredRejectsBadLimit(t *testing.T) {
 // answered not found.
 func TestReceiptLookupOfNonUTF8(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		receiptPut(t, s, ab2store.Receipt{Identity: "pat", Key: "k", Fingerprint: "f", Result: []byte(`{}`), ExpiresAt: fixedNow + 10})
 		for _, ik := range [][2]string{{"pat\xff", "k"}, {"pat", "k\xff"}, {"pat\x00", "k"}, {"pat", "k\x00"}} {
 			err := s.Read(context.Background(), func(ctx context.Context, tx ab2store.Tx) error {

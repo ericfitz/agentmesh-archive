@@ -9,7 +9,7 @@ import (
 
 	"github.com/ericfitz/agentmesh/internal/dbtest"
 	ab2store "github.com/ericfitz/agentmesh/internal/store"
-	"github.com/ericfitz/agentmesh/internal/store/sqlstore"
+	"github.com/ericfitz/agentmesh/internal/store/postgres"
 )
 
 func mustUsage(t *testing.T, s ab2store.Store) ab2store.Usage {
@@ -34,7 +34,7 @@ func appendKiB(t *testing.T, s ab2store.Store, n int) []int64 {
 
 func TestUsageGrowsWithData(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, rawDSN := openStore(t, e, sqlstore.Options{})
+		s, _, rawDSN := openStore(t, e, postgres.Options{})
 		before := mustUsage(t, s)
 		appendKiB(t, s, 200)
 		after := mustUsage(t, s)
@@ -52,8 +52,8 @@ func TestUsageGrowsWithData(t *testing.T) {
 			// appendKiB creates: Bytes is the raw sum(size_bytes) over every
 			// measured table, and the messages alone account for their share.
 			db := rawDB(t, e, rawDSN)
-			parts := make([]string, 0, len(sqlstore.MeasuredTables))
-			for _, tbl := range sqlstore.MeasuredTables {
+			parts := make([]string, 0, len(postgres.MeasuredTables))
+			for _, tbl := range postgres.MeasuredTables {
 				parts = append(parts, "(SELECT coalesce(sum(size_bytes), 0) FROM "+tbl+")")
 			}
 			if want := scalar[int64](t, db, "SELECT ("+strings.Join(parts, " + ")+")::bigint"); after.Bytes != want {
@@ -69,7 +69,7 @@ func TestUsageGrowsWithData(t *testing.T) {
 
 func TestUsageIgnoresBloat(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, rawDSN := openStore(t, e, sqlstore.Options{})
+		s, _, rawDSN := openStore(t, e, postgres.Options{})
 		var db *sql.DB
 		if e.Name == "postgres" {
 			db = rawDB(t, e, rawDSN)
@@ -120,7 +120,7 @@ func TestUsageIgnoresBloat(t *testing.T) {
 // planner's choice depends on the visibility map) and is not part of verify.
 func BenchmarkUsageLogical(b *testing.B) {
 	e := dbtest.Engine{Name: "postgres", Driver: "pgx"}
-	s, _, rawDSN := openStore(b, e, sqlstore.Options{})
+	s, _, rawDSN := openStore(b, e, postgres.Options{})
 	db := rawDB(b, e, rawDSN)
 	if _, err := db.Exec("INSERT INTO channels (name, kind, creator, created_seq, created_at) VALUES ('bulk', 'ordinary', '', 0, 0)"); err != nil {
 		b.Fatalf("channel: %v", err)
@@ -159,7 +159,7 @@ func BenchmarkUsageLogical(b *testing.B) {
 
 func TestReclaimRunsOutsideTransactions(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		seqs := appendKiB(t, s, 200)
 		peak := mustUsage(t, s)
 		mustTx(t, s, func(ctx context.Context, tx ab2store.Tx) error { return tx.DeleteMessages(ctx, seqs) })

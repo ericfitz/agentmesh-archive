@@ -11,7 +11,7 @@ import (
 
 	"github.com/ericfitz/agentmesh/internal/dbtest"
 	ab2store "github.com/ericfitz/agentmesh/internal/store"
-	"github.com/ericfitz/agentmesh/internal/store/sqlstore"
+	"github.com/ericfitz/agentmesh/internal/store/postgres"
 )
 
 // randomJTI is n bytes of random base64: incompressible, so Postgres stores
@@ -50,7 +50,7 @@ func deleteJTIBefore(t *testing.T, s ab2store.Store, now int64) int {
 
 func TestReplayPutAndConflict(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		if err := putJTI(s, "a", 1000); err != nil {
 			t.Fatalf("first put: %v", err)
 		}
@@ -103,8 +103,8 @@ func TestReplayPutAndConflict(t *testing.T) {
 // one commit.
 func TestReplayPutConcurrent(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s1, reopen, rawDSN := openStore(t, e, sqlstore.Options{})
-		s2, err := reopen(sqlstore.Options{})
+		s1, reopen, rawDSN := openStore(t, e, postgres.Options{})
+		s2, err := reopen(postgres.Options{})
 		if err != nil {
 			t.Fatalf("second handle: %v", err)
 		}
@@ -152,7 +152,7 @@ func TestReplayPutConcurrent(t *testing.T) {
 
 func TestReplayExpiry(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		for jti, exp := range map[string]int64{"x100": 100, "x200": 200, "x300": 300} {
 			if err := putJTI(s, jti, exp); err != nil {
 				t.Fatal(err)
@@ -183,7 +183,7 @@ func TestReplayExpiry(t *testing.T) {
 // consume another's jti, while the same pair twice is a replay.
 func TestReplayPerIdentity(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		if err := putJTIFor(s, "a", "same", 1000); err != nil {
 			t.Fatalf("a: %v", err)
 		}

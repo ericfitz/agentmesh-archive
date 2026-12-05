@@ -8,7 +8,7 @@ import (
 
 	"github.com/ericfitz/agentmesh/internal/dbtest"
 	ab2store "github.com/ericfitz/agentmesh/internal/store"
-	"github.com/ericfitz/agentmesh/internal/store/sqlstore"
+	"github.com/ericfitz/agentmesh/internal/store/postgres"
 )
 
 // memorySet marks seq as revision rev of memory id.
@@ -32,7 +32,7 @@ func memoryRevSeqs(t *testing.T, s ab2store.Store, id int64) []int64 {
 
 func TestMemoryRevisionsAndLive(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		ch := mustChannel(t, s, "mem", ab2store.KindMemory, "", nil)
 		s1 := mustAppend(t, s, ab2store.NewMessage{ChannelID: ch.ID, Sender: "pat", Content: "v1", Tags: []string{"a"}})
 		memorySet(t, s, s1, s1, 1)
@@ -75,7 +75,7 @@ func TestMemoryRevisionsAndLive(t *testing.T) {
 
 func TestMemorySetMemoryUnknownSeq(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		err := s.Tx(context.Background(), func(ctx context.Context, tx ab2store.Tx) error {
 			return tx.SetMemory(ctx, 99, 99, 1)
 		})
@@ -113,7 +113,7 @@ func memoryThree(t *testing.T, s ab2store.Store) (ch ab2store.Channel, ids [3]in
 
 func TestMemoryAccess(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		_, ids := memoryThree(t, s)
 		mustTx(t, s, func(ctx context.Context, tx ab2store.Tx) error {
 			if err := tx.TouchMemoryAccess(ctx, []int64{ids[0], ids[1]}, 100); err != nil {
@@ -150,7 +150,7 @@ func TestMemoryAccess(t *testing.T) {
 
 func TestMemoryExpiredIgnoresTombstoned(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		ch, ids := memoryThree(t, s)
 		mustTx(t, s, func(ctx context.Context, tx ab2store.Tx) error {
 			return tx.TouchMemoryAccess(ctx, ids[:], 100)
@@ -177,7 +177,7 @@ func TestMemoryExpiredIgnoresTombstoned(t *testing.T) {
 // list's memories.
 func TestMemoryExpiredSkipsTasks(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		tl := mustChannel(t, s, "tl", ab2store.KindTasks, "", nil)
 		mc := mustChannel(t, s, "mc", ab2store.KindMemory, "", nil)
 		task := mustAppend(t, s, ab2store.NewMessage{ChannelID: tl.ID, Sender: "pat", Content: "task"})
@@ -199,7 +199,7 @@ func TestMemoryExpiredSkipsTasks(t *testing.T) {
 func TestMemoryWritesRefusedInRead(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
 		ctx := context.Background()
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		ch, ids := memoryThree(t, s)
 		plain := mustAppend(t, s, ab2store.NewMessage{ChannelID: ch.ID, Sender: "pat", Content: "plain"})
 		mustTx(t, s, func(ctx context.Context, tx ab2store.Tx) error {

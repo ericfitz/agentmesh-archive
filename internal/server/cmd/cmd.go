@@ -236,7 +236,7 @@ func run(ctx context.Context, args []string, environ []string, stdout, stderr io
 	notifier, closeNotifier := storeNotifier(ctx, cfg, logger)
 	defer closeNotifier()
 
-	const engine = "postgres"
+	engine := string(st.Engine())
 	err = serve(ctx, Config{
 		Listen:       cfg.Listen,
 		Listener:     ln,

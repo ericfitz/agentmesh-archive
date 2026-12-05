@@ -131,8 +131,8 @@ func (s Service) Jobs() []Job {
 //
 // State: every job is idempotent, so a second tick finds nothing; two
 // overlapping ticks are serialized by the lock; a tick killed mid-job leaves
-// committed chunks and a lock that is released
-// when the session ends (Postgres), after which the next tick continues from
+// committed chunks and a lock that Postgres
+// releases when the session ends, after which the next tick continues from
 // wherever the queries find work.
 func (s Service) Tick(ctx context.Context) (ran bool, report []JobResult) {
 	now := s.NowMs()

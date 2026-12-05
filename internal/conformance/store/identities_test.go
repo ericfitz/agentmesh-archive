@@ -9,7 +9,7 @@ import (
 
 	"github.com/ericfitz/agentmesh/internal/dbtest"
 	ab2store "github.com/ericfitz/agentmesh/internal/store"
-	"github.com/ericfitz/agentmesh/internal/store/sqlstore"
+	"github.com/ericfitz/agentmesh/internal/store/postgres"
 )
 
 func identityNames(ids []ab2store.Identity) []string {
@@ -22,7 +22,7 @@ func identityNames(ids []ab2store.Identity) []string {
 
 func TestIdentityCreateGetList(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		mustIdentity(t, s, "pat")
 		mustIdentity(t, s, "kim")
 		mustRead(t, s, func(ctx context.Context, tx ab2store.Tx) error {
@@ -52,7 +52,7 @@ func TestIdentityCreateGetList(t *testing.T) {
 
 func TestIdentityRejects(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		mustIdentity(t, s, "pat")
 		create := func(name string) error {
 			return s.Tx(context.Background(), func(ctx context.Context, tx ab2store.Tx) error {
@@ -83,7 +83,7 @@ func TestIdentityRejects(t *testing.T) {
 // Decision (Eric, 2026-10-21): Gate 0 item 1
 func TestIdentityRejectsReservedNames(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		for _, name := range []string{ab2store.Everyone, ab2store.Admins} {
 			err := s.Tx(context.Background(), func(ctx context.Context, tx ab2store.Tx) error {
 				return tx.CreateIdentity(ctx, name, fixedNow)
@@ -97,7 +97,7 @@ func TestIdentityRejectsReservedNames(t *testing.T) {
 
 func TestIdentitySetAdmin(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		mustIdentity(t, s, "pat")
 		admin := func() bool {
 			var a bool
@@ -125,7 +125,7 @@ func TestIdentitySetAdmin(t *testing.T) {
 
 func TestIdentityAdvanceTagAckedMark(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		mustIdentity(t, s, "pat")
 		for _, step := range []struct{ seq, want int64 }{{10, 10}, {5, 10}, {12, 12}} {
 			mustTx(t, s, func(ctx context.Context, tx ab2store.Tx) error {
@@ -150,7 +150,7 @@ func TestIdentityAdvanceTagAckedMark(t *testing.T) {
 
 func TestIdentityPublicKeys(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		mustIdentity(t, s, "pat")
 		mustIdentity(t, s, "kim")
 		put := func(k ab2store.PublicKey) error {
@@ -255,7 +255,7 @@ var (
 
 func TestIdentityListIsByteOrder(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		for _, n := range byteOrderNames {
 			mustIdentity(t, s, n)
 		}
@@ -275,7 +275,7 @@ func TestIdentityListIsByteOrder(t *testing.T) {
 
 func TestIdentityPublicKeysAreByteOrdered(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		mustIdentity(t, s, "pat")
 		for _, kid := range byteOrderNames {
 			k := ab2store.PublicKey{Identity: "pat", KID: kid, Algorithm: "EdDSA", Key: []byte{1}, CreatedAt: fixedNow}
@@ -304,7 +304,7 @@ func TestIdentityPublicKeysAreByteOrdered(t *testing.T) {
 // AdvanceTagAckedMark, PutPublicKey) return ErrNotFound instead.
 func TestIdentityKeysOfUnknownIdentity(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		mustRead(t, s, func(ctx context.Context, tx ab2store.Tx) error {
 			keys, err := tx.PublicKeys(ctx, "ghost")
 			if err != nil || len(keys) != 0 {
@@ -328,7 +328,7 @@ func TestIdentityKeysOfUnknownIdentity(t *testing.T) {
 func TestIdentityRejectsWritesInRead(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
 		ctx := context.Background()
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		mustIdentity(t, s, "pat")
 		mustTx(t, s, func(ctx context.Context, tx ab2store.Tx) error {
 			return tx.PutPublicKey(ctx, ab2store.PublicKey{Identity: "pat", KID: "a", Algorithm: "EdDSA", Key: []byte{1}, CreatedAt: fixedNow})
@@ -377,7 +377,7 @@ func TestIdentityRejectsWritesInRead(t *testing.T) {
 func TestIdentityLookupsOfNonUTF8Name(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
 		ctx := context.Background()
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		// "p\x00" is valid UTF-8, but Postgres refuses NUL in TEXT the same way.
 		for _, bad := range []string{"p\xff", "p\x00"} {
 			if err := s.Read(ctx, func(ctx context.Context, tx ab2store.Tx) error {

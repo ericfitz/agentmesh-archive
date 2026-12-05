@@ -9,7 +9,7 @@ import (
 
 	"github.com/ericfitz/agentmesh/internal/dbtest"
 	ab2store "github.com/ericfitz/agentmesh/internal/store"
-	"github.com/ericfitz/agentmesh/internal/store/sqlstore"
+	"github.com/ericfitz/agentmesh/internal/store/postgres"
 )
 
 func enrollTok(id, hash string, createdAt int64) ab2store.EnrollmentToken {
@@ -23,7 +23,7 @@ func putEnrollment(t *testing.T, s ab2store.Store, e ab2store.EnrollmentToken) {
 
 func TestEnrollmentPutListGet(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		a := enrollTok("bbbbbbbbbbbbbbbb", "hash-a", 20)
 		b := enrollTok("aaaaaaaaaaaaaaaa", "hash-b", 20)
 		b.Identity = "pat"
@@ -62,7 +62,7 @@ func TestEnrollmentPutListGet(t *testing.T) {
 
 func TestEnrollmentRejects(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		putEnrollment(t, s, enrollTok("0123456789abcdef", "h1", 1))
 		mod := func(f func(*ab2store.EnrollmentToken)) ab2store.EnrollmentToken {
 			tok := enrollTok("fedcba9876543210", "h2", 1)
@@ -106,7 +106,7 @@ func TestEnrollmentRejects(t *testing.T) {
 
 func TestEnrollmentConsume(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		two := enrollTok("2222222222222222", "h-two", 1)
 		two.UsesLeft = 2
 		putEnrollment(t, s, two)
@@ -152,7 +152,7 @@ func TestEnrollmentConsume(t *testing.T) {
 
 func TestEnrollmentDelete(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		tok := enrollTok("4444444444444444", "h4", 1)
 		putEnrollment(t, s, tok)
 		del := func() error {
@@ -177,7 +177,7 @@ func TestEnrollmentDelete(t *testing.T) {
 
 func TestEnrollmentConsumeConcurrent(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		tok := enrollTok("5555555555555555", "h5", 1)
 		putEnrollment(t, s, tok)
 		const n = 8

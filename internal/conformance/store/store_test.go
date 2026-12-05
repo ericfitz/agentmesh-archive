@@ -7,7 +7,7 @@ import (
 
 	"github.com/ericfitz/agentmesh/internal/dbtest"
 	ab2store "github.com/ericfitz/agentmesh/internal/store"
-	"github.com/ericfitz/agentmesh/internal/store/sqlstore"
+	"github.com/ericfitz/agentmesh/internal/store/postgres"
 )
 
 func TestScaffold(t *testing.T) {
@@ -26,7 +26,7 @@ func TestScaffold(t *testing.T) {
 // here on both engines.
 func TestStoreImplementsEveryAggregate(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		mustAppendTx(t, s, func(ctx context.Context, tx ab2store.Tx) error {
 			checks := []struct {
 				name string

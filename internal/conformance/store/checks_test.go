@@ -6,7 +6,7 @@ import (
 
 	"github.com/ericfitz/agentmesh/internal/dbtest"
 	ab2store "github.com/ericfitz/agentmesh/internal/store"
-	"github.com/ericfitz/agentmesh/internal/store/sqlstore"
+	"github.com/ericfitz/agentmesh/internal/store/postgres"
 )
 
 // TestCheckConstraintsRefuseUnknownValues inserts raw rows, bypassing the
@@ -15,7 +15,7 @@ import (
 // first, so a refusal can only come from its CHECK.
 func TestCheckConstraintsRefuseUnknownValues(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, rawDSN := openStore(t, e, sqlstore.Options{})
+		s, _, rawDSN := openStore(t, e, postgres.Options{})
 		mustIdentity(t, s, "pat")
 		ch := mustChannel(t, s, "chk", ab2store.KindOrdinary, "pat", nil)
 		db := rawDB(t, e, rawDSN)

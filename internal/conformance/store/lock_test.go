@@ -8,7 +8,7 @@ import (
 
 	"github.com/ericfitz/agentmesh/internal/dbtest"
 	ab2store "github.com/ericfitz/agentmesh/internal/store"
-	"github.com/ericfitz/agentmesh/internal/store/sqlstore"
+	"github.com/ericfitz/agentmesh/internal/store/postgres"
 )
 
 func mustTryLock(t *testing.T, s ab2store.Store, name, owner string, now, until int64, want bool) {
@@ -32,8 +32,8 @@ func mustUnlock(t *testing.T, s ab2store.Store, name, owner string) {
 // twoHandles opens two Stores over one database: two processes.
 func twoHandles(t *testing.T, e dbtest.Engine) (s1, s2 ab2store.Store, rawDSN func() string) {
 	t.Helper()
-	s1, reopen, rawDSN := openStore(t, e, sqlstore.Options{})
-	s2, err := reopen(sqlstore.Options{})
+	s1, reopen, rawDSN := openStore(t, e, postgres.Options{})
+	s2, err := reopen(postgres.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +62,7 @@ func TestLockHasNoClockExpiry(t *testing.T) {
 
 func TestLockOtherNames(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		mustTryLock(t, s, "embeddings", "a", 100, 200, true) // a name the schema never seeded
 		mustUnlock(t, s, "nobody-holds-this", "a")
 		for _, c := range []struct{ name, owner string }{
@@ -125,7 +125,7 @@ func TestLockUnlockFromNonHoldingHandleIsNoop(t *testing.T) {
 
 func TestLockSameHandleTwoOwners(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, rawDSN := openStore(t, e, sqlstore.Options{})
+		s, _, rawDSN := openStore(t, e, postgres.Options{})
 		mustTryLock(t, s, "maintenance", "a", 100, 1000, true)
 		mustTryLock(t, s, "maintenance", "b", 110, 1000, false)
 		db := rawDB(t, e, rawDSN)
@@ -198,7 +198,7 @@ func TestLockFailedCallsNeverLeakTheSession(t *testing.T) {
 // session, which ends the lock at once.
 func TestLockFailedUnlockDoesNotWedgeHandle(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		mustTryLock(t, s, "maintenance", "a", 100, 200, true)
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()

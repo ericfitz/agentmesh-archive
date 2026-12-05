@@ -7,7 +7,7 @@ import (
 
 	"github.com/ericfitz/agentmesh/internal/dbtest"
 	ab2store "github.com/ericfitz/agentmesh/internal/store"
-	"github.com/ericfitz/agentmesh/internal/store/sqlstore"
+	"github.com/ericfitz/agentmesh/internal/store/postgres"
 )
 
 func addRef(s ab2store.Store, r ab2store.Reference) (bool, error) {
@@ -40,7 +40,7 @@ func listRefs(t *testing.T, s ab2store.Store, l ab2store.RefList) []ab2store.Ref
 
 func TestReferencesAddRemoveList(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		grp := ab2store.Reference{List: ab2store.ListUsers, Kind: ab2store.RefGroup, Issuer: "corp", Value: "pai-users", CreatedAt: 5}
 		if did, err := addRef(s, grp); err != nil || !did {
 			t.Fatalf("add = %v, %v; want true", did, err)
@@ -72,7 +72,7 @@ func TestReferencesAddRemoveList(t *testing.T) {
 
 func TestReferencesOrder(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		in := []ab2store.Reference{
 			{List: ab2store.ListUsers, Kind: ab2store.RefSubject, Issuer: "b", Value: "z"},
 			{List: ab2store.ListUsers, Kind: ab2store.RefGroup, Issuer: "b", Value: "B"},
@@ -102,7 +102,7 @@ func TestReferencesOrder(t *testing.T) {
 
 func TestReferencesReject(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		bad := map[string]ab2store.Reference{
 			"list owners":          {List: "owners", Kind: ab2store.RefEmail, Issuer: "i", Value: "x"},
 			"empty list":           {Kind: ab2store.RefEmail, Issuer: "i", Value: "x"},

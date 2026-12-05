@@ -14,12 +14,12 @@ import (
 
 	"github.com/ericfitz/agentmesh/internal/dbtest"
 	ab2store "github.com/ericfitz/agentmesh/internal/store"
-	"github.com/ericfitz/agentmesh/internal/store/sqlstore"
+	"github.com/ericfitz/agentmesh/internal/store/postgres"
 )
 
 // openStep is a migration step running sqlText, optionally failing after it.
-func openStep(version int, sqlText string, fail bool) sqlstore.Migration {
-	return sqlstore.Migration{Version: version, Up: func(ctx context.Context, tx *sqlx.Tx) error {
+func openStep(version int, sqlText string, fail bool) postgres.Migration {
+	return postgres.Migration{Version: version, Up: func(ctx context.Context, tx *sqlx.Tx) error {
 		if _, err := tx.ExecContext(ctx, sqlText); err != nil {
 			return err
 		}
@@ -35,7 +35,7 @@ const probeDDL = "CREATE TABLE probe (x INTEGER)"
 func TestOpenEmptyCreatesSchema(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
 		latest := len(migrationsFor(e))
-		s, reopen, rawDSN := openStore(t, e, sqlstore.Options{})
+		s, reopen, rawDSN := openStore(t, e, postgres.Options{})
 		if got := schemaVersion(t, s); got != latest {
 			t.Fatalf("SchemaVersion = %d, want %d", got, latest)
 		}
@@ -63,7 +63,7 @@ func TestOpenEmptyCreatesSchema(t *testing.T) {
 
 		// Second run: nothing changes, created_at stays.
 		_ = s.Close()
-		s2, err := reopen(sqlstore.Options{Now: func() int64 { return 9999 }})
+		s2, err := reopen(postgres.Options{Now: func() int64 { return 9999 }})
 		if err != nil {
 			t.Fatalf("second Open: %v", err)
 		}
@@ -86,7 +86,7 @@ func TestOpenRefusesNonEmptyWithoutSchemaMeta(t *testing.T) {
 		execAll(t, db, "CREATE TABLE stray (x INTEGER)")
 		before := count()
 
-		if _, err := reopen(sqlstore.Options{}); !errors.Is(err, ab2store.ErrNotAgentmesh) {
+		if _, err := reopen(postgres.Options{}); !errors.Is(err, ab2store.ErrNotAgentmesh) {
 			t.Fatalf("err = %v, want ErrNotAgentmesh", err)
 		}
 		if got := count(); got != before {
@@ -100,12 +100,12 @@ func TestOpenRefusesNonEmptyWithoutSchemaMeta(t *testing.T) {
 
 func TestOpenRefusesWrongApp(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, reopen, rawDSN := openStore(t, e, sqlstore.Options{})
+		s, reopen, rawDSN := openStore(t, e, postgres.Options{})
 		_ = s.Close()
 		db := rawDB(t, e, rawDSN)
 
 		execAll(t, db, "UPDATE schema_meta SET app = 'other'")
-		if _, err := reopen(sqlstore.Options{}); !errors.Is(err, ab2store.ErrNotAgentmesh) {
+		if _, err := reopen(postgres.Options{}); !errors.Is(err, ab2store.ErrNotAgentmesh) {
 			t.Fatalf("wrong app: err = %v, want ErrNotAgentmesh", err)
 		}
 	})
@@ -113,11 +113,11 @@ func TestOpenRefusesWrongApp(t *testing.T) {
 
 func TestOpenRefusesNewerVersion(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, reopen, rawDSN := openStore(t, e, sqlstore.Options{})
+		s, reopen, rawDSN := openStore(t, e, postgres.Options{})
 		_ = s.Close()
 		latest := len(migrationsFor(e))
 		execAll(t, rawDB(t, e, rawDSN), fmt.Sprintf("UPDATE schema_meta SET schema_version = %d", latest+1))
-		_, err := reopen(sqlstore.Options{})
+		_, err := reopen(postgres.Options{})
 		if !errors.Is(err, ab2store.ErrUpgradeNeeded) {
 			t.Fatalf("err = %v, want ErrUpgradeNeeded", err)
 		}
@@ -133,10 +133,10 @@ func TestOpenRefusesNewerVersion(t *testing.T) {
 // operator to recreate it, and left untouched.
 func TestOpenRefusesPreReleaseVersion6(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, reopen, rawDSN := openStore(t, e, sqlstore.Options{})
+		s, reopen, rawDSN := openStore(t, e, postgres.Options{})
 		_ = s.Close()
 		execAll(t, rawDB(t, e, rawDSN), "UPDATE schema_meta SET schema_version = 6")
-		_, err := reopen(sqlstore.Options{})
+		_, err := reopen(postgres.Options{})
 		if !errors.Is(err, ab2store.ErrUpgradeNeeded) {
 			t.Fatalf("err = %v, want ErrUpgradeNeeded", err)
 		}
@@ -153,12 +153,12 @@ func TestOpenRefusesPreReleaseVersion6(t *testing.T) {
 
 func TestOpenMigratesOlderVersion(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, reopen, rawDSN := openStore(t, e, sqlstore.Options{})
+		s, reopen, rawDSN := openStore(t, e, postgres.Options{})
 		_ = s.Close()
 		db := rawDB(t, e, rawDSN)
 
 		latest := len(migrationsFor(e))
-		opts := sqlstore.Options{Migrations: append(migrationsFor(e), openStep(latest+1, probeDDL, false))}
+		opts := postgres.Options{Migrations: append(migrationsFor(e), openStep(latest+1, probeDDL, false))}
 		s2, err := reopen(opts)
 		if err != nil {
 			t.Fatalf("Open with step %d: %v", latest+1, err)
@@ -187,11 +187,11 @@ func TestOpenFailedStepLeavesPreviousVersion(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
 		t.Run("step_past_latest", func(t *testing.T) {
 			latest := len(migrationsFor(e))
-			s, reopen, rawDSN := openStore(t, e, sqlstore.Options{})
+			s, reopen, rawDSN := openStore(t, e, postgres.Options{})
 			_ = s.Close()
 			db := rawDB(t, e, rawDSN)
 
-			failing := sqlstore.Options{Migrations: append(migrationsFor(e), openStep(latest+1, probeDDL, true))}
+			failing := postgres.Options{Migrations: append(migrationsFor(e), openStep(latest+1, probeDDL, true))}
 			if _, err := reopen(failing); err == nil {
 				t.Fatal("Open with a failing step succeeded")
 			}
@@ -201,7 +201,7 @@ func TestOpenFailedStepLeavesPreviousVersion(t *testing.T) {
 			if got := tableCount(t, e, db, "probe"); got != 0 {
 				t.Fatal("probe survived a rolled back step")
 			}
-			working := sqlstore.Options{Migrations: append(migrationsFor(e), openStep(latest+1, probeDDL, false))}
+			working := postgres.Options{Migrations: append(migrationsFor(e), openStep(latest+1, probeDDL, false))}
 			s2, err := reopen(working)
 			if err != nil {
 				t.Fatalf("retry Open: %v", err)
@@ -214,7 +214,7 @@ func TestOpenFailedStepLeavesPreviousVersion(t *testing.T) {
 			reopen, rawDSN := isolate(t, e)
 			db := rawDB(t, e, rawDSN)
 
-			failing := sqlstore.Options{Migrations: []sqlstore.Migration{openStep(1, probeDDL, true)}}
+			failing := postgres.Options{Migrations: []postgres.Migration{openStep(1, probeDDL, true)}}
 			if _, err := reopen(failing); err == nil {
 				t.Fatal("Open with a failing step 1 succeeded")
 			}
@@ -224,7 +224,7 @@ func TestOpenFailedStepLeavesPreviousVersion(t *testing.T) {
 			if got := tableCount(t, e, db, "probe"); got != 0 {
 				t.Fatal("probe survived a rolled back step")
 			}
-			s, err := reopen(sqlstore.Options{})
+			s, err := reopen(postgres.Options{})
 			if err != nil {
 				t.Fatalf("recovery Open: %v", err)
 			}
@@ -240,28 +240,28 @@ func TestOpenFailedStepLeavesPreviousVersion(t *testing.T) {
 
 func TestOpenRejectsInvalidMeta(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, reopen, rawDSN := openStore(t, e, sqlstore.Options{})
+		s, reopen, rawDSN := openStore(t, e, postgres.Options{})
 		_ = s.Close()
 		db := rawDB(t, e, rawDSN)
 
 		for _, bad := range []string{"sqlite", "mysql", ""} {
 			execAll(t, db, "UPDATE schema_meta SET engine = '"+bad+"'")
-			if _, err := reopen(sqlstore.Options{}); !errors.Is(err, ab2store.ErrSchemaInvalid) {
+			if _, err := reopen(postgres.Options{}); !errors.Is(err, ab2store.ErrSchemaInvalid) {
 				t.Fatalf("engine %q: err = %v, want ErrSchemaInvalid", bad, err)
 			}
 		}
 		latest := len(migrationsFor(e))
 		execAll(t, db, "UPDATE schema_meta SET engine = '"+e.Name+"', schema_version = -1")
-		if _, err := reopen(sqlstore.Options{}); !errors.Is(err, ab2store.ErrSchemaInvalid) {
+		if _, err := reopen(postgres.Options{}); !errors.Is(err, ab2store.ErrSchemaInvalid) {
 			t.Fatalf("version -1: err = %v, want ErrSchemaInvalid", err)
 		}
 		execAll(t, db, fmt.Sprintf("UPDATE schema_meta SET schema_version = %d", latest))
-		gap := sqlstore.Options{Migrations: append(migrationsFor(e), openStep(latest+2, "SELECT 1", false))}
+		gap := postgres.Options{Migrations: append(migrationsFor(e), openStep(latest+2, "SELECT 1", false))}
 		if _, err := reopen(gap); !errors.Is(err, ab2store.ErrSchemaInvalid) {
 			t.Fatalf("gap in set: err = %v, want ErrSchemaInvalid", err)
 		}
 		// The rejected opens changed nothing: the plain set still opens it.
-		if _, err := reopen(sqlstore.Options{}); err != nil {
+		if _, err := reopen(postgres.Options{}); err != nil {
 			t.Fatalf("restored meta did not open: %v", err)
 		}
 	})
@@ -281,7 +281,7 @@ func TestOpenConcurrentEmpty(t *testing.T) {
 			go func() {
 				defer wg.Done()
 				<-start
-				_, errs[i] = reopen(sqlstore.Options{})
+				_, errs[i] = reopen(postgres.Options{})
 			}()
 		}
 		close(start)
@@ -309,13 +309,13 @@ func TestRealStepFailureRollsBack(t *testing.T) {
 		reopen, rawDSN := isolate(t, e)
 		db := rawDB(t, e, rawDSN)
 		real := migrationsFor(e)[0]
-		failing := sqlstore.Migration{Version: 1, Up: func(ctx context.Context, tx *sqlx.Tx) error {
+		failing := postgres.Migration{Version: 1, Up: func(ctx context.Context, tx *sqlx.Tx) error {
 			if err := real.Up(ctx, tx); err != nil {
 				return err
 			}
 			return errors.New("fail after the real step")
 		}}
-		if _, err := reopen(sqlstore.Options{Migrations: []sqlstore.Migration{failing}}); err == nil {
+		if _, err := reopen(postgres.Options{Migrations: []postgres.Migration{failing}}); err == nil {
 			t.Fatal("Open with a failing real step succeeded")
 		}
 		if got := scalar[int](t, db, "SELECT schema_version FROM schema_meta"); got != 0 {
@@ -327,7 +327,7 @@ func TestRealStepFailureRollsBack(t *testing.T) {
 			}
 		}
 		for i := range 2 {
-			s, err := reopen(sqlstore.Options{})
+			s, err := reopen(postgres.Options{})
 			if err != nil {
 				t.Fatalf("reopen %d: %v", i, err)
 			}
@@ -351,13 +351,13 @@ func TestRealStepFailureRollsBack(t *testing.T) {
 // changes nothing, and a database with the full schema still opens.
 func TestOpenRefusesVersionOneMissingTables(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, reopen, rawDSN := openStore(t, e, sqlstore.Options{})
+		s, reopen, rawDSN := openStore(t, e, postgres.Options{})
 		_ = s.Close()
 		db := rawDB(t, e, rawDSN)
 
 		execAll(t, db, "DROP TABLE trust_material", "DROP TABLE agent_statuses")
 		for run := 1; run <= 2; run++ { // a refused open leaves the database as it was
-			_, err := reopen(sqlstore.Options{})
+			_, err := reopen(postgres.Options{})
 			if !errors.Is(err, ab2store.ErrUpgradeNeeded) {
 				t.Fatalf("run %d: err = %v, want ErrUpgradeNeeded", run, err)
 			}
@@ -381,13 +381,13 @@ func TestOpenRefusesVersionOneMissingTables(t *testing.T) {
 // ErrUpgradeNeeded naming the table and the column, and nothing changes.
 func TestOpenRefusesVersionOneMissingColumns(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, reopen, rawDSN := openStore(t, e, sqlstore.Options{})
+		s, reopen, rawDSN := openStore(t, e, postgres.Options{})
 		_ = s.Close()
 		db := rawDB(t, e, rawDSN)
 
 		execAll(t, db, "ALTER TABLE notices DROP COLUMN message", "ALTER TABLE scopes DROP COLUMN last_activity")
 		for run := 1; run <= 2; run++ {
-			_, err := reopen(sqlstore.Options{})
+			_, err := reopen(postgres.Options{})
 			if !errors.Is(err, ab2store.ErrUpgradeNeeded) {
 				t.Fatalf("run %d: err = %v, want ErrUpgradeNeeded", run, err)
 			}
@@ -408,7 +408,7 @@ func TestOpenRefusesVersionOneMissingColumns(t *testing.T) {
 // columns included), so a parser gap or an extra column in the file fails here.
 func TestMigrationColumnsMatchCatalog(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, rawDSN := openStore(t, e, sqlstore.Options{})
+		s, _, rawDSN := openStore(t, e, postgres.Options{})
 		_ = s.Close()
 		db := rawDB(t, e, rawDSN)
 		q := "SELECT name FROM pragma_table_xinfo('%s')"
@@ -450,10 +450,10 @@ func TestMigrationColumnsMatchCatalog(t *testing.T) {
 // not a refusal (the check is for missing columns only).
 func TestOpenAcceptsExtraColumn(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, reopen, rawDSN := openStore(t, e, sqlstore.Options{})
+		s, reopen, rawDSN := openStore(t, e, postgres.Options{})
 		_ = s.Close()
 		execAll(t, rawDB(t, e, rawDSN), "ALTER TABLE notices ADD COLUMN extra TEXT")
-		s2, err := reopen(sqlstore.Options{})
+		s2, err := reopen(postgres.Options{})
 		if err != nil {
 			t.Fatalf("reopen with an extra column: %v", err)
 		}
@@ -466,7 +466,7 @@ func TestOpenAcceptsExtraColumn(t *testing.T) {
 // open (so the table check in Open cannot refuse a database Open just made).
 func TestMigrationTablesCoverSchemaFile(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, rawDSN := openStore(t, e, sqlstore.Options{})
+		s, _, rawDSN := openStore(t, e, postgres.Options{})
 		_ = s.Close()
 		db := rawDB(t, e, rawDSN)
 		ms := migrationsFor(e)

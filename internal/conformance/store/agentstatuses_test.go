@@ -11,7 +11,7 @@ import (
 
 	"github.com/ericfitz/agentmesh/internal/dbtest"
 	ab2store "github.com/ericfitz/agentmesh/internal/store"
-	"github.com/ericfitz/agentmesh/internal/store/sqlstore"
+	"github.com/ericfitz/agentmesh/internal/store/postgres"
 )
 
 // Agent statuses (issue #10): the append-only per-identity history.
@@ -63,7 +63,7 @@ func prune(t *testing.T, s ab2store.Store, identity string, keep int) int {
 
 func TestAgentStatusAppendAndRead(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		for _, n := range []string{"pat", "kim", "alpha_1", "alpha-2"} {
 			mustIdentity(t, s, n)
 		}
@@ -115,7 +115,7 @@ func TestAgentStatusAppendAndRead(t *testing.T) {
 
 func TestAgentStatusHistoryLimit(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		mustIdentity(t, s, "pat")
 		for i := 0; i < 5; i++ {
 			appendStatus(t, s, statusRow("pat", i))
@@ -141,7 +141,7 @@ func TestAgentStatusHistoryLimit(t *testing.T) {
 
 func TestAgentStatusPrune(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		mustIdentity(t, s, "pat")
 		mustIdentity(t, s, "kim")
 		appendStatus(t, s, statusRow("kim", 0))
@@ -183,7 +183,7 @@ func TestAgentStatusPrune(t *testing.T) {
 
 func TestAgentStatusAppendRejects(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		mustIdentity(t, s, "pat")
 		appendErr := func(st ab2store.AgentStatus) error {
 			return s.Tx(context.Background(), func(ctx context.Context, tx ab2store.Tx) error {
@@ -233,7 +233,7 @@ func TestAgentStatusAppendRejects(t *testing.T) {
 
 func TestAgentStatusCascade(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, rawDSN := openStore(t, e, sqlstore.Options{})
+		s, _, rawDSN := openStore(t, e, postgres.Options{})
 		db := rawDB(t, e, rawDSN)
 		count := func() int { return scalar[int](t, db, "SELECT count(*) FROM agent_statuses") }
 
@@ -272,7 +272,7 @@ func TestAgentStatusCascade(t *testing.T) {
 
 func TestAgentStatusConcurrentAppends(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		mustIdentity(t, s, "pat")
 		var wg sync.WaitGroup
 		errs := make(chan error, 20)

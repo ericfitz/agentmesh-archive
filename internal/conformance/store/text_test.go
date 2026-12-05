@@ -10,7 +10,7 @@ import (
 	"github.com/ericfitz/agentmesh/internal/dbtest"
 	"github.com/ericfitz/agentmesh/internal/search"
 	ab2store "github.com/ericfitz/agentmesh/internal/store"
-	"github.com/ericfitz/agentmesh/internal/store/sqlstore"
+	"github.com/ericfitz/agentmesh/internal/store/postgres"
 )
 
 // Every caller-supplied string bound to a TEXT column passes names.TextRule
@@ -44,7 +44,7 @@ func wantIs(t *testing.T, what string, err, want error) {
 func TestMetaRejectsNUL(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
 		ctx := context.Background()
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		for _, bad := range badTexts {
 			for what, fn := range map[string]txFunc{
 				"TryLease(name)": func(ctx context.Context, tx ab2store.Tx) error {
@@ -85,7 +85,7 @@ func TestMetaRejectsNUL(t *testing.T) {
 func TestMessagesRejectsNUL(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
 		ctx := context.Background()
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		ch := mustChannel(t, s, "a", ab2store.KindOrdinary, "", nil)
 		good := mustAppend(t, s, ab2store.NewMessage{ChannelID: ch.ID, Sender: "p", Content: "hello", Tags: []string{"t"}})
 		for _, bad := range badTexts {
@@ -143,7 +143,7 @@ func TestMessagesRejectsNUL(t *testing.T) {
 func TestSessionsRejectsNUL(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
 		ctx := context.Background()
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		mustIdentity(t, s, "pat")
 		ch := mustChannel(t, s, "a", ab2store.KindOrdinary, "pat", nil)
 		want := sessionX("s1", "pat", "h1", 1, 1000)
@@ -216,7 +216,7 @@ func TestSessionsRejectsNUL(t *testing.T) {
 func TestSubscriptionsRejectsNUL(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
 		ctx := context.Background()
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		mustIdentity(t, s, "pat")
 		ch := mustChannel(t, s, "a", ab2store.KindOrdinary, "pat", nil)
 		for _, bad := range badTexts {
@@ -287,7 +287,7 @@ func TestSubscriptionsRejectsNUL(t *testing.T) {
 func TestChannelsRejectsNUL(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
 		ctx := context.Background()
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		mustIdentity(t, s, "pat")
 		mustChannel(t, s, "a", ab2store.KindOrdinary, "pat", nil)
 		for _, bad := range badTexts {
@@ -314,7 +314,7 @@ func TestChannelsRejectsNUL(t *testing.T) {
 func TestEmbeddingsRejectsNUL(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
 		ctx := context.Background()
-		s, _, rawDSN := openStore(t, e, sqlstore.Options{})
+		s, _, rawDSN := openStore(t, e, postgres.Options{})
 		ch := mustChannel(t, s, "a", ab2store.KindMemory, "", nil)
 		mem := embeddingMemory(t, s, ch.ID, 1)
 		for _, bad := range badTexts {

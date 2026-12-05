@@ -7,7 +7,7 @@ import (
 
 	"github.com/ericfitz/agentmesh/internal/dbtest"
 	ab2store "github.com/ericfitz/agentmesh/internal/store"
-	"github.com/ericfitz/agentmesh/internal/store/sqlstore"
+	"github.com/ericfitz/agentmesh/internal/store/postgres"
 )
 
 const humanEric = "eric@corp.example"
@@ -21,7 +21,7 @@ func mustHuman(t *testing.T, s ab2store.Store, email string) {
 
 func TestHumanCreateAndLookups(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		mustTx(t, s, func(ctx context.Context, tx ab2store.Tx) error {
 			return tx.CreateHuman(ctx, ab2store.HumanBinding{Identity: humanEric, ClaimType: ab2store.ClaimEmail, Value: humanEric}, 1000)
 		})
@@ -69,7 +69,7 @@ func TestHumanCreateAndLookups(t *testing.T) {
 
 func TestHumanRejects(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		mustHuman(t, s, humanEric)
 		mustIdentity(t, s, "pat")
 		create := func(b ab2store.HumanBinding) error {
@@ -132,7 +132,7 @@ func TestHumanRejects(t *testing.T) {
 
 func TestHumanReadOnly(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		mustHuman(t, s, humanEric)
 		mustIdentity(t, s, "pat")
 		for name, f := range map[string]func(context.Context, ab2store.Tx) error{
@@ -159,7 +159,7 @@ func TestHumanReadOnly(t *testing.T) {
 
 func TestHumanSubjectBinding(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		mustHuman(t, s, humanEric)
 		mustHuman(t, s, "kim@corp.example")
 		set := func(id, iss, sub string) error {
@@ -223,7 +223,7 @@ func TestHumanSubjectBinding(t *testing.T) {
 
 func TestMarkHuman(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		mustIdentity(t, s, "pat")
 		mustIdentity(t, s, "keyed")
 		mustTx(t, s, func(ctx context.Context, tx ab2store.Tx) error {
@@ -270,7 +270,7 @@ func TestValidIdentityKind(t *testing.T) {
 // keyed one), so the rule does not rest on every core caller.
 func TestPutPublicKeyRefusesHuman(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		mustHuman(t, s, humanEric)
 		mustIdentity(t, s, "pat")
 		put := func(name string) error {

@@ -9,7 +9,7 @@ import (
 
 	"github.com/ericfitz/agentmesh/internal/dbtest"
 	ab2store "github.com/ericfitz/agentmesh/internal/store"
-	"github.com/ericfitz/agentmesh/internal/store/sqlstore"
+	"github.com/ericfitz/agentmesh/internal/store/postgres"
 )
 
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }
@@ -36,7 +36,7 @@ func equalStrings(a, b []string) bool {
 
 func TestChannelCreate(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		mustIdentity(t, s, "pat")
 		ch := mustChannel(t, s, "work", ab2store.KindOrdinary, "pat", nil)
 		if ch.ID <= 0 {
@@ -97,7 +97,7 @@ func TestChannelCreate(t *testing.T) {
 
 func TestChannelCreateRejects(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		mustIdentity(t, s, "pat")
 		mustChannel(t, s, "taken", ab2store.KindOrdinary, "pat", nil)
 		create := func(c ab2store.ChannelCreate) error {
@@ -134,7 +134,7 @@ func TestChannelCreateRejects(t *testing.T) {
 
 func TestChannelRename(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		ch := mustChannel(t, s, "old", ab2store.KindOrdinary, "", nil)
 		mustChannel(t, s, "other", ab2store.KindOrdinary, "", nil)
 		rename := func(id int64, name string) error {
@@ -171,7 +171,7 @@ func TestChannelRename(t *testing.T) {
 
 func TestChannelDeleteRemovesACL(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, rawDSN := openStore(t, e, sqlstore.Options{})
+		s, _, rawDSN := openStore(t, e, postgres.Options{})
 		mustIdentity(t, s, "pat")
 		ch := mustChannel(t, s, "doomed", ab2store.KindOrdinary, "pat", nil)
 		keep := mustChannel(t, s, "keep", ab2store.KindOrdinary, "pat", nil)
@@ -199,7 +199,7 @@ func TestChannelDeleteRemovesACL(t *testing.T) {
 
 func TestChannelSetEvictedBefore(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		ch := mustChannel(t, s, "c", ab2store.KindOrdinary, "", nil)
 		set := func(seq int64) {
 			mustTx(t, s, func(ctx context.Context, tx ab2store.Tx) error { return tx.SetEvictedBefore(ctx, ch.ID, seq) })
@@ -231,7 +231,7 @@ func TestChannelSetEvictedBefore(t *testing.T) {
 
 func TestChannelCreateInsideReadIsReadOnly(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		err := s.Read(context.Background(), func(ctx context.Context, tx ab2store.Tx) error {
 			_, err := tx.CreateChannel(ctx, ab2store.ChannelCreate{Name: "ro", Kind: ab2store.KindOrdinary, CreatedAt: fixedNow})
 			return err
@@ -253,7 +253,7 @@ func TestChannelCreateInsideReadIsReadOnly(t *testing.T) {
 // Postgres's database collation disagree).
 func TestChannelListIsByteOrder(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		for _, n := range byteOrderNames {
 			mustChannel(t, s, n, ab2store.KindTasks, "", nil)
 		}

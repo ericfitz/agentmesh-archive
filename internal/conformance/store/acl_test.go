@@ -8,7 +8,7 @@ import (
 
 	"github.com/ericfitz/agentmesh/internal/dbtest"
 	ab2store "github.com/ericfitz/agentmesh/internal/store"
-	"github.com/ericfitz/agentmesh/internal/store/sqlstore"
+	"github.com/ericfitz/agentmesh/internal/store/postgres"
 )
 
 type perm = ab2store.Permissions
@@ -71,7 +71,7 @@ func wantStored(t *testing.T, s ab2store.Store, id int64, who string, want perm)
 
 func TestACLCreatorRecorded(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		mustIdentity(t, s, "pat")
 		ch := mustChannel(t, s, "c", ab2store.KindOrdinary, "pat", nil)
 		if ch.Creator != "pat" {
@@ -82,7 +82,7 @@ func TestACLCreatorRecorded(t *testing.T) {
 
 func TestACLDefaultRowsStoredWhenCreatedWithoutACL(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		mustIdentity(t, s, "pat")
 		want := []ab2store.ACLEntry{
 			{Identity: "everyone", Permissions: rwPerms},
@@ -98,7 +98,7 @@ func TestACLDefaultRowsStoredWhenCreatedWithoutACL(t *testing.T) {
 
 func TestACLEmptyListStoresNoRows(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		mustIdentity(t, s, "pat")
 		mustIdentity(t, s, "kim")
 		ch := mustChannel(t, s, "c", ab2store.KindOrdinary, "pat", []ab2store.ACLEntry{})
@@ -110,7 +110,7 @@ func TestACLEmptyListStoresNoRows(t *testing.T) {
 
 func TestACLDefaultRowsAbsentWhenCreatedWithOwn(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		mustIdentity(t, s, "pat")
 		mustIdentity(t, s, "kim")
 		own := []ab2store.ACLEntry{{Identity: "kim", Permissions: []ab2store.Permission{"read"}}}
@@ -122,7 +122,7 @@ func TestACLDefaultRowsAbsentWhenCreatedWithOwn(t *testing.T) {
 
 func TestACLDuplicateEntriesAreAdditive(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		mustIdentity(t, s, "kim")
 		acl := []ab2store.ACLEntry{
 			{Identity: "kim", Permissions: []ab2store.Permission{"read"}},
@@ -135,7 +135,7 @@ func TestACLDuplicateEntriesAreAdditive(t *testing.T) {
 
 func TestACLRejectsUnknownPermissionAndEmptyList(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		mustIdentity(t, s, "kim")
 		orig := []ab2store.ACLEntry{{Identity: "kim", Permissions: []ab2store.Permission{"read"}}}
 		ch := mustChannel(t, s, "c", ab2store.KindOrdinary, "", orig)
@@ -159,7 +159,7 @@ func TestACLRejectsUnknownPermissionAndEmptyList(t *testing.T) {
 
 func TestACLRejectsUnregisteredIdentity(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		ch := mustChannel(t, s, "c", ab2store.KindOrdinary, "", nil)
 		bad := []ab2store.ACLEntry{{Identity: "ghost", Permissions: []ab2store.Permission{"read"}}}
 		if err := setACL(s, ch.ID, bad); !errors.Is(err, ab2store.ErrInvalid) {
@@ -215,7 +215,7 @@ func TestACLRejectsUnregisteredIdentity(t *testing.T) {
 
 func TestACLRejectsNameWithSlash(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		err := s.Tx(context.Background(), func(ctx context.Context, tx ab2store.Tx) error {
 			_, err := tx.CreateChannel(ctx, ab2store.ChannelCreate{Name: "a/b", Kind: ab2store.KindOrdinary, CreatedAt: fixedNow})
 			return err
@@ -228,7 +228,7 @@ func TestACLRejectsNameWithSlash(t *testing.T) {
 
 func TestACLRejectsUnknownKind(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		err := s.Tx(context.Background(), func(ctx context.Context, tx ab2store.Tx) error {
 			_, err := tx.CreateChannel(ctx, ab2store.ChannelCreate{Name: "x", Kind: "dm", CreatedAt: fixedNow})
 			return err
@@ -241,7 +241,7 @@ func TestACLRejectsUnknownKind(t *testing.T) {
 
 func TestACLGeneralHasDefaultAndNoCreator(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		mustIdentity(t, s, "pat")
 		ch := mustChannel(t, s, "general", ab2store.KindOrdinary, "", ab2store.DefaultACL(""))
 		wantACL(t, aclOf(t, s, ch.ID), []ab2store.ACLEntry{
@@ -261,7 +261,7 @@ func TestACLDeleteChannelRemovesEntries(t *testing.T) {
 
 func TestACLRowsFor(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		mustIdentity(t, s, "pat")
 		mustIdentity(t, s, "kim")
 		rw := []ab2store.Permission{"read", "write"}

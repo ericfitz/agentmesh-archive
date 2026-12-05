@@ -10,7 +10,7 @@ import (
 
 	"github.com/ericfitz/agentmesh/internal/dbtest"
 	ab2store "github.com/ericfitz/agentmesh/internal/store"
-	"github.com/ericfitz/agentmesh/internal/store/sqlstore"
+	"github.com/ericfitz/agentmesh/internal/store/postgres"
 )
 
 // Scopes (Slack bridge spec 4): the registry, scope columns, retired names,
@@ -35,7 +35,7 @@ func txErr(s ab2store.Store, fn txFunc) error { return s.Tx(context.Background()
 
 func TestScopesCreateGetList(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		mustScope(t, s, "job2", 2000)
 		mustScope(t, s, "job1", 1000)
 		want := ab2store.Scope{Name: "job1", State: ab2store.ScopeOpen, Retire: "", CreatedAt: 1000, LastActivity: 1000}
@@ -59,7 +59,7 @@ func TestScopesCreateGetList(t *testing.T) {
 
 func TestScopesReject(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		for _, bad := range []string{"", "a/b", "a\x00b"} {
 			err := txErr(s, func(ctx context.Context, tx ab2store.Tx) error { return tx.CreateScope(ctx, bad, 1) })
 			if !errors.Is(err, ab2store.ErrInvalid) {
@@ -115,7 +115,7 @@ func TestScopesReject(t *testing.T) {
 
 func TestDeleteRetiredScopes(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		for _, n := range []string{"old", "new", "held", "open"} {
 			mustScope(t, s, n, 1)
 		}
@@ -161,7 +161,7 @@ func TestDeleteRetiredScopes(t *testing.T) {
 
 func TestScopedChannelAndIdentity(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		mustScope(t, s, "job1", 1)
 		mustTx(t, s, func(ctx context.Context, tx ab2store.Tx) error {
 			ch, err := tx.CreateChannel(ctx, ab2store.ChannelCreate{Name: "job1-work", Kind: ab2store.KindOrdinary, Scope: "job1", CreatedAt: 1})
@@ -210,7 +210,7 @@ func TestScopedChannelAndIdentity(t *testing.T) {
 
 func TestDeleteEnrollmentTokensFor(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		mustIdentity(t, s, "pat")
 		mustTx(t, s, func(ctx context.Context, tx ab2store.Tx) error {
 			for _, tok := range []ab2store.EnrollmentToken{
@@ -246,7 +246,7 @@ func TestDeleteEnrollmentTokensFor(t *testing.T) {
 
 func TestRetireIdentity(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, rawDSN := openStore(t, e, sqlstore.Options{})
+		s, _, rawDSN := openStore(t, e, postgres.Options{})
 		mustScope(t, s, "job1", 1)
 		mustTx(t, s, func(ctx context.Context, tx ab2store.Tx) error {
 			return tx.CreateScopedIdentity(ctx, "job1-coder", "job1", 2)
@@ -348,7 +348,7 @@ func TestRetireIdentity(t *testing.T) {
 
 func TestSlackBridgeReserved(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		mustAdmin(t, s, "adm")
 		mustRead(t, s, func(ctx context.Context, tx ab2store.Tx) error {
 			id, err := tx.Identity(ctx, ab2store.SlackBridge)
@@ -409,7 +409,7 @@ func TestSlackBridgeReserved(t *testing.T) {
 
 func TestAppendTouchesScopeActivity(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		mustIdentity(t, s, "pat")
 		mustScope(t, s, "job1", 1000)
 		mustScope(t, s, "other", 1000)
@@ -439,7 +439,7 @@ func TestAppendTouchesScopeActivity(t *testing.T) {
 // the bridge tables (a bridge whose channel went is cleaned by the runner).
 func TestResetDataKeepsBridgeTables(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, rawDSN := openStore(t, e, sqlstore.Options{})
+		s, _, rawDSN := openStore(t, e, postgres.Options{})
 		mustScope(t, s, "job1", 1)
 		db := rawDB(t, e, rawDSN)
 		execAll(t, db,
@@ -471,7 +471,7 @@ func withoutBridge(ids []ab2store.Identity) []ab2store.Identity {
 // bridges.state (a raw insert, bypassing the Store).
 func TestSchemaChecksRefuseUnknownStates(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		_, _, rawDSN := openStore(t, e, sqlstore.Options{})
+		_, _, rawDSN := openStore(t, e, postgres.Options{})
 		db := rawDB(t, e, rawDSN)
 		for name, q := range map[string]string{
 			"scopes.state":       "INSERT INTO scopes (name, state, created_at, last_activity) VALUES ('x', 'paused', 1, 1)",

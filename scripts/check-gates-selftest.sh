@@ -1008,7 +1008,7 @@ block_m7_deps_rule_fires() {
 	# code, so a slack-go import there trips the importer rule alone.
 	# Probes that trip two rules by design (a slackapi file importing slack-go
 	# is both an allowlist and an importer violation) are not used.
-	m7_probe "$label" internal/store/sqlstore/probe_m7.go "$m/internal/core/notify" "deps_violation=$m/internal/store/sqlstore imports $m/internal/core" store-no-core
+	m7_probe "$label" internal/store/postgres/probe_m7.go "$m/internal/core/notify" "deps_violation=$m/internal/store/postgres imports $m/internal/core" store-no-core
 	m7_probe "$label" internal/core/notify/probe_m7.go github.com/jackc/pgx/v5 "deps_violation=$m/internal/core/notify imports github.com/jackc/pgx" notify-leaf
 	m7_probe "$label" internal/core/notify/pgnotify/probe_m7.go "$m/internal/server/config" "deps_violation=$m/internal/core/notify/pgnotify imports $m/internal/server" pgnotify-no-server
 	m7_probe "$label" internal/slackapi/probe_m7.go "$m/internal/store" "deps_violation=$m/internal/slackapi imports $m/internal/store" slackapi-allowlist
@@ -1550,7 +1550,7 @@ block_tui_hint_mutation() {
 # channels.go Delete and stophook.go checks), one more and one fewer occurrence
 # in a listed function, a flag read outside a condition, ACL( on a receiver not
 # named tx, a three-argument ACL( call, a package-level initializer, and a flag
-# filter in the sqlstore SQL.
+# filter in the postgres store SQL.
 # sites_probe LABEL N FILE FROM TO WANT: replace the exact text FROM (exactly
 # once in FILE) with TO, or append TO when FROM is empty, then require FAIL and
 # WANT in the gate's log.
@@ -1611,14 +1611,14 @@ block_access_rule_sites_fires() {
 	sites_probe "$label" 7 "$c" '' \
 		'var probeInit = func(p access.Principal) bool { return p.Admin }' \
 		"$c <init:probeInit>: mentions Admin (1, none allowed)"
-	sites_probe "$label" 8 internal/store/sqlstore/acl.go \
+	sites_probe "$label" 8 internal/store/postgres/acl.go \
 		'FROM channel_acl WHERE channel_id = ? ORDER BY id' \
 		'FROM channel_acl WHERE channel_id = ? AND can_read = TRUE ORDER BY id' \
-		'internal/store/sqlstore/acl.go ACL: SQL filters on can_* (1, none allowed)'
-	sites_probe "$label" 9 internal/store/sqlstore/identities.go '' \
+		'internal/store/postgres/acl.go ACL: SQL filters on can_* (1, none allowed)'
+	sites_probe "$label" 9 internal/store/postgres/identities.go '' \
 		'const probeAdmins = "SELECT name FROM identities" +
 	" WHERE is_admin"' \
-		'internal/store/sqlstore/identities.go <init:probeAdmins>: SQL filters on is_admin (1, none allowed)'
+		'internal/store/postgres/identities.go <init:probeAdmins>: SQL filters on is_admin (1, none allowed)'
 	finish "$label"
 	revert
 }
@@ -2400,7 +2400,7 @@ block_trust_gates_fire() {
 	mutate_unit_block bundle-only-when-lower internal/core/trust.go \
 		'*client != b.TrustNumber {' '*client < b.TrustNumber {' \
 		./internal/conformance/bus/ '^TestRestore$/^postgres$/^bundle-after-restore$' TestRestore/postgres/bundle-after-restore
-	mutate_unit_block trust-number-counter internal/store/sqlstore/trust.go \
+	mutate_unit_block trust-number-counter internal/store/postgres/trust.go \
 		'next := max(now, stored+1)' 'next := stored + 1' \
 		./internal/conformance/store/ '^TestTrustNumber$/^postgres$' TestTrustNumber/postgres
 	mutate_unit_block ca-sign-name-unchecked internal/pki/rootca/rootca.go \
@@ -2483,7 +2483,7 @@ block_m11_deps_rule_fires() {
 	else
 		problem "$label" "clean tree: expected exit 0: $(tail -n 3 "$log" | tr '\n' ' ')"
 	fi
-	deps_probe "$label" internal/mcpcli/probe_m11.go "$m/internal/store/sqlstore" "deps_violation=$m/cmd/agentmesh-mcponly links $m/internal/store/sqlstore [rule full]" "$s"
+	deps_probe "$label" internal/mcpcli/probe_m11.go "$m/internal/store/postgres" "deps_violation=$m/cmd/agentmesh-mcponly links $m/internal/store/postgres [rule full]" "$s"
 	deps_probe "$label" internal/mcpcli/probe_m11.go "$m/internal/server" "deps_violation=$m/cmd/agentmesh-mcponly links $m/internal/server [rule full]" "$s"
 	deps_probe "$label" internal/mcpcli/probe_m11.go "$m/internal/core/rules" "deps_violation=$m/cmd/agentmesh-mcponly links $m/internal/core/rules [rule full]" "$s"
 	deps_probe "$label" internal/mcpcli/probe_m11.go github.com/jackc/pgx/v5/pgconn "deps_violation=$m/cmd/agentmesh-mcponly links github.com/jackc/pgx/v5/pgconn [rule full]" "$s"

@@ -10,7 +10,7 @@ import (
 
 	"github.com/ericfitz/agentmesh/internal/dbtest"
 	ab2store "github.com/ericfitz/agentmesh/internal/store"
-	"github.com/ericfitz/agentmesh/internal/store/sqlstore"
+	"github.com/ericfitz/agentmesh/internal/store/postgres"
 )
 
 var errSeal = errors.New("seal failed")
@@ -24,7 +24,7 @@ func sealTo(blob string, leaf int64, calls *[]int64) func(int64) (string, int64,
 
 func TestAppendSeal(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		ch := mustChannel(t, s, "a", ab2store.KindOrdinary, "", nil)
 		var calls []int64
 		seq := mustAppend(t, s, ab2store.NewMessage{ChannelID: ch.ID, Sender: "pat", SenderKind: ab2store.IdentityHuman, Content: "x",
@@ -67,7 +67,7 @@ func TestAppendSeal(t *testing.T) {
 
 func TestAppendWithoutSeal(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		ch := mustChannel(t, s, "a", ab2store.KindOrdinary, "", nil)
 		seq := mustAppend(t, s, ab2store.NewMessage{ChannelID: ch.ID, Sender: "pat", Content: "x"})
 		if m := messageGet(t, s, seq); m.Signed != "" || m.LeafID != nil {
@@ -78,7 +78,7 @@ func TestAppendWithoutSeal(t *testing.T) {
 
 func TestSealError(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		ch := mustChannel(t, s, "a", ab2store.KindOrdinary, "", nil)
 		var seen int64
 		err := s.Append(context.Background(), func(ctx context.Context, tx ab2store.Tx) error {
@@ -103,7 +103,7 @@ func TestSealError(t *testing.T) {
 
 func TestSealRollback(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		ch := mustChannel(t, s, "a", ab2store.KindOrdinary, "", nil)
 		var calls []int64
 		var seq int64
@@ -133,7 +133,7 @@ func TestSealRollback(t *testing.T) {
 
 func TestSealInvalid(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		ch := mustChannel(t, s, "a", ab2store.KindOrdinary, "", nil)
 		for name, c := range map[string]struct {
 			blob string
@@ -153,7 +153,7 @@ func TestSealInvalid(t *testing.T) {
 
 func TestSizeBytesCountsSigned(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		ch := mustChannel(t, s, "a", ab2store.KindOrdinary, "", nil)
 		var calls []int64
 		plain := mustAppend(t, s, ab2store.NewMessage{ChannelID: ch.ID, Sender: "pat", Content: "x"})
@@ -185,7 +185,7 @@ func TestSizeBytesCountsSigned(t *testing.T) {
 
 func TestCountSignedByLeaf(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		ch := mustChannel(t, s, "a", ab2store.KindOrdinary, "", nil)
 		var calls []int64
 		var seqs []int64
@@ -207,7 +207,7 @@ func TestCountSignedByLeaf(t *testing.T) {
 
 func TestExpiredLeafSkipsReferenced(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, rawDSN := openStore(t, e, sqlstore.Options{})
+		s, _, rawDSN := openStore(t, e, postgres.Options{})
 		ch := mustChannel(t, s, "a", ab2store.KindOrdinary, "", nil)
 		ids := putTrust(t, s, trustLeaf("a", "k1", fixedNow+1), trustLeaf("b", "k1", fixedNow+2))
 		var calls []int64
@@ -242,7 +242,7 @@ func TestExpiredLeafSkipsReferenced(t *testing.T) {
 
 func TestTrustCertificatesByID(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		ids := putTrust(t, s, trustIntermediate("a"), trustLeaf("b", "k1", fixedNow+5), trustLeaf("c", "k1", fixedNow+6))
 		mustRead(t, s, func(ctx context.Context, tx ab2store.Tx) error {
 			got, err := tx.TrustCertificatesByID(ctx, []int64{ids[2], ids[0], 9999})
@@ -268,7 +268,7 @@ func TestTrustCertificatesByID(t *testing.T) {
 // again: the next append gets the same one.
 func TestAppendAfterFailedSealReusesSeq(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		ch := mustChannel(t, s, "a", ab2store.KindOrdinary, "", nil)
 		var failed int64
 		err := s.Append(context.Background(), func(ctx context.Context, tx ab2store.Tx) error {

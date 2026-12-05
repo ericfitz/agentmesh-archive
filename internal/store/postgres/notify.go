@@ -60,15 +60,15 @@ func digits(s string) bool {
 // and dropped when it rolls back (Decision 52).
 const notifySQL = "SELECT pg_notify(" + channelExpr + ", $1)"
 
-// NotifyAppend queues the append hint inside the append transaction.
-func (dialect) NotifyAppend(ctx context.Context, tx *sqlx.Tx, channelID, seq int64) error {
+// notifyAppend queues the append hint inside the append transaction.
+func notifyAppend(ctx context.Context, tx *sqlx.Tx, channelID, seq int64) error {
 	_, err := tx.ExecContext(ctx, notifySQL, EncodePayload(channelID, seq))
 	return err
 }
 
-// NotifyControl queues the control hint (0, 0) that a watch registration
+// notifyControl queues the control hint (0, 0) that a watch registration
 // sends, so an armed watch on another replica re-checks the Store.
-func (dialect) NotifyControl(ctx context.Context, tx *sqlx.Tx) error {
+func notifyControl(ctx context.Context, tx *sqlx.Tx) error {
 	_, err := tx.ExecContext(ctx, notifySQL, EncodePayload(0, 0))
 	return err
 }

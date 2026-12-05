@@ -8,7 +8,7 @@ import (
 
 	"github.com/ericfitz/agentmesh/internal/dbtest"
 	ab2store "github.com/ericfitz/agentmesh/internal/store"
-	"github.com/ericfitz/agentmesh/internal/store/sqlstore"
+	"github.com/ericfitz/agentmesh/internal/store/postgres"
 )
 
 func tagSet(identity, key string, created int64, patterns ...string) ab2store.TagSubscription {
@@ -46,7 +46,7 @@ func tagMatches(t *testing.T, s ab2store.Store, identity string, after int64, ch
 
 func TestTagSubStoresPatternsWithRanges(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		mustIdentity(t, s, "kim")
 		want := tagSet("kim", "env*,team:a", 4, "env*", "team:a")
 		tagSubscribe(t, s, want)
@@ -75,7 +75,7 @@ func TestTagSubStoresPatternsWithRanges(t *testing.T) {
 
 func TestTagSubUnsubscribeCascades(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, rawDSN := openStore(t, e, sqlstore.Options{})
+		s, _, rawDSN := openStore(t, e, postgres.Options{})
 		mustIdentity(t, s, "kim")
 		tagSubscribe(t, s, tagSet("kim", "a", 0, "a"))
 		tagSubscribe(t, s, tagSet("kim", "b,c", 0, "b", "c"))
@@ -94,7 +94,7 @@ func TestTagSubUnsubscribeCascades(t *testing.T) {
 
 func TestTagSubMatchesAfter(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		mustIdentity(t, s, "kim")
 		chA := mustChannel(t, s, "a", ab2store.KindOrdinary, "", nil)
 		chB := mustChannel(t, s, "b", ab2store.KindOrdinary, "", nil)
@@ -150,7 +150,7 @@ func TestTagSubMatchesAfter(t *testing.T) {
 // sort differently under Postgres's database collation than by byte.
 func TestTagSubscriptionsAreByteOrdered(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		mustIdentity(t, s, "kim")
 		scrambled := []string{"a:b", "a0", "a*", "a-b"}
 		wantOrder := []string{"a*", "a-b", "a0", "a:b"}

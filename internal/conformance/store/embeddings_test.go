@@ -7,7 +7,7 @@ import (
 
 	"github.com/ericfitz/agentmesh/internal/dbtest"
 	ab2store "github.com/ericfitz/agentmesh/internal/store"
-	"github.com/ericfitz/agentmesh/internal/store/sqlstore"
+	"github.com/ericfitz/agentmesh/internal/store/postgres"
 )
 
 // embeddingMemory appends a memory revision with the given memory id.
@@ -24,7 +24,7 @@ func embeddingCount(t *testing.T, e dbtest.Engine, rawDSN func() string, tbl str
 
 func TestEmbeddingPutOnlyForLiveMemory(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, rawDSN := openStore(t, e, sqlstore.Options{})
+		s, _, rawDSN := openStore(t, e, postgres.Options{})
 		a := mustChannel(t, s, "a", ab2store.KindMemory, "", nil)
 		ordinary := mustAppend(t, s, ab2store.NewMessage{ChannelID: a.ID, Sender: "p", Content: "x"})
 		live := embeddingMemory(t, s, a.ID, 1)
@@ -61,7 +61,7 @@ func TestEmbeddingPutOnlyForLiveMemory(t *testing.T) {
 
 func TestEmbeddingUnembeddedMemories(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		a := mustChannel(t, s, "a", ab2store.KindOrdinary, "", nil)
 		tasks := mustChannel(t, s, "jobs", ab2store.KindTasks, "", nil)
 		plain := embeddingMemory(t, s, a.ID, 1)
@@ -97,7 +97,7 @@ func TestEmbeddingUnembeddedMemories(t *testing.T) {
 
 func TestEmbeddingDeleteStaleModel(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, rawDSN := openStore(t, e, sqlstore.Options{})
+		s, _, rawDSN := openStore(t, e, postgres.Options{})
 		a := mustChannel(t, s, "a", ab2store.KindMemory, "", nil)
 		one := embeddingMemory(t, s, a.ID, 1)
 		two := embeddingMemory(t, s, a.ID, 2)
@@ -123,7 +123,7 @@ func TestEmbeddingDeleteStaleModel(t *testing.T) {
 
 func TestEmbeddingByChannels(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		a := mustChannel(t, s, "a", ab2store.KindMemory, "", nil)
 		b := mustChannel(t, s, "b", ab2store.KindMemory, "", nil)
 		one := embeddingMemory(t, s, a.ID, 1)
@@ -162,7 +162,7 @@ func TestEmbeddingByChannels(t *testing.T) {
 
 func TestEmbeddingDelete(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, rawDSN := openStore(t, e, sqlstore.Options{})
+		s, _, rawDSN := openStore(t, e, postgres.Options{})
 		a := mustChannel(t, s, "a", ab2store.KindMemory, "", nil)
 		one := embeddingMemory(t, s, a.ID, 1)
 		mustTx(t, s, func(ctx context.Context, tx ab2store.Tx) error {

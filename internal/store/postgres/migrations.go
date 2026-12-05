@@ -6,8 +6,6 @@ import (
 	"fmt"
 
 	"github.com/jmoiron/sqlx"
-
-	"github.com/ericfitz/agentmesh/internal/store/sqlstore"
 )
 
 //go:embed schema/*.sql
@@ -18,8 +16,8 @@ var schemaFS embed.FS
 // flattened before the first release (ADR 0004 addendum, 2026-10-25); later
 // steps add 0002 and up. Each step executes its embedded file as one statement list;
 // the files must not contain BEGIN or COMMIT.
-func Migrations() []sqlstore.Migration {
-	return []sqlstore.Migration{
+func Migrations() []Migration {
+	return []Migration{
 		{Version: 1, Up: runFile("schema/0001_initial.sql"), Tables: schemaTables("schema/0001_initial.sql"), Columns: schemaColumns("schema/0001_initial.sql")},
 	}
 }
@@ -43,7 +41,7 @@ func schemaTables(name string) []string {
 	if err != nil {
 		panic(err) // the file is embedded: a missing one is a build error
 	}
-	return sqlstore.CreatedTables(string(b))
+	return CreatedTables(string(b))
 }
 
 // schemaColumns derives a step's column lists from its embedded file (issue #53).
@@ -52,5 +50,5 @@ func schemaColumns(name string) map[string][]string {
 	if err != nil {
 		panic(err) // the file is embedded: a missing one is a build error
 	}
-	return sqlstore.CreatedColumns(string(b))
+	return CreatedColumns(string(b))
 }

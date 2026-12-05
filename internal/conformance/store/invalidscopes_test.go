@@ -14,7 +14,7 @@ import (
 
 	"github.com/ericfitz/agentmesh/internal/dbtest"
 	ab2store "github.com/ericfitz/agentmesh/internal/store"
-	"github.com/ericfitz/agentmesh/internal/store/sqlstore"
+	"github.com/ericfitz/agentmesh/internal/store/postgres"
 )
 
 func capturedLogger() (*slog.Logger, *testkit.LockedBuffer) {
@@ -25,7 +25,7 @@ func capturedLogger() (*slog.Logger, *testkit.LockedBuffer) {
 // invalidScopeFixture holds a scoped agent (valid), an administrator and a
 // human that each hold a scope the Store itself refuses to write: the rows
 // are forced through raw SQL, as an earlier build or a manual edit would.
-func invalidScopeFixture(t *testing.T, e dbtest.Engine, opts sqlstore.Options) (ab2store.Store, func(sqlstore.Options) (ab2store.Store, error), func() string) {
+func invalidScopeFixture(t *testing.T, e dbtest.Engine, opts postgres.Options) (ab2store.Store, func(postgres.Options) (ab2store.Store, error), func() string) {
 	t.Helper()
 	s, reopen, rawDSN := openStore(t, e, opts)
 	mustScope(t, s, "job1", fixedNow)
@@ -61,7 +61,7 @@ func storedScope(t *testing.T, e dbtest.Engine, rawDSN func() string, name strin
 func TestIdentityReadNormalizesInvalidScope(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
 		lg, buf := capturedLogger()
-		s, _, rawDSN := invalidScopeFixture(t, e, sqlstore.Options{Logger: lg})
+		s, _, rawDSN := invalidScopeFixture(t, e, postgres.Options{Logger: lg})
 		mustRead(t, s, func(ctx context.Context, tx ab2store.Tx) error {
 			for _, name := range []string{"root", "eric@corp.example"} {
 				got, err := tx.Identity(ctx, name)
@@ -130,7 +130,7 @@ func clearInvalid(s ab2store.Store) (names []string, err error) {
 // changes nothing.
 func TestClearInvalidScopes(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, rawDSN := invalidScopeFixture(t, e, sqlstore.Options{})
+		s, _, rawDSN := invalidScopeFixture(t, e, postgres.Options{})
 		names, err := clearInvalid(s)
 		if err != nil || !slices.Equal(names, []string{"eric@corp.example", "root"}) {
 			t.Fatalf("first run = %v, %v; want [eric@corp.example root]", names, err)
@@ -150,7 +150,7 @@ func TestClearInvalidScopes(t *testing.T) {
 // TestClearInvalidScopesRefusedInRead: a read transaction cannot repair.
 func TestClearInvalidScopesRefusedInRead(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := invalidScopeFixture(t, e, sqlstore.Options{})
+		s, _, _ := invalidScopeFixture(t, e, postgres.Options{})
 		err := s.Read(context.Background(), func(ctx context.Context, tx ab2store.Tx) error {
 			_, err := tx.ClearInvalidScopes(ctx)
 			return err
@@ -166,8 +166,8 @@ func TestClearInvalidScopesRefusedInRead(t *testing.T) {
 // exactly once in all, the valid row is untouched, no run errors.
 func TestClearInvalidScopesConcurrent(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, reopen, rawDSN := invalidScopeFixture(t, e, sqlstore.Options{})
-		s2, err := reopen(sqlstore.Options{})
+		s, reopen, rawDSN := invalidScopeFixture(t, e, postgres.Options{})
+		s2, err := reopen(postgres.Options{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -214,7 +214,7 @@ func TestClearInvalidScopesConcurrent(t *testing.T) {
 // combination fail (validation-class ErrInvalid) or repair it (spec 4.3, 4.5).
 func TestStoreRefusesScopeOnAdminOrHuman(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, rawDSN := openStore(t, e, sqlstore.Options{})
+		s, _, rawDSN := openStore(t, e, postgres.Options{})
 		mustScope(t, s, "job1", fixedNow)
 		mustAdmin(t, s, "root")
 		mustTx(t, s, func(ctx context.Context, tx ab2store.Tx) error {

@@ -11,7 +11,7 @@ import (
 )
 
 func TestTextSearchPostgres(t *testing.T) {
-	cond, args, err := dialect{}.TextSearch(search.Parse(`rate limit e159* "commit hash"`))
+	cond, args, err := textSearch(search.Parse(`rate limit e159* "commit hash"`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,7 +31,7 @@ func TestTextSearchPostgres(t *testing.T) {
 
 func TestTextSearchPostgresEmpty(t *testing.T) {
 	for _, q := range []string{"", "***", `""`, "!!!"} {
-		_, _, err := dialect{}.TextSearch(search.Parse(q))
+		_, _, err := textSearch(search.Parse(q))
 		if !errors.Is(err, store.ErrInvalid) {
 			t.Errorf("query %q: err = %v, want ErrInvalid", q, err)
 		}

@@ -8,7 +8,7 @@ import (
 	"github.com/ericfitz/agentmesh/internal/dbtest"
 	"github.com/ericfitz/agentmesh/internal/search"
 	ab2store "github.com/ericfitz/agentmesh/internal/store"
-	"github.com/ericfitz/agentmesh/internal/store/sqlstore"
+	"github.com/ericfitz/agentmesh/internal/store/postgres"
 )
 
 func pats(ps ...string) []ab2store.TagPattern {
@@ -21,7 +21,7 @@ func pats(ps ...string) []ab2store.TagPattern {
 
 func TestMessagesAfterExcludesSenderAndSession(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		a := mustChannel(t, s, "a", ab2store.KindOrdinary, "", nil)
 		mustAppend(t, s, ab2store.NewMessage{ChannelID: a.ID, Sender: "pat", SessionID: "s1", Content: "1"})
 		mustAppend(t, s, ab2store.NewMessage{ChannelID: a.ID, Sender: "pat", SessionID: "s2", Content: "2"})
@@ -53,7 +53,7 @@ func TestMessagesAfterExcludesSenderAndSession(t *testing.T) {
 
 func TestMessagesInRangeExcludes(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		a := mustChannel(t, s, "a", ab2store.KindOrdinary, "", nil)
 		mustAppend(t, s, ab2store.NewMessage{ChannelID: a.ID, Sender: "pat", SessionID: "s1", Content: "1", Tags: []string{"x"}})
 		mustAppend(t, s, ab2store.NewMessage{ChannelID: a.ID, Sender: "kim", SessionID: "s2", Content: "2", Tags: []string{"x"}})
@@ -74,7 +74,7 @@ func TestMessagesInRangeExcludes(t *testing.T) {
 
 func TestMessagesBySeqs(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		a := mustChannel(t, s, "a", ab2store.KindOrdinary, "", nil)
 		for i := 0; i < 5; i++ {
 			mustAppend(t, s, ab2store.NewMessage{ChannelID: a.ID, Sender: "pat", Content: "m", Tags: []string{"t"}})
@@ -101,7 +101,7 @@ func TestMessagesBySeqs(t *testing.T) {
 
 func TestMessagesBeforeDescending(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		a := mustChannel(t, s, "a", ab2store.KindOrdinary, "", nil)
 		b := mustChannel(t, s, "b", ab2store.KindOrdinary, "", nil)
 		mustAppend(t, s, ab2store.NewMessage{ChannelID: a.ID, Sender: "pat", Content: "1", Tags: []string{"x"}})
@@ -143,7 +143,7 @@ func TestMessagesBeforeDescending(t *testing.T) {
 
 func TestSearchTextFilters(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		a := mustChannel(t, s, "a", ab2store.KindOrdinary, "", nil)
 		app := func(sender string, at int64, content string, reply *int64, tags ...string) int64 {
 			return mustAppend(t, s, ab2store.NewMessage{ChannelID: a.ID, Sender: sender, CreatedAt: at, Content: content, ReplyTo: reply, Tags: tags})
@@ -182,7 +182,7 @@ func TestSearchTextFilters(t *testing.T) {
 
 func TestEmbeddingByChannelsFiltered(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		a := mustChannel(t, s, "a", ab2store.KindMemory, "", nil)
 		var seqs []int64
 		for i, sender := range []string{"pat", "kim", "kim"} {
@@ -222,7 +222,7 @@ func TestEmbeddingByChannelsFiltered(t *testing.T) {
 
 func TestTagSubMatchesUpToAndExcludes(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		mustIdentity(t, s, "kim")
 		a := mustChannel(t, s, "a", ab2store.KindOrdinary, "", nil)
 		tagSubscribe(t, s, tagSet("kim", "x", 0, "x"))
@@ -255,7 +255,7 @@ func TestTagSubMatchesUpToAndExcludes(t *testing.T) {
 
 func TestEmbedFailuresCountAndLast(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		a := mustChannel(t, s, "a", ab2store.KindMemory, "", nil)
 		one := embeddingMemory(t, s, a.ID, 1)
 		two := embeddingMemory(t, s, a.ID, 2)
@@ -288,7 +288,7 @@ func TestEmbedFailuresCountAndLast(t *testing.T) {
 
 func TestMessagesThreadFilter(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, _ := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, postgres.Options{})
 		a := mustChannel(t, s, "a", ab2store.KindOrdinary, "", nil)
 		root := mustAppend(t, s, ab2store.NewMessage{ChannelID: a.ID, Sender: "pat", Content: "root"})
 		mustAppend(t, s, ab2store.NewMessage{ChannelID: a.ID, Sender: "pat", Content: "plain"})

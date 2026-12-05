@@ -37,12 +37,12 @@ import (
 //     a second rule hidden behind a copy nor a dead exemption.
 //   - Every method call named ACL under internal, whatever the receiver and
 //     however many arguments, outside internal/core/access and
-//     internal/store/sqlstore (Eric 2026-10-27). The match is syntactic, so
+//     internal/store/postgres (Eric 2026-10-27). The match is syntactic, so
 //     besides store.Tx.ACL(ctx, id) the callers of Bus.ACL(ctx, channel) and
 //     of channels.Service.ACL(ctx, identity, channel) are listed too.
 //   - Package-level var and const initializers, function literals inside them
 //     included, as the site "file <init:name>".
-//   - The sqlstore SQL: no string literal, and no + chain of string literals,
+//   - The Postgres store SQL: no string literal, and no + chain of string literals,
 //     filters on is_admin, can_read, can_write, can_admin or creator after a
 //     WHERE, ON, HAVING or WHEN (regexps, case-insensitive, across lines),
 //     except the listed repair.
@@ -155,7 +155,7 @@ var aclAllowed = map[string]int{
 	"internal/server/channels.go GetACL":      1, // channels.Service.ACL(ctx, identity, channel)
 }
 
-// sqlFilters are the flag and creator filters no SQL of internal/store/sqlstore
+// sqlFilters are the flag and creator filters no SQL of internal/store/postgres
 // may hold: the Store serves facts, never rules (spec 3.7).
 var sqlFilters = map[string]*regexp.Regexp{
 	"is_admin": regexp.MustCompile(`(?is)\b(where|on|having|when)\b[^;]*\bis_admin\b`),
@@ -163,11 +163,11 @@ var sqlFilters = map[string]*regexp.Regexp{
 	"creator":  regexp.MustCompile(`(?is)\b(where|on|having|when)\b[^;]*\bcreator\b`),
 }
 
-// sqlAllowed maps a sqlstore site to the exact number of SQL strings per filter
+// sqlAllowed maps a postgres store site to the exact number of SQL strings per filter
 // it may hold.
 var sqlAllowed = map[string]map[string]int{
 	// The repair of a scope no administrator or human may hold (accesscheck Task 5).
-	"internal/store/sqlstore/identities.go ClearInvalidScopes": {"is_admin": 1},
+	"internal/store/postgres/identities.go ClearInvalidScopes": {"is_admin": 1},
 }
 
 var flagSelectors = map[string]bool{"Admin": true, "Creator": true, "Owner": true, "Scope": true}
@@ -369,7 +369,7 @@ func TestAccessRuleSites(t *testing.T) {
 
 	// Clause 3: ACL( with any arguments, on any receiver.
 	acl := map[string]map[string]int{}
-	for _, u := range sites(t, []string{"internal"}, "internal/core/access/", "internal/store/sqlstore/") {
+	for _, u := range sites(t, []string{"internal"}, "internal/core/access/", "internal/store/postgres/") {
 		ast.Inspect(u.node, func(n ast.Node) bool {
 			if call, ok := n.(*ast.CallExpr); ok {
 				if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "ACL" {
@@ -390,7 +390,7 @@ func TestAccessRuleSites(t *testing.T) {
 
 	// Clause 4: no rule in the Store's SQL.
 	sql := map[string]map[string]int{}
-	for _, u := range sites(t, []string{"internal/store/sqlstore"}) {
+	for _, u := range sites(t, []string{"internal/store/postgres"}) {
 		for _, s := range sqlStrings(u.node) {
 			for name, re := range sqlFilters {
 				if re.MatchString(s) {

@@ -30,7 +30,7 @@ var gates = []gate{
 	{Name: "build-deploy", Tier: "commit", Run: "make build-deploy", Pkgs: []string{module + "/cmd/agentmesh-deploy"}},
 	{Name: "build-server", Tier: "commit", Run: "make build-server", Pkgs: []string{module + "/cmd/agentmesh-server"}},
 	{Name: "build-all", Tier: "commit", Run: "make build-all", AnyGo: true},
-	{Name: "vet-tagged", Tier: "commit", Run: "bash scripts/vet-tagged.sh", Make: []string{"vet-tagged"},
+	{Name: "vet-tagged", Tier: "commit", Run: "bash scripts/vet-tagged.sh", Make: []string{"vet-tagged"}, Paths: []string{"scripts/vet-tagged.sh"},
 		Pkgs: []string{"code:" + module + "/internal/deploy", "code:" + module + "/internal/server/cmd"}},
 	{Name: "fmt-check", Tier: "commit", Run: "make fmt-check", Paths: []string{"**/*.go"}},
 	{Name: "vet", Tier: "commit", Run: "go vet", Make: []string{"vet"}, AnyGo: true},
@@ -56,8 +56,8 @@ var gates = []gate{
 		"api/arazzo.yaml", "api/oapi-codegen.yaml", "api/oapi-codegen-spec.yaml", "api/openapi.yaml", "api/vacuum-ruleset.yaml",
 		"internal/arazzotest/testdata/refuse-operation-path.arazzo.yaml", "internal/conformance/bus/testdata/core_bound_rows.txt"}},
 	{Name: "spec-lint", Tier: "commit", Run: "make spec-lint", Paths: []string{"api/openapi.yaml", "api/vacuum-ruleset.yaml"}},
-	// scripts/gate.sh, scripts/gate-selftest.sh, scripts/testdata/gate/** and scripts/vet-tagged.sh join this row in Task 2.3.
-	{Name: "gate-selftest", Tier: "commit", Run: "make gate-selftest", Paths: []string{"tools/pkgsets/**"}},
+	{Name: "gate-selftest", Tier: "commit", Run: "make gate-selftest", Paths: []string{
+		"tools/pkgsets/**", "scripts/gate.sh", "scripts/gate-selftest.sh", "scripts/testdata/gate/**", "scripts/vet-tagged.sh", "scripts/lib/devstate.sh"}},
 	{Name: "tests", Tier: "commit", Run: "tests", Make: []string{"test", "test-server", "test-linux"}, AnyGo: true},
 	{Name: "suites", Tier: "push", Run: "suites", Make: []string{"test-conformance", "test-server"}, Pkgs: []string{suitePkgs}},
 	{Name: "check-gates", Tier: "push", Run: "make check-gates", Pkgs: []string{suitePkgs}, Paths: []string{

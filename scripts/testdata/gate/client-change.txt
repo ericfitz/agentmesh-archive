@@ -1,0 +1,39 @@
+exit 0
+--- output
+check: build ok (N s)
+check: build-mcponly skipped: not applicable
+check: build-deploy skipped: not applicable
+check: build-server skipped: not applicable
+check: build-all skipped: not applicable
+check: vet-tagged skipped: not applicable
+check: fmt-check ok (N s)
+check: vet ok (N s)
+check: lint ok (N s)
+check: tidy-check ok (N s)
+check: generate-check skipped: not applicable
+check: m10 skipped: not applicable
+check: m11 skipped: not applicable
+check: m5 skipped: not applicable
+check: m6 skipped: not applicable
+check: m4 ok (N s)
+check: m7 skipped: not applicable
+check: m8 skipped: not applicable
+check: platform-check skipped: not applicable
+check: anchors-check skipped: not applicable
+check: spec-lint skipped: not applicable
+check: gate-selftest skipped: not applicable
+check: tests ok (N s)
+check: 7 steps ran, 16 skipped: not applicable (base <base>, 1 changed paths; tests: 2 native, 0 linux packages)
+check: OK
+--- calls
+go run ./tools/pkgsets plan -gate check -old-makefile <old-makefile>
+  stdin: internal/client/client.go
+  old Makefile: base makefile|
+make build
+make fmt-check
+go vet github.com/ericfitz/agentmesh/internal/client github.com/ericfitz/agentmesh
+golangci-lint run ./internal/client .
+make tidy-check
+script m4 --deps-only
+go test github.com/ericfitz/agentmesh/internal/client github.com/ericfitz/agentmesh
+--- log directory: absent

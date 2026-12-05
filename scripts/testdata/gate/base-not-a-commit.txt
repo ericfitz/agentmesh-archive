@@ -1,0 +1,5 @@
+exit 2
+--- output
+check: BASE=no-such-rev is not a commit
+--- calls
+--- log directory: absent

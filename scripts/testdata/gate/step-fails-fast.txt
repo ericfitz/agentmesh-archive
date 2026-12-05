@@ -1,0 +1,41 @@
+exit 1
+--- output
+check: build skipped: not applicable
+check: build-mcponly skipped: not applicable
+check: build-deploy skipped: not applicable
+check: build-server skipped: not applicable
+check: build-all skipped: not applicable
+check: vet-tagged skipped: not applicable
+check: fmt-check ok (N s)
+check: vet ok (N s)
+check: lint FAILED
+check: log: <log>/lint.log (last 20 lines)
+lint finding 6
+lint finding 7
+lint finding 8
+lint finding 9
+lint finding 10
+lint finding 11
+lint finding 12
+lint finding 13
+lint finding 14
+lint finding 15
+lint finding 16
+lint finding 17
+lint finding 18
+lint finding 19
+lint finding 20
+lint finding 21
+lint finding 22
+lint finding 23
+lint finding 24
+lint finding 25
+check: FAILED lint
+--- calls
+go run ./tools/pkgsets plan -gate check -old-makefile <old-makefile>
+  stdin: internal/client/client.go
+  old Makefile: base makefile|
+make fmt-check
+go vet github.com/ericfitz/agentmesh/internal/client
+golangci-lint run ./internal/client
+--- log directory: present

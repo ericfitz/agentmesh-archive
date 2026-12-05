@@ -1,0 +1,424 @@
+#!/usr/bin/env bash
+# gate-selftest.sh [--record] [CASE...]: test scripts/gate.sh and scripts/vet-tagged.sh (make gate-selftest).
+# Each case builds a throwaway git repository with a fake origin/main, puts a fake make, go, golangci-lint
+# and docker first on PATH (each records its arguments in a calls file; the fake `go run ./tools/pkgsets
+# plan` answers from the case's recorded plan and records the paths it was given on standard input), runs
+# scripts/gate.sh there and compares the exit code, the output and the calls with
+# scripts/testdata/gate/<case>.txt. Nothing real is called: no Docker, no Go build.
+# Prints `cases: N passed: N failed: N`; exit 1 on a failure, 2 on a usage error.
+# --record writes the expected files from the run instead of comparing (read the diff before committing).
+# State (Definition of Done D): everything lives in one temporary directory that an exit trap removes; a
+# second run is a first run; a killed run leaves that directory (gate-selftest.XXXXXX under TMPDIR).
+set -euo pipefail
+
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+EXPECT="$ROOT/scripts/testdata/gate"
+RECORD=0
+if [ "${1:-}" = --record ]; then
+	RECORD=1
+	shift
+fi
+
+W=$(mktemp -d "${TMPDIR:-/tmp}/gate-selftest.XXXXXX")
+W=$(cd "$W" && pwd -P)
+trap 'rm -rf "$W"' EXIT
+FAKEBIN="$W/bin"
+mkdir -p "$FAKEBIN" "$EXPECT"
+
+PKG=github.com/ericfitz/agentmesh
+
+# ---- the fakes
+
+cat >"$FAKEBIN/go" <<'EOF'
+#!/usr/bin/env bash
+set -u
+rec() { printf '%s\n' "$*" >>"$CALLS"; }
+case "${1:-}" in
+run)
+	if [ "${3:-}" = tagged ]; then
+		rec "go $*"
+		cat "$FAKE_TAGGED"
+		exit 0
+	fi
+	out=()
+	prev=
+	mk=
+	for a in "$@"; do
+		if [ "$prev" = -old-makefile ]; then
+			mk=$a
+			out+=("<old-makefile>")
+		else
+			out+=("$a")
+		fi
+		prev=$a
+	done
+	rec "go ${out[*]}"
+	rec "  stdin: $(tr '\n' ' ' | sed 's/ $//')"
+	[ -z "$mk" ] || rec "  old Makefile: $(tr '\n' '|' <"$mk")"
+	[ -z "${FAKE_PLAN_ERR:-}" ] || echo "$FAKE_PLAN_ERR" >&2
+	cat "$FAKE_PLAN"
+	exit "${FAKE_PLAN_EXIT:-0}"
+	;;
+env) echo "${FAKE_GOHOSTOS:-darwin}" ;;
+list)
+	for a in "$@"; do
+		case "$a" in
+		github.com/*) if grep -Fxq "$a" "$FAKE_TESTPKGS"; then echo "$a"; fi ;;
+		esac
+	done
+	;;
+test)
+	rec "${GOOS:+GOOS=$GOOS }go $*"
+	for a in "$@"; do
+		case "$a" in
+		github.com/*)
+			if [ "${FAKE_GOTEST_MODE:-}" = notests ]; then printf '?   \t%s\t[no test files]\n' "$a"; else printf 'ok  \t%s\t0.01s\n' "$a"; fi
+			;;
+		esac
+	done
+	exit "${FAKE_GOTEST_EXIT:-0}"
+	;;
+*)
+	rec "${GOOS:+GOOS=$GOOS }go $*"
+	exit 0
+	;;
+esac
+EOF
+cat >"$FAKEBIN/golangci-lint" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "${GOOS:+GOOS=$GOOS }golangci-lint $*" >>"$CALLS"
+if [ -n "${FAKE_LINT_LINES:-}" ]; then
+	i=1
+	while [ "$i" -le "$FAKE_LINT_LINES" ]; do echo "lint finding $i"; i=$((i + 1)); done
+fi
+exit "${FAKE_LINT_EXIT:-0}"
+EOF
+cat >"$FAKEBIN/make" <<'EOF'
+#!/usr/bin/env bash
+printf 'make %s\n' "$*" >>"$CALLS"
+exit 0
+EOF
+cat >"$FAKEBIN/docker" <<'EOF'
+#!/usr/bin/env bash
+printf 'docker %s\n' "$*" >>"$CALLS"
+exit 0
+EOF
+chmod +x "$FAKEBIN"/*
+
+# ---- the plan the fake `go run ./tools/pkgsets plan` answers
+
+# The commit-tier step names, in table order: the real plan of a documents-only change skips every one.
+STEPNAMES=$(printf 'docs/x.md\n' | (cd "$ROOT" && go run ./tools/pkgsets plan -gate check) | awk -F'\t' '/^skip /{ sub(/^skip /, "", $1); print $1 }')
+[ -n "$STEPNAMES" ] || { echo "gate-selftest: could not list the commit steps (go run ./tools/pkgsets plan)" >&2; exit 2; }
+
+runof() {
+	case "$1" in
+	tests) echo tests ;;
+	vet) echo "go vet" ;;
+	lint) echo "golangci-lint run" ;;
+	vet-tagged) echo "bash scripts/vet-tagged.sh" ;;
+	m4 | m5 | m6 | m7 | m8 | m10 | m11) echo "bash scripts/$1-exit-checks.sh --deps-only" ;;
+	*) echo "make $1" ;;
+	esac
+}
+
+# mkplan FILE SELECTED...: a run line for each selected step, a skip line for every other.
+mkplan() {
+	local f=$1 s x sel
+	shift
+	: >"$f"
+	for s in $STEPNAMES; do
+		sel=0
+		for x in "$@"; do [ "$x" = "$s" ] && sel=1; done
+		if [ "$sel" = 1 ]; then
+			printf 'run %s\t%s\n' "$s" "$(runof "$s")" >>"$f"
+		else
+			printf 'skip %s\tnot applicable\n' "$s" >>"$f"
+		fi
+	done
+}
+
+# ---- the throwaway repository
+
+mkrepo() { # DIR
+	local d=$1
+	mkdir -p "$d"
+	(
+		cd "$d"
+		git init -q -b main
+		git config user.email t@example.com
+		git config user.name t
+		git config commit.gpgsign false
+		mkdir -p scripts/lib docs internal/client internal/core/access
+		cp "$ROOT/scripts/gate.sh" "$ROOT/scripts/vet-tagged.sh" scripts/
+		cp "$ROOT/scripts/lib/devstate.sh" scripts/lib/
+		cat >scripts/verify-linux.sh <<'EOS'
+#!/usr/bin/env bash
+printf 'container: %s\n' "$*" >>"$CALLS"
+for a in "$@"; do
+	case "$a" in
+	github.com/*) printf 'ok  \t%s\t0.01s\n' "$a" ;;
+	esac
+done
+exit "${FAKE_CONTAINER_EXIT:-0}"
+EOS
+		cat >scripts/m4-exit-checks.sh <<'EOS'
+#!/usr/bin/env bash
+n=$(basename "$0" -exit-checks.sh)
+printf 'script %s %s\n' "$n" "$*" >>"$CALLS"
+EOS
+		for m in m5 m6 m7 m8 m10 m11; do cp scripts/m4-exit-checks.sh "scripts/$m-exit-checks.sh"; done
+		printf 'base makefile\n' >Makefile
+		echo 'package client' >internal/client/client.go
+		echo 'package access' >internal/core/access/decide.go
+		echo base >docs/a.md
+		git add -A
+		git commit -q -m base
+		git update-ref refs/remotes/origin/main HEAD
+	)
+}
+
+# ---- the cases (each is a function that changes the repository, writes $PLAN and sets the environment)
+
+NATIVE_A="$PKG/internal/client"
+NATIVE_B="$PKG"
+LINUX_A="$PKG/internal/core/access"
+LINUX_B="$PKG/internal/server"
+
+case_nothing-changed() { :; }
+
+case_docs-only() {
+	echo more >>docs/a.md
+	mkplan "$PLAN"
+}
+
+case_docs-ops-only() {
+	mkdir -p docs/ops
+	echo x >docs/ops/configuration.md
+	mkplan "$PLAN" tests
+	echo "linux $PKG/internal/server/config inputs" >>"$PLAN"
+	echo "$PKG/internal/server/config" >"$TESTPKGS"
+}
+
+case_client-change() {
+	echo '// x' >>internal/client/client.go
+	mkplan "$PLAN" build fmt-check vet lint tidy-check m4 tests
+	printf 'native %s code\nnative %s code\n' "$NATIVE_A" "$NATIVE_B" >>"$PLAN"
+	printf '%s\n%s\n' "$NATIVE_A" "$NATIVE_B" >"$TESTPKGS"
+}
+
+case_server-change() {
+	echo '// x' >>internal/core/access/decide.go
+	mkplan "$PLAN" vet lint tests
+	printf 'linux %s code\nlinux %s code\n' "$LINUX_A" "$LINUX_B" >>"$PLAN"
+	printf '%s\n%s\n' "$LINUX_A" "$LINUX_B" >"$TESTPKGS"
+}
+
+case_both-lists() {
+	echo '// x' >>internal/core/access/decide.go
+	echo '// x' >>internal/client/client.go
+	mkplan "$PLAN" vet lint tests
+	printf 'native %s code\nnative %s code\nlinux %s code\nlinux %s code\n' "$NATIVE_A" "$NATIVE_B" "$LINUX_A" "$LINUX_B" >>"$PLAN"
+	printf '%s\n%s\n%s\n%s\n' "$NATIVE_A" "$NATIVE_B" "$LINUX_A" "$LINUX_B" >"$TESTPKGS"
+}
+
+# On Linux a server-only package is in both lists: the gate runs the union once and starts no container.
+case_linux-host-union() {
+	export FAKE_GOHOSTOS=linux
+	echo '// x' >>internal/core/access/decide.go
+	mkplan "$PLAN" vet lint tests
+	printf 'native %s code\nnative %s code\nlinux %s code\nlinux %s code\n' "$NATIVE_A" "$LINUX_A" "$LINUX_A" "$LINUX_B" >>"$PLAN"
+	printf '%s\n%s\n%s\n' "$NATIVE_A" "$LINUX_A" "$LINUX_B" >"$TESTPKGS"
+}
+
+case_untracked-go-file() {
+	mkdir -p internal/newpkg
+	echo 'package newpkg' >internal/newpkg/new.go
+	mkplan "$PLAN" vet tests
+	printf 'native %s/internal/newpkg code\n' "$PKG" >>"$PLAN"
+	echo "$PKG/internal/newpkg" >"$TESTPKGS"
+}
+
+# A staged edit and a staged rename (the old path is in the selection too).
+case_staged-only() {
+	echo '// x' >>internal/core/access/decide.go
+	git mv internal/client/client.go internal/client/renamed.go
+	git add -A
+	mkplan "$PLAN" vet tests
+	printf 'native %s code\n' "$NATIVE_A" >>"$PLAN"
+	echo "$NATIVE_A" >"$TESTPKGS"
+}
+
+case_base-override() {
+	echo more >>docs/a.md
+	git commit -q -am docs
+	echo '// x' >>internal/client/client.go
+	git commit -q -am client
+	ARGS=(--base HEAD~1)
+	mkplan "$PLAN" vet tests
+	printf 'native %s code\n' "$NATIVE_A" >>"$PLAN"
+	echo "$NATIVE_A" >"$TESTPKGS"
+}
+
+case_base-not-a-commit() {
+	echo more >>docs/a.md
+	ARGS=(--base no-such-rev)
+}
+
+case_no-merge-base() {
+	echo more >>docs/a.md
+	git update-ref -d refs/remotes/origin/main
+}
+
+case_uncovered-path() {
+	mkdir -p weird
+	echo x >weird/x.txt
+	echo "uncovered weird/x.txt" >"$PLAN"
+	export FAKE_PLAN_EXIT=1
+}
+
+case_plan-fails() {
+	echo more >>docs/a.md
+	: >"$PLAN"
+	export FAKE_PLAN_EXIT=2 FAKE_PLAN_ERR="pkgsets: go list: boom"
+}
+
+case_tests-selected-but-empty() {
+	echo more >>docs/a.md
+	mkplan "$PLAN" tests
+}
+
+case_tests-ran-nothing() {
+	echo '// x' >>internal/client/client.go
+	export FAKE_GOTEST_MODE=notests
+	mkplan "$PLAN" tests
+	printf 'native %s code\n' "$NATIVE_A" >>"$PLAN"
+	echo "$NATIVE_A" >"$TESTPKGS"
+}
+
+case_docker-missing-for-linux-list() {
+	echo '// x' >>internal/core/access/decide.go
+	export AGENTMESH_DOCKER=docker-is-not-installed
+	mkplan "$PLAN" tests
+	printf 'linux %s code\n' "$LINUX_A" >>"$PLAN"
+	echo "$LINUX_A" >"$TESTPKGS"
+}
+
+case_step-fails-fast() {
+	echo '// x' >>internal/client/client.go
+	export FAKE_LINT_EXIT=1 FAKE_LINT_LINES=25
+	mkplan "$PLAN" fmt-check vet lint tidy-check tests
+	printf 'native %s code\n' "$NATIVE_A" >>"$PLAN"
+	echo "$NATIVE_A" >"$TESTPKGS"
+}
+
+case_skipped-step-format() {
+	mkdir -p api
+	echo 'openapi: 3.1.0' >api/openapi.yaml
+	mkplan "$PLAN" generate-check spec-lint
+}
+
+case_old-makefile-reaches-plan() {
+	echo 'new makefile' >Makefile
+	mkplan "$PLAN" build
+}
+
+case_list-runs-nothing() {
+	echo '// x' >>internal/client/client.go
+	ARGS=(--list)
+	mkplan "$PLAN" vet tests
+	printf 'native %s code\n' "$NATIVE_A" >>"$PLAN"
+	echo "$NATIVE_A" >"$TESTPKGS"
+}
+
+case_stream-copies-output() {
+	echo '// x' >>internal/client/client.go
+	ARGS=(--stream)
+	mkplan "$PLAN" tests
+	printf 'native %s code\n' "$NATIVE_A" >>"$PLAN"
+	echo "$NATIVE_A" >"$TESTPKGS"
+}
+
+# tag-not-in-table runs scripts/vet-tagged.sh itself (see run_case).
+case_tag-not-in-table() {
+	mkdir -p internal/deploy internal/foo
+	printf '//go:build deploye2e && !windows\n\npackage deploy\n' >internal/deploy/e2e_test.go
+	printf '//go:build !windows\n\npackage deploy\n' >internal/deploy/unix_test.go
+	printf '// Copyright\n//go:build foo_unknown\n\npackage foo\n' >internal/foo/odd_test.go
+	printf '//go:build linux && foo_other\n\npackage foo\n' >internal/foo/other_test.go
+	printf 'internal/deploy deploye2e darwin\n' >"$W/tagged"
+}
+
+CASES="nothing-changed docs-only docs-ops-only client-change server-change both-lists linux-host-union untracked-go-file staged-only base-override base-not-a-commit no-merge-base uncovered-path plan-fails tests-selected-but-empty tests-ran-nothing docker-missing-for-linux-list step-fails-fast skipped-step-format old-makefile-reaches-plan list-runs-nothing stream-copies-output tag-not-in-table"
+
+# ---- the runner
+
+normalize() { # base short sha on stdin -> normalized
+	sed -E -e "s/\\([0-9]+ s\\)/(N s)/g" -e "s|$W/state/logs/gate/[0-9]+|<log>|g" -e "s|$W|<w>|g" -e "s/$1/<base>/g"
+}
+
+run_case() {
+	local name=$1 repo="$W/repo-$1" rc=0 out base state want
+	mkrepo "$repo"
+	export CALLS="$W/calls-$name" PLAN="$W/plan-$name" TESTPKGS="$W/testpkgs-$name" FAKE_PLAN="$W/plan-$name" FAKE_TESTPKGS="$W/testpkgs-$name"
+	export FAKE_TAGGED="$W/tagged" AGENTMESH_DEV_STATE="$W/state" AGENTMESH_DOCKER=docker
+	: >"$CALLS"
+	: >"$PLAN"
+	: >"$TESTPKGS"
+	rm -rf "$W/state"
+	ARGS=()
+	cd "$repo"
+	"case_$name"
+	base=$(git rev-parse --short HEAD)
+	[ "${ARGS[*]-}" = "--base HEAD~1" ] && base=$(git rev-parse --short HEAD~1)
+	out="$W/out-$name"
+	if [ "$name" = tag-not-in-table ]; then
+		PATH="$FAKEBIN:$PATH" bash scripts/vet-tagged.sh >"$out" 2>&1 || rc=$?
+	else
+		PATH="$FAKEBIN:$PATH" bash scripts/gate.sh check ${ARGS[@]+"${ARGS[@]}"} >"$out" 2>&1 || rc=$?
+	fi
+	state=absent
+	[ -d "$W/state/logs/gate" ] && [ -n "$(ls -A "$W/state/logs/gate")" ] && state=present
+	{
+		echo "exit $rc"
+		echo "--- output"
+		normalize "$base" <"$out"
+		echo "--- calls"
+		normalize "$base" <"$CALLS"
+		echo "--- log directory: $state"
+	} >"$W/got-$name"
+	cd "$ROOT"
+	want="$EXPECT/$name.txt"
+	if [ "$RECORD" = 1 ]; then
+		cp "$W/got-$name" "$want"
+		return 0
+	fi
+	if [ ! -f "$want" ]; then
+		echo "FAIL $name: no recorded case $want"
+		return 1
+	fi
+	if ! diff -u "$want" "$W/got-$name" >"$W/diff-$name"; then
+		echo "FAIL $name"
+		head -n 40 "$W/diff-$name"
+		return 1
+	fi
+	return 0
+}
+
+# ---- go
+
+SELECT=("$@")
+[ "${#SELECT[@]}" -gt 0 ] || read -r -a SELECT <<<"$CASES"
+n=0
+pass=0
+fail=0
+for c in "${SELECT[@]}"; do
+	if ! declare -F "case_$c" >/dev/null; then
+		echo "gate-selftest: unknown case $c" >&2
+		exit 2
+	fi
+	n=$((n + 1))
+	if (run_case "$c"); then pass=$((pass + 1)); else fail=$((fail + 1)); fi
+done
+echo "cases: $n passed: $pass failed: $fail"
+[ "$fail" -eq 0 ]

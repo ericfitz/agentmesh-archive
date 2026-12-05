@@ -1,4 +1,4 @@
-.PHONY: build build-mcponly build-server build-deploy build-all vet fmt-check lint test test-linux test-server test-conformance test-race tidy-check generate generate-check check-gates deploy-e2e check-gates-selftest platform-check verify docker-image docker-smoke vet-cross release-check release-lint release-install-check vet-tags spec-lint cats-run cats-selftest pen-check pen-selftest windows-test windows-test-selftest verify-linux verify-linux-selftest hooks-check pre-push-selftest check-gates-signal-selftest pre-push-checks anchors-check check-gates-anchors-selftest
+.PHONY: build build-mcponly build-server build-deploy build-all vet fmt-check lint test test-linux test-server test-conformance test-race tidy-check generate generate-check check-gates deploy-e2e check-gates-selftest platform-check verify docker-image docker-smoke vet-cross release-check release-lint release-install-check vet-tags spec-lint cats-run cats-selftest pen-check pen-selftest windows-test windows-test-selftest verify-linux verify-linux-selftest hooks-check pre-push-selftest check-gates-signal-selftest pre-push-checks anchors-check check-gates-anchors-selftest check vet-tagged gate-selftest
 export CGO_ENABLED=0
 
 # The packages that build and test on this host (every package on Linux; elsewhere those whose tests link no
@@ -72,6 +72,12 @@ vet-cross:   ## go vet and golangci-lint of every package for Linux (amd64, arm6
 	@$(call NATIVE,-goos windows -dirs); GOOS=windows golangci-lint run $$pk
 	for t in windows/amd64 windows/arm64 darwin/arm64; do GOOS=$${t%/*} GOARCH=$${t#*/} go build . ./cmd/agentmesh-mcponly ./cmd/agentmesh-deploy || exit 1; done
 	$(MAKE) vet-tags
+vet-tagged:  ## go vet with the build tags of every package whose tests or files need one (tools/pkgsets taggedTests), and the scan that fails on a tagged _test.go file the table lacks (part of make check)
+	bash scripts/vet-tagged.sh
+check:       ## The commit gate: only the steps the change from BASE (default: merge-base with origin/main; the working tree, staged and untracked files included) selects, the rest "skipped: not applicable". LIST=1 prints the selection and runs nothing; VERBOSE=1 streams each step's output (scripts/gate.sh)
+	bash scripts/gate.sh check $(if $(BASE),--base $(BASE)) $(if $(filter 1,$(LIST)),--list) $(if $(filter 1,$(VERBOSE)),--stream)
+gate-selftest: ## scripts/gate.sh against fake make, go, golangci-lint and docker in throwaway repositories, compared with scripts/testdata/gate (seconds)
+	bash scripts/gate-selftest.sh
 vet-tags:    ## go vet and go build for each external key provider build tag alone and all four together, on linux (the server runs on Linux only)
 	bash scripts/vet-tags.sh
 release-check: ## Not part of verify (a dispatch-only ci.yml job). Release tooling: check-pins, the installer, release, render and build-archive harnesses, the local dry run (test-pipeline). Needs bash, git, go, python3, jq, shasum, OpenSSL 3, ruby, tar, zip, curl; docker on macOS

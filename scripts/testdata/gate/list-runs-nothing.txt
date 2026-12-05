@@ -1,0 +1,31 @@
+exit 0
+--- output
+check: build skipped: not applicable
+check: build-mcponly skipped: not applicable
+check: build-deploy skipped: not applicable
+check: build-server skipped: not applicable
+check: build-all skipped: not applicable
+check: vet-tagged skipped: not applicable
+check: fmt-check skipped: not applicable
+check: vet would run: go vet
+check: lint skipped: not applicable
+check: tidy-check skipped: not applicable
+check: generate-check skipped: not applicable
+check: m10 skipped: not applicable
+check: m11 skipped: not applicable
+check: m5 skipped: not applicable
+check: m6 skipped: not applicable
+check: m4 skipped: not applicable
+check: m7 skipped: not applicable
+check: m8 skipped: not applicable
+check: platform-check skipped: not applicable
+check: anchors-check skipped: not applicable
+check: spec-lint skipped: not applicable
+check: gate-selftest skipped: not applicable
+check: tests would run: tests
+check: 2 steps selected, 21 skipped: not applicable (base <base>, 1 changed paths; tests: 1 native, 0 linux packages); --list ran nothing
+--- calls
+go run ./tools/pkgsets plan -gate check -old-makefile <old-makefile>
+  stdin: internal/client/client.go
+  old Makefile: base makefile|
+--- log directory: absent

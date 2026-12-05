@@ -1,0 +1,10 @@
+exit 1
+--- output
+pkgsets: go list: boom
+check: plan failed (go run ./tools/pkgsets plan exited 2)
+check: FAILED plan
+--- calls
+go run ./tools/pkgsets plan -gate check -old-makefile <old-makefile>
+  stdin: docs/a.md
+  old Makefile: base makefile|
+--- log directory: absent

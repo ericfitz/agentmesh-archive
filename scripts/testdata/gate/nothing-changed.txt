@@ -1,0 +1,5 @@
+exit 1
+--- output
+check: nothing changed between <base> and the working tree (name a base: make check BASE=<rev>)
+--- calls
+--- log directory: absent

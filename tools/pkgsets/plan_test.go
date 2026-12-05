@@ -625,11 +625,8 @@ func TestVetTaggedRowMatchesTable(t *testing.T) {
 	t.Fatal("no vet-tagged row")
 }
 
-// pendingRuns are the Run commands whose target or script Task 2.3 writes; Task 2.3 deletes its entries.
-var pendingRuns = map[string]string{
-	"vet-tagged":    "scripts/vet-tagged.sh is written by Task 2.3",
-	"gate-selftest": "the make target gate-selftest is written by Task 2.3",
-}
+// pendingRuns are the Run commands whose target or script a later task writes (none now).
+var pendingRuns = map[string]string{}
 
 // TestRunsNameRealTargets: a `make X` Run names a target of the Makefile and a `bash scripts/X` Run an existing script.
 func TestRunsNameRealTargets(t *testing.T) {

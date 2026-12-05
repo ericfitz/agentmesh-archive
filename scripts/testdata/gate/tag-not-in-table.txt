@@ -1,0 +1,7 @@
+exit 1
+--- output
+vet-tagged: internal/foo/odd_test.go needs the build tag foo_unknown, which the table of tools/pkgsets (taggedTests) does not list for internal/foo; add it there
+vet-tagged: internal/foo/other_test.go needs the build tag foo_other, which the table of tools/pkgsets (taggedTests) does not list for internal/foo; add it there
+--- calls
+go run ./tools/pkgsets tagged
+--- log directory: absent

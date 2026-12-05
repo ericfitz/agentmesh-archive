@@ -1,0 +1,8 @@
+exit 1
+--- output
+check: FAILED: no gate covers weird/x.txt (add it to a row of tools/pkgsets/gates.go, or ignore it)
+--- calls
+go run ./tools/pkgsets plan -gate check -old-makefile <old-makefile>
+  stdin: weird/x.txt
+  old Makefile: base makefile|
+--- log directory: absent

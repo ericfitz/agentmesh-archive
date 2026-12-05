@@ -1,0 +1,38 @@
+exit 0
+--- output
+check: build skipped: not applicable
+check: build-mcponly skipped: not applicable
+check: build-deploy skipped: not applicable
+check: build-server skipped: not applicable
+check: build-all skipped: not applicable
+check: vet-tagged skipped: not applicable
+check: fmt-check skipped: not applicable
+check: vet ok (N s)
+check: lint ok (N s)
+check: tidy-check skipped: not applicable
+check: generate-check skipped: not applicable
+check: m10 skipped: not applicable
+check: m11 skipped: not applicable
+check: m5 skipped: not applicable
+check: m6 skipped: not applicable
+check: m4 skipped: not applicable
+check: m7 skipped: not applicable
+check: m8 skipped: not applicable
+check: platform-check skipped: not applicable
+check: anchors-check skipped: not applicable
+check: spec-lint skipped: not applicable
+check: gate-selftest skipped: not applicable
+check: tests ok (N s)
+check: 3 steps ran, 20 skipped: not applicable (base <base>, 2 changed paths; tests: 2 native, 2 linux packages)
+check: OK
+--- calls
+go run ./tools/pkgsets plan -gate check -old-makefile <old-makefile>
+  stdin: internal/client/client.go internal/core/access/decide.go
+  old Makefile: base makefile|
+go vet github.com/ericfitz/agentmesh/internal/client github.com/ericfitz/agentmesh
+GOOS=linux go vet github.com/ericfitz/agentmesh/internal/core/access github.com/ericfitz/agentmesh/internal/server
+golangci-lint run ./internal/client .
+GOOS=linux golangci-lint run ./internal/core/access ./internal/server
+go test github.com/ericfitz/agentmesh/internal/client github.com/ericfitz/agentmesh
+container: --tree -- go test github.com/ericfitz/agentmesh/internal/core/access github.com/ericfitz/agentmesh/internal/server
+--- log directory: absent

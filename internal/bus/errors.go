@@ -143,8 +143,14 @@ func Internal(err error) error {
 	if errors.As(err, &be) {
 		return be
 	}
-	return &Error{Code: CodeInternal, Message: TruncateErrorMessage(err.Error()), Retryable: true}
+	return &Error{Code: CodeInternal, Message: TruncateErrorMessage(err.Error()), Retryable: true, Cause: err}
 }
+
+// Underlying is the error kept as Cause. It exists so the Store's retry loop
+// can see a serialization failure or deadlock that the core converted to an
+// Error inside a transaction function; it is not an Unwrap, so errors.Is and
+// errors.As still do not see through the Cause.
+func (e *Error) Underlying() error { return e.Cause }
 
 // CodeOf returns the code of the *Error in err's chain, or "" when there is none.
 func CodeOf(err error) Code {

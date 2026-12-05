@@ -11,6 +11,8 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/ericfitz/agentmesh/internal/bus"
+	"github.com/ericfitz/agentmesh/internal/core"
 	"github.com/ericfitz/agentmesh/internal/dbtest"
 	ab2store "github.com/ericfitz/agentmesh/internal/store"
 	"github.com/ericfitz/agentmesh/internal/store/sqlstore"
@@ -357,6 +359,52 @@ func TestTxNonRetryableErrorPassesThrough(t *testing.T) {
 		})
 		if ok {
 			t.Fatal("a rolled back write is visible")
+		}
+	})
+}
+
+// The core converts a store error to a bus.Error inside the transaction
+// function (core.FromStore). A serialization failure converted that way is
+// still retried (the no-500 rule: it used to surface as `internal`), and one
+// that outlasts the attempts ends as unavailable, never internal.
+func TestTxRetriesAFailureConvertedInsideFn(t *testing.T) {
+	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
+		if e.Name != "postgres" {
+			t.Skip("only Postgres retries")
+		}
+		s, _, _ := openStore(t, e, sqlstore.Options{TxAttempts: 3})
+		calls := 0
+		err := s.Tx(context.Background(), func(context.Context, ab2store.Tx) error {
+			calls++
+			if calls < 3 {
+				return core.FromStore(&pgconn.PgError{Code: "40001"})
+			}
+			return nil
+		})
+		if err != nil || calls != 3 {
+			t.Fatalf("err = %v, calls = %d; want success on the third run", err, calls)
+		}
+		for _, code := range []string{"40001", "40P01"} {
+			calls = 0
+			err = s.Tx(context.Background(), func(context.Context, ab2store.Tx) error {
+				calls++
+				return core.FromStore(&pgconn.PgError{Code: code})
+			})
+			if !errors.Is(err, ab2store.ErrRetryable) || calls != 3 {
+				t.Fatalf("%s: err = %v, calls = %d; want ErrRetryable after 3 runs", code, err, calls)
+			}
+			if got := bus.CodeOf(core.FromStore(err)); got != bus.CodeUnavailable {
+				t.Fatalf("%s: exhausted retry is %q, want unavailable", code, got)
+			}
+		}
+		// A converted error that is not retryable is returned as it is, once.
+		calls = 0
+		err = s.Tx(context.Background(), func(context.Context, ab2store.Tx) error {
+			calls++
+			return core.FromStore(&pgconn.PgError{Code: "23505"})
+		})
+		if bus.CodeOf(err) != bus.CodeInternal || calls != 1 {
+			t.Fatalf("non-retryable: err = %v, calls = %d; want internal after 1 run", err, calls)
 		}
 	})
 }

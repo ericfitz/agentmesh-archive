@@ -80,7 +80,7 @@ func (s *Store) run(ctx context.Context, k kind, fn func(context.Context, store.
 		if ctx.Err() != nil {
 			return err
 		}
-		if !s.d.IsRetryable(err) {
+		if !s.retryable(err) {
 			if isOutage(err) {
 				return fmt.Errorf("%w: %v", store.ErrRetryable, err)
 			}
@@ -95,6 +95,18 @@ func (s *Store) run(ctx context.Context, k kind, fn func(context.Context, store.
 		}
 	}
 	return fmt.Errorf("%w: %v", store.ErrRetryable, err)
+}
+
+// retryable reports whether err is a retryable driver error, including one
+// the core converted to an application error inside fn (bus.Error keeps the
+// driver error as its cause and exposes it through Underlying): the retry must
+// not depend on how fn chose to return the failure.
+func (s *Store) retryable(err error) bool {
+	if s.d.IsRetryable(err) {
+		return true
+	}
+	var u interface{ Underlying() error }
+	return errors.As(err, &u) && u.Underlying() != nil && s.d.IsRetryable(u.Underlying())
 }
 
 // isOutage reports a failure of the connection or the handle itself (the

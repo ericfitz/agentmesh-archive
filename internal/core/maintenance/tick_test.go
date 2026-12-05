@@ -2,13 +2,13 @@ package maintenance
 
 import (
 	"context"
-	"path/filepath"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/ericfitz/agentmesh/internal/core"
-	"github.com/ericfitz/agentmesh/internal/store/sqlite"
+	"github.com/ericfitz/agentmesh/internal/pgtest"
+	"github.com/ericfitz/agentmesh/internal/store/postgres"
 )
 
 const startMs = 1_700_000_000_000
@@ -30,17 +30,13 @@ func (c *testClock) advance(d time.Duration) {
 	c.t = c.t.Add(d)
 }
 
-// twoCores opens two cores over one SQLite file sharing one fake clock.
+// twoCores opens two cores over one Postgres schema sharing one fake clock.
 func twoCores(t *testing.T) (a, b Service, clk *testClock) {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "agentmesh.db")
+	dsn := pgtest.DSN(t)
 	clk = &testClock{t: time.UnixMilli(startMs)}
 	mk := func() Service {
-		s, err := sqlite.Open(context.Background(), path, sqlite.Options{})
-		if err != nil {
-			t.Fatalf("sqlite.Open: %v", err)
-		}
-		t.Cleanup(func() { _ = s.Close() })
+		s := pgtest.OpenDSN(t, dsn, postgres.Options{})
 		c, err := core.New(s, core.Defaults(), core.Options{Now: clk.now})
 		if err != nil {
 			t.Fatalf("core.New: %v", err)
@@ -68,16 +64,11 @@ func TestTickLockHeldAcrossTicks(t *testing.T) {
 	if ran, _ := b.Tick(ctx); ran {
 		t.Fatal("second core ran after the holder's renewal")
 	}
-	clk.advance(2*interval - time.Second)
+	// The Postgres lock is an advisory lock on the holder's connection: it has
+	// no lease, so a clock that runs on never hands it to the other core.
+	clk.advance(10 * interval)
 	if ran, _ := b.Tick(ctx); ran {
-		t.Fatal("second core ran before the renewed lock expired")
-	}
-	clk.advance(2 * time.Second)
-	if ran, _ := b.Tick(ctx); !ran {
-		t.Fatal("second core did not take the expired lock")
-	}
-	if ran, _ := a.Tick(ctx); ran {
-		t.Fatal("first core ran while the second holds the lock")
+		t.Fatal("second core ran while the holder's connection holds the lock")
 	}
 
 	// A fresh pair: after Release the other core takes it at once.

@@ -442,48 +442,34 @@ func TestRotateNotCovered(t *testing.T) {
 	}
 }
 
+// A rotation whose clock runs past the lock's lease still finishes: the lock is
+// held for the whole of the rotation (the case of another owner taking an
+// expired lease is SQLite-only: a Postgres advisory lock has no lease).
 func TestRotateRenewsTheLease(t *testing.T) {
-	for _, steal := range []bool{false, true} {
-		t.Run(fmt.Sprintf("another owner takes it: %v", steal), func(t *testing.T) {
-			ctx := context.Background()
-			e := newEnv(t)
-			e.f.Install(t, e.c)
-			e.admin(t, "root")
-			hp := &hookProvider{Provider: e.tr.Provider}
-			tr := e.tr
-			tr.Provider = hp
-			m, err := signingkeys.New(ctx, signingkeys.Options{Trust: tr, LeafValidity: week})
-			if err != nil {
-				t.Fatal(err)
-			}
-			hp.n.Store(0)
-			other := openAt(t, e.path)
-			hp.onSigner = func(n int) {
-				if n != 2 { // the second use of the key signs the CRL
-					return
-				}
-				e.clk.advance(signingkeys.LockTTL + time.Second)
-				if steal {
-					now := e.nowMs()
-					if held, err := other.TryLock(ctx, signingkeys.LockName, "thief", now, now+signingkeys.LockTTL.Milliseconds()); err != nil || !held {
-						t.Errorf("the thief did not get the lock: %v %v", held, err)
-					}
-				}
-			}
-			s := e.snap(t)
-			res, err := rotate(ctx, m, "k")
-			if steal {
-				wantUnavailable(t, err)
-				e.wantSnap(t, s)
-				return
-			}
-			if err != nil || res.Current.Thumbprint == "" {
-				t.Fatalf("rotation: %+v, %v", res, err)
-			}
-			if got := e.snap(t); got.leaves != s.leaves+1 || got.crl == s.crl {
-				t.Fatalf("state %+v from %+v", got, s)
-			}
-		})
+	ctx := context.Background()
+	e := newEnv(t)
+	e.f.Install(t, e.c)
+	e.admin(t, "root")
+	hp := &hookProvider{Provider: e.tr.Provider}
+	tr := e.tr
+	tr.Provider = hp
+	m, err := signingkeys.New(ctx, signingkeys.Options{Trust: tr, LeafValidity: week})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hp.n.Store(0)
+	hp.onSigner = func(n int) {
+		if n == 2 { // the second use of the key signs the CRL
+			e.clk.advance(signingkeys.LockTTL + time.Second)
+		}
+	}
+	s := e.snap(t)
+	res, err := rotate(ctx, m, "k")
+	if err != nil || res.Current.Thumbprint == "" {
+		t.Fatalf("rotation: %+v, %v", res, err)
+	}
+	if got := e.snap(t); got.leaves != s.leaves+1 || got.crl == s.crl {
+		t.Fatalf("state %+v from %+v", got, s)
 	}
 }
 
@@ -670,7 +656,7 @@ func TestRotateNumbersFromTheHeldCRL(t *testing.T) {
 		t.Fatal(err)
 	}
 	older := crlBy(t, e.f.Intermediate, interKey(t, e.f), 3000, e.clk.now())
-	if _, err := rawDB(t, e).Exec("UPDATE trust_material SET thumbprint = ?, der = ?, number = 3000 WHERE kind = 'leaf_crl'",
+	if _, err := rawDB(t, e).Exec("UPDATE trust_material SET thumbprint = $1, der = $2, number = 3000 WHERE kind = 'leaf_crl'",
 		pki.Thumbprint(older), older); err != nil {
 		t.Fatal(err)
 	}

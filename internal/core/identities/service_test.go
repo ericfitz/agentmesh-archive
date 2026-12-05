@@ -7,7 +7,6 @@ import (
 	"crypto/rsa"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -18,8 +17,8 @@ import (
 	"github.com/ericfitz/agentmesh/internal/bus"
 	"github.com/ericfitz/agentmesh/internal/core"
 	"github.com/ericfitz/agentmesh/internal/core/rules"
+	"github.com/ericfitz/agentmesh/internal/pgtest"
 	"github.com/ericfitz/agentmesh/internal/store"
-	"github.com/ericfitz/agentmesh/internal/store/sqlite"
 	"github.com/ericfitz/agentmesh/internal/trusttest"
 )
 
@@ -44,11 +43,7 @@ func (c *clock) advance(d time.Duration) {
 
 func newSvc(t *testing.T, mod func(*core.Config)) (Service, *clock) {
 	t.Helper()
-	s, err := sqlite.Open(context.Background(), filepath.Join(t.TempDir(), "agentmesh.db"), sqlite.Options{})
-	if err != nil {
-		t.Fatalf("sqlite.Open: %v", err)
-	}
-	t.Cleanup(func() { _ = s.Close() })
+	s := pgtest.Open(t)
 	cfg := core.Defaults()
 	if mod != nil {
 		mod(&cfg)
@@ -966,11 +961,7 @@ func (c *conflictStore) Tx(ctx context.Context, fn func(context.Context, store.T
 // never faulted).
 func newConflictSvc(t *testing.T) (loser, winner Service, cs *conflictStore) {
 	t.Helper()
-	raw, err := sqlite.Open(context.Background(), filepath.Join(t.TempDir(), "agentmesh.db"), sqlite.Options{})
-	if err != nil {
-		t.Fatalf("sqlite.Open: %v", err)
-	}
-	t.Cleanup(func() { _ = raw.Close() })
+	raw := pgtest.Open(t)
 	clk := &clock{t: time.UnixMilli(startMs)}
 	mk := func(st store.Store) Service {
 		c, err := core.New(st, core.Defaults(), core.Options{Now: clk.now})

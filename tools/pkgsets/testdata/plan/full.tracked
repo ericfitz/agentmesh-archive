@@ -1184,7 +1184,6 @@ internal/store/subscriptions.go
 internal/store/tags_test.go
 internal/store/tags.go
 internal/store/trust.go
-internal/storetest/storetest.go
 internal/strictjson/strictjson_test.go
 internal/strictjson/strictjson.go
 internal/testkit/testkit_test.go

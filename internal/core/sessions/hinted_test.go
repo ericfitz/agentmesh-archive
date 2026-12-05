@@ -2,14 +2,13 @@ package sessions
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/ericfitz/agentmesh/internal/bus"
 	"github.com/ericfitz/agentmesh/internal/core"
+	"github.com/ericfitz/agentmesh/internal/pgtest"
 	"github.com/ericfitz/agentmesh/internal/store"
-	"github.com/ericfitz/agentmesh/internal/store/sqlite"
 )
 
 type hintClock struct{ t time.Time }
@@ -18,11 +17,7 @@ func (c *hintClock) now() time.Time { return c.t }
 
 func newHintedSvc(t *testing.T) (Service, *hintClock) {
 	t.Helper()
-	s, err := sqlite.Open(context.Background(), filepath.Join(t.TempDir(), "agentmesh.db"), sqlite.Options{})
-	if err != nil {
-		t.Fatalf("sqlite.Open: %v", err)
-	}
-	t.Cleanup(func() { _ = s.Close() })
+	s := pgtest.Open(t)
 	clk := &hintClock{t: time.UnixMilli(1_700_000_000_000)}
 	c, err := core.New(s, core.Defaults(), core.Options{Now: clk.now})
 	if err != nil {

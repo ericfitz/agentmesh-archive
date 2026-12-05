@@ -7,17 +7,16 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/ericfitz/agentmesh/internal/bus"
 	"github.com/ericfitz/agentmesh/internal/core"
 	"github.com/ericfitz/agentmesh/internal/core/signingkeys"
+	"github.com/ericfitz/agentmesh/internal/pgtest"
 	"github.com/ericfitz/agentmesh/internal/pki"
 	"github.com/ericfitz/agentmesh/internal/pki/rootca"
 	"github.com/ericfitz/agentmesh/internal/store"
-	"github.com/ericfitz/agentmesh/internal/store/sqlite"
 	"github.com/ericfitz/agentmesh/internal/trusttest"
 )
 
@@ -33,11 +32,7 @@ type signingEnv struct {
 // a fixture made at the clock's start; root is an administrator, pat is not.
 func newSigningEnv(t *testing.T) *signingEnv {
 	t.Helper()
-	s, err := sqlite.Open(context.Background(), filepath.Join(t.TempDir(), "agentmesh.db"), sqlite.Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = s.Close() })
+	s := pgtest.Open(t)
 	e := &signingEnv{now: new(time.Time)}
 	*e.now = time.UnixMilli(startMs)
 	clock := func() time.Time { return *e.now }

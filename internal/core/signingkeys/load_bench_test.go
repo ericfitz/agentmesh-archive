@@ -9,21 +9,20 @@ import (
 	"encoding/pem"
 	"math/big"
 	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/ericfitz/agentmesh/internal/core"
 	"github.com/ericfitz/agentmesh/internal/core/signingkeys"
+	"github.com/ericfitz/agentmesh/internal/pgtest"
 	"github.com/ericfitz/agentmesh/internal/pki"
 	"github.com/ericfitz/agentmesh/internal/store"
-	"github.com/ericfitz/agentmesh/internal/store/sqlite"
 	"github.com/ericfitz/agentmesh/internal/trusttest"
 )
 
 // loadFixture is a worst case for one Trust.Load: three certificates for the
 // installation's intermediate key, a root CRL and a leaf CRL of ten entries
-// each, and 50 leaf rows, in a SQLite file.
+// each, and 50 leaf rows, in a Postgres schema.
 func loadFixture(b *testing.B) signingkeys.Trust { return loadFixtureN(b, 50) }
 
 // loadFixtureN is loadFixture with n leaf rows (the first ten are on the CRL).
@@ -32,11 +31,7 @@ func loadFixtureN(b *testing.B, n int) signingkeys.Trust {
 	ctx := context.Background()
 	now := time.UnixMilli(startMs)
 	f := trusttest.New(b, now)
-	st, err := sqlite.Open(ctx, filepath.Join(b.TempDir(), "agentmesh.db"), sqlite.Options{})
-	if err != nil {
-		b.Fatal(err)
-	}
-	b.Cleanup(func() { _ = st.Close() })
+	st := pgtest.Open(b)
 	c, err := core.New(st, core.Defaults(), core.Options{Now: func() time.Time { return now }})
 	if err != nil {
 		b.Fatal(err)

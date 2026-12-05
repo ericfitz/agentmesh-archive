@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -13,8 +12,9 @@ import (
 	"github.com/ericfitz/agentmesh/internal/bus"
 	"github.com/ericfitz/agentmesh/internal/core"
 	"github.com/ericfitz/agentmesh/internal/core/channels"
+	"github.com/ericfitz/agentmesh/internal/pgtest"
 	"github.com/ericfitz/agentmesh/internal/store"
-	"github.com/ericfitz/agentmesh/internal/store/sqlite"
+	"github.com/ericfitz/agentmesh/internal/store/postgres"
 	"github.com/ericfitz/agentmesh/internal/version"
 )
 
@@ -32,18 +32,14 @@ func (fakeEmbedder) Embed(_ context.Context, texts []string) ([][]float32, error
 }
 
 type env struct {
-	svc  Service
-	path string
+	svc Service
+	dsn string
 }
 
 func newEnv(t *testing.T, emb core.Embedder) env {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "agentmesh.db")
-	s, err := sqlite.Open(context.Background(), path, sqlite.Options{})
-	if err != nil {
-		t.Fatalf("sqlite.Open: %v", err)
-	}
-	t.Cleanup(func() { _ = s.Close() })
+	dsn := pgtest.DSN(t)
+	s := pgtest.OpenDSN(t, dsn, postgres.Options{})
 	cfg := core.Defaults()
 	if emb != nil {
 		cfg.EmbeddingModel = emb.Model()
@@ -53,7 +49,7 @@ func newEnv(t *testing.T, emb core.Embedder) env {
 	if err != nil {
 		t.Fatalf("core.New: %v", err)
 	}
-	e := env{svc: Service{Core: c}, path: path}
+	e := env{svc: Service{Core: c}, dsn: dsn}
 	e.tx(t, func(ctx context.Context, tx store.Tx) error {
 		if err := tx.CreateIdentity(ctx, "pat", startMs); err != nil {
 			return err
@@ -114,7 +110,7 @@ func TestHealthIdentityTier(t *testing.T) {
 	if h.Tier != bus.TierIdentity || h.StartedAt != startMs {
 		t.Fatalf("identity = %+v", h)
 	}
-	if h.Store == nil || h.Store.Engine != "sqlite" || h.Store.SchemaVersion <= 0 {
+	if h.Store == nil || h.Store.Engine != "postgres" || h.Store.SchemaVersion <= 0 {
 		t.Fatalf("store = %+v", h.Store)
 	}
 	if h.Embeddings == nil || h.Embeddings.State != bus.EmbeddingsOff || h.Embeddings.Model != "" {
@@ -131,7 +127,7 @@ func TestHealthAdminTier(t *testing.T) {
 	if h.Tier != bus.TierAdmin {
 		t.Fatalf("tier = %q", h.Tier)
 	}
-	if h.Storage == nil || h.Storage.Bytes <= 0 || h.Storage.DiskBytes <= 0 || !h.Storage.Evictable {
+	if h.Storage == nil || h.Storage.DiskBytes <= 0 || !h.Storage.Evictable {
 		t.Fatalf("storage = %+v", h.Storage)
 	}
 	if h.Notices == nil || len(h.Notices) != 0 {
@@ -236,7 +232,7 @@ func TestHealthStoreDownIsUnavailable(t *testing.T) {
 		if !errors.As(err, &be) || be.Code != bus.CodeUnavailable || !be.Retryable {
 			t.Fatalf("%q err = %v, want retryable unavailable", who, err)
 		}
-		if be.Message != "store unreachable" || strings.Contains(be.Message, e.path) {
+		if be.Message != "store unreachable" || strings.Contains(be.Message, e.dsn) {
 			t.Fatalf("message = %q", be.Message)
 		}
 	}

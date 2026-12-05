@@ -428,7 +428,7 @@ func TestNoPrivateKeyInTheStore(t *testing.T) {
 	e.putCRL(t, store.TrustLeafCRL, keyID(e.f.Intermediate),
 		crlBy(t, e.f.Intermediate, interKey(t, e.f), 3, e.clk.now(), leaf.SerialNumber))
 
-	db, err := sql.Open("sqlite", "file:"+e.path+"?mode=ro")
+	db, err := sql.Open("pgx", e.dsn)
 	if err != nil {
 		t.Fatal(err)
 	}

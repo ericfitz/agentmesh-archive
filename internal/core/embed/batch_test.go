@@ -2,14 +2,13 @@ package embed
 
 import (
 	"context"
-	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/ericfitz/agentmesh/internal/core"
+	"github.com/ericfitz/agentmesh/internal/pgtest"
 	"github.com/ericfitz/agentmesh/internal/store"
-	"github.com/ericfitz/agentmesh/internal/store/sqlite"
 )
 
 // gateEmbedder blocks every Embed until release is closed and counts calls.
@@ -36,11 +35,7 @@ func (g *gateEmbedder) Embed(ctx context.Context, texts []string) ([][]float32, 
 
 func newCore(t *testing.T, emb core.Embedder) (*core.Core, store.Channel) {
 	t.Helper()
-	s, err := sqlite.Open(context.Background(), filepath.Join(t.TempDir(), "a.db"), sqlite.Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = s.Close() })
+	s := pgtest.Open(t)
 	cfg := core.Defaults()
 	if emb != nil {
 		cfg.EmbeddingModel = emb.Model()

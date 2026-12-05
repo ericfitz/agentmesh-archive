@@ -2,7 +2,6 @@ package statuses
 
 import (
 	"context"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -10,8 +9,8 @@ import (
 	"github.com/ericfitz/agentmesh/internal/bus"
 	"github.com/ericfitz/agentmesh/internal/core"
 	"github.com/ericfitz/agentmesh/internal/core/sessions"
+	"github.com/ericfitz/agentmesh/internal/pgtest"
 	"github.com/ericfitz/agentmesh/internal/store"
-	"github.com/ericfitz/agentmesh/internal/store/sqlite"
 )
 
 type clock struct{ t time.Time }
@@ -28,11 +27,7 @@ type fixture struct {
 
 func newFixture(t *testing.T, mut func(*core.Config)) *fixture {
 	t.Helper()
-	st, err := sqlite.Open(context.Background(), filepath.Join(t.TempDir(), "agentmesh.db"), sqlite.Options{})
-	if err != nil {
-		t.Fatalf("sqlite.Open: %v", err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
+	st := pgtest.Open(t)
 	clk := &clock{t: time.UnixMilli(1_700_000_000_000)}
 	cfg := core.Defaults()
 	if mut != nil {

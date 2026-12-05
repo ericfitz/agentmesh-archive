@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"log/slog"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -15,13 +14,14 @@ import (
 	"github.com/ericfitz/agentmesh/internal/bus"
 	"github.com/ericfitz/agentmesh/internal/core"
 	"github.com/ericfitz/agentmesh/internal/core/tasks"
+	"github.com/ericfitz/agentmesh/internal/pgtest"
 	"github.com/ericfitz/agentmesh/internal/store"
-	"github.com/ericfitz/agentmesh/internal/store/sqlite"
+	"github.com/ericfitz/agentmesh/internal/store/postgres"
 )
 
 const hour = int64(time.Hour / time.Millisecond)
 
-// bfx is a SQLite core with a fake clock, a raw handle and a fixed fake
+// bfx is a Postgres core with a fake clock, a raw handle and a fixed fake
 // measure, so a test determines the allowance (usage less the target) and only
 // the counted bytes stop a sweep.
 type bfx struct {
@@ -34,13 +34,9 @@ type bfx struct {
 
 func newBfx(t *testing.T, mut func(*core.Config)) *bfx {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "agentmesh.db")
+	dsn := pgtest.DSN(t)
 	clk := &testClock{t: time.UnixMilli(startMs)}
-	st, err := sqlite.Open(context.Background(), path, sqlite.Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
+	st := pgtest.OpenDSN(t, dsn, postgres.Options{})
 	cfg := core.Defaults()
 	if mut != nil {
 		mut(&cfg)
@@ -50,7 +46,7 @@ func newBfx(t *testing.T, mut func(*core.Config)) *bfx {
 	if err != nil {
 		t.Fatal(err)
 	}
-	db, err := sql.Open("sqlite", path)
+	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -222,7 +218,7 @@ func TestEvictionOrder(t *testing.T) {
 	}
 	u := store.Usage{Bytes: 4097, DiskBytes: 2 * 4097}
 	n, ok := f.notice()
-	if !ok || n.Message != exhaustedText("sqlite_budget_mib", 4096, u) || n.SetAt != f.now() {
+	if !ok || n.Message != exhaustedText("postgres_budget_mib", 4096, u) || n.SetAt != f.now() {
 		t.Fatalf("notice = %+v, %v", n, ok)
 	}
 }
@@ -275,7 +271,7 @@ func TestEvictionFloors(t *testing.T) {
 	// The tombstone's message is itself an ordinary message older than the
 	// floor; only the tombstone floor protects it from step 2, and step 4
 	// would take it: age it inside the message floor so only step 2 applies.
-	if _, err := f.db.Exec("UPDATE messages SET created_at = ? WHERE seq = ?", f.now()-59*60*1000, tomb); err != nil {
+	if _, err := f.db.Exec("UPDATE messages SET created_at = $1 WHERE seq = $2", f.now()-59*60*1000, tomb); err != nil {
 		t.Fatal(err)
 	}
 	if n := f.run("budget eviction"); n != 0 {

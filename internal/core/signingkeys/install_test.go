@@ -245,7 +245,7 @@ func TestInstallRootCRL(t *testing.T) {
 func TestTrustLockHeld(t *testing.T) {
 	ctx := context.Background()
 	e := newEnv(t)
-	other := openAt(t, e.path)
+	other := openAt(t, e.dsn)
 	lease := signingkeys.LockTTL.Milliseconds()
 	held, err := other.TryLock(ctx, signingkeys.LockName, "another-process", e.nowMs(), e.nowMs()+lease)
 	if err != nil || !held {
@@ -267,13 +267,15 @@ func TestTrustLockHeld(t *testing.T) {
 		t.Fatalf("stored %d rows, number %d", n, e.trustNumber(t))
 	}
 
-	// A killed holder leaves a lease that ends by the clock.
-	e.clk.advance(signingkeys.LockTTL + time.Second)
+	// The holder lets go (on Postgres the lock is an advisory lock with no lease).
+	if err := other.Unlock(ctx, signingkeys.LockName, "another-process"); err != nil {
+		t.Fatal(err)
+	}
 	if changed, err := e.tr.InstallIntermediate(ctx, e.f.Intermediate); err != nil || !changed {
-		t.Fatalf("after the lease: %v, %v", changed, err)
+		t.Fatalf("after the release: %v, %v", changed, err)
 	}
 	if changed, err := e.tr.InstallRootCRL(ctx, crl); err != nil || !changed {
-		t.Fatalf("root CRL after the lease: %v, %v", changed, err)
+		t.Fatalf("root CRL after the release: %v, %v", changed, err)
 	}
 	// The lock is released after each install.
 	held, err = other.TryLock(ctx, signingkeys.LockName, "another-process", e.nowMs(), e.nowMs()+lease)

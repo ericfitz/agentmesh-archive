@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -17,8 +16,8 @@ import (
 	"time"
 
 	"github.com/ericfitz/agentmesh/internal/bus"
+	"github.com/ericfitz/agentmesh/internal/pgtest"
 	"github.com/ericfitz/agentmesh/internal/store"
-	"github.com/ericfitz/agentmesh/internal/store/sqlite"
 )
 
 // stubInspector is a scripted Inspector that records its requests.
@@ -56,11 +55,7 @@ func replyWith(body string) func(context.Context, InspectRequest) ([]byte, error
 // the returned buffer.
 func newInspectCore(t *testing.T, mod func(*Config), in Inspector) (*Core, *testClock, *bytes.Buffer) {
 	t.Helper()
-	s, err := sqlite.Open(context.Background(), filepath.Join(t.TempDir(), "agentmesh.db"), sqlite.Options{})
-	if err != nil {
-		t.Fatalf("sqlite.Open: %v", err)
-	}
-	t.Cleanup(func() { _ = s.Close() })
+	s := pgtest.Open(t)
 	cfg := Defaults()
 	if mod != nil {
 		mod(&cfg)

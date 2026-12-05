@@ -2,14 +2,13 @@ package core
 
 import (
 	"context"
-	"path/filepath"
 	"reflect"
 	"testing"
 
 	"github.com/ericfitz/agentmesh/internal/bus"
 	"github.com/ericfitz/agentmesh/internal/core/access"
+	"github.com/ericfitz/agentmesh/internal/pgtest"
 	"github.com/ericfitz/agentmesh/internal/store"
-	"github.com/ericfitz/agentmesh/internal/store/sqlite"
 )
 
 func TestCallerRoundTrip(t *testing.T) {
@@ -62,11 +61,7 @@ func TestSenderKind(t *testing.T) {
 
 func TestNewRefusesHalfThePair(t *testing.T) {
 	open := func(t *testing.T) store.Store {
-		s, err := sqlite.Open(context.Background(), filepath.Join(t.TempDir(), "agentmesh.db"), sqlite.Options{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = s.Close() })
+		s := pgtest.Open(t)
 		return s
 	}
 	if _, err := New(open(t), Defaults(), Options{Trust: numTrust{1}}); err == nil {

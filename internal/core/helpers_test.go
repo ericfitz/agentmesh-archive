@@ -2,13 +2,12 @@ package core
 
 import (
 	"context"
-	"path/filepath"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/ericfitz/agentmesh/internal/pgtest"
 	"github.com/ericfitz/agentmesh/internal/store"
-	"github.com/ericfitz/agentmesh/internal/store/sqlite"
 )
 
 const startMs = 1_700_000_000_000
@@ -35,11 +34,7 @@ func (c *testClock) advance(d time.Duration) {
 // with a controllable clock.
 func newTestCore(t *testing.T, mod func(*Config)) (*Core, *testClock) {
 	t.Helper()
-	s, err := sqlite.Open(context.Background(), filepath.Join(t.TempDir(), "agentmesh.db"), sqlite.Options{})
-	if err != nil {
-		t.Fatalf("sqlite.Open: %v", err)
-	}
-	t.Cleanup(func() { _ = s.Close() })
+	s := pgtest.Open(t)
 	cfg := Defaults()
 	if mod != nil {
 		mod(&cfg)

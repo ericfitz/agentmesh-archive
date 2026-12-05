@@ -285,7 +285,7 @@ func TestStopReasonRootNotYetValid(t *testing.T) {
 
 func rawDB(t *testing.T, e *env) *sql.DB {
 	t.Helper()
-	db, err := sql.Open("sqlite", e.path)
+	db, err := sql.Open("pgx", e.dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -328,7 +328,7 @@ func TestRollbackWrittenBack(t *testing.T) {
 	}
 	older := func(t *testing.T, e *env) {
 		der := crlBy(t, e.f.Intermediate, interKey(t, e.f), 3000, e.clk.now())
-		if _, err := rawDB(t, e).Exec("UPDATE trust_material SET thumbprint = ?, der = ?, number = 3000 WHERE kind = 'leaf_crl'",
+		if _, err := rawDB(t, e).Exec("UPDATE trust_material SET thumbprint = $1, der = $2, number = 3000 WHERE kind = 'leaf_crl'",
 			pki.Thumbprint(der), der); err != nil {
 			t.Fatal(err)
 		}
@@ -537,7 +537,7 @@ func TestOnChangeAfterWriteBack(t *testing.T) {
 		}
 	}
 	der := crlBy(t, e.f.Intermediate, interKey(t, e.f), 3000, e.clk.now())
-	if _, err := rawDB(t, e).Exec("UPDATE trust_material SET thumbprint = ?, der = ?, number = 3000 WHERE kind = 'leaf_crl'",
+	if _, err := rawDB(t, e).Exec("UPDATE trust_material SET thumbprint = $1, der = $2, number = 3000 WHERE kind = 'leaf_crl'",
 		pki.Thumbprint(der), der); err != nil {
 		t.Fatal(err)
 	}
@@ -587,7 +587,7 @@ func TestSnapshotPublishedAfterPick(t *testing.T) {
 			t.Fatal(err)
 		}
 		der := crlBy(t, e.f.Intermediate, interKey(t, e.f), 3000, e.clk.now())
-		if _, err := rawDB(t, e).Exec("UPDATE trust_material SET thumbprint = ?, der = ?, number = 3000 WHERE kind = 'leaf_crl'",
+		if _, err := rawDB(t, e).Exec("UPDATE trust_material SET thumbprint = $1, der = $2, number = 3000 WHERE kind = 'leaf_crl'",
 			pki.Thumbprint(der), der); err != nil {
 			t.Fatal(err)
 		}

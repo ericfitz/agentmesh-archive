@@ -25,9 +25,10 @@ import (
 	"github.com/ericfitz/agentmesh/internal/bus"
 	"github.com/ericfitz/agentmesh/internal/core"
 	"github.com/ericfitz/agentmesh/internal/core/signingkeys"
+	"github.com/ericfitz/agentmesh/internal/pgtest"
 	"github.com/ericfitz/agentmesh/internal/pki"
 	"github.com/ericfitz/agentmesh/internal/store"
-	"github.com/ericfitz/agentmesh/internal/store/sqlite"
+	"github.com/ericfitz/agentmesh/internal/store/postgres"
 	"github.com/ericfitz/agentmesh/internal/trusttest"
 )
 
@@ -68,11 +69,11 @@ func (l *logBuf) String() string {
 	return l.b.String()
 }
 
-// env is a Store in a temporary directory, a core on a fake clock, the
+// env is a Postgres Store in a schema of its own, a core on a fake clock, the
 // fixture's Trust over it and the memory of one process.
 type env struct {
 	clk  *clock
-	path string
+	dsn  string
 	st   store.Store
 	c    *core.Core
 	logs *logBuf
@@ -81,14 +82,9 @@ type env struct {
 	mem  *signingkeys.Memory
 }
 
-func openAt(t *testing.T, path string) store.Store {
+func openAt(t *testing.T, dsn string) store.Store {
 	t.Helper()
-	s, err := sqlite.Open(context.Background(), path, sqlite.Options{})
-	if err != nil {
-		t.Fatalf("sqlite.Open: %v", err)
-	}
-	t.Cleanup(func() { _ = s.Close() })
-	return s
+	return pgtest.OpenDSN(t, dsn, postgres.Options{})
 }
 
 func newEnv(t *testing.T) *env {
@@ -99,14 +95,14 @@ func newEnv(t *testing.T) *env {
 
 func newEnvWith(t *testing.T, clk *clock, f *trusttest.Fixture) *env {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "agentmesh.db")
-	st := openAt(t, path)
+	dsn := pgtest.DSN(t)
+	st := openAt(t, dsn)
 	logs := &logBuf{}
 	c, err := core.New(st, core.Defaults(), core.Options{Now: clk.now, Logger: slog.New(slog.NewTextHandler(logs, nil))})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &env{clk: clk, path: path, st: st, c: c, logs: logs, f: f, tr: f.Trust(c), mem: &signingkeys.Memory{}}
+	return &env{clk: clk, dsn: dsn, st: st, c: c, logs: logs, f: f, tr: f.Trust(c), mem: &signingkeys.Memory{}}
 }
 
 // second is another Store and core on the same clock and fixture, with its own

@@ -178,6 +178,12 @@ func (s *server) close() error {
 	return c.Close()
 }
 
+// testConn is nil in production and no binary sets it: getConn applies it to
+// the Conn client.Open built, so a test can put a stub Bus in front of the
+// real one (export_test.go sets it). The stub still sits behind the same
+// verification and rendering code a real Bus does.
+var testConn func(*client.Conn)
+
 // getConn returns the Conn, opening it on first use. A failed open is not
 // remembered: the agent fixes the profile and retries.
 func (s *server) getConn() (*client.Conn, error) {
@@ -196,7 +202,15 @@ func (s *server) getConn() (*client.Conn, error) {
 		if errors.As(err, &re) {
 			return nil, bus.Errorf(bus.CodeValidation, false, "%s", err.Error())
 		}
+		var de *client.DiscoverError
+		if errors.As(err, &de) {
+			// No server answered and none is pinned: the agent retries once one runs.
+			return nil, bus.Errorf(bus.CodeUnavailable, true, "%s", err.Error())
+		}
 		return nil, bus.Internal(err)
+	}
+	if testConn != nil {
+		testConn(c)
 	}
 	s.conn = c
 	return c, nil

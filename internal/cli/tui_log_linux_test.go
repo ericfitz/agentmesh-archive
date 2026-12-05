@@ -21,7 +21,7 @@ import (
 func tuiUpAndQuit(t *testing.T, e *testEnv, args ...string) (*runningTUI, int) {
 	t.Helper()
 	startHumanServer(t, e, "lab")
-	sam, err := client.Open(context.Background(), client.Options{Environ: e.Environ, Cwd: e.Home, Profile: "lab", Identity: "sam", PollInterval: 50 * time.Millisecond})
+	sam, err := client.Open(context.Background(), client.Options{Environ: e.Environ, Cwd: e.Home, Profile: "lab", Identity: "sam"})
 	if err != nil {
 		t.Fatal(err)
 	}

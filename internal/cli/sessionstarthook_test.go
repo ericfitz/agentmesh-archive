@@ -18,6 +18,11 @@ func TestSessionStartHook(t *testing.T) {
 	currentUser = func() (*user.User, error) { return &user.User{Username: "eric"}, nil }
 	t.Cleanup(func() { currentUser = prev })
 	e := newTestEnv(t)
+	// newTestEnv's credential for pat would be the profile's only one and so
+	// select the identity: this test starts with none.
+	if err := os.RemoveAll(profile.CredentialDir(e.ConfigDir, "default")); err != nil {
+		t.Fatal(err)
+	}
 	ctx := context.Background()
 	run := func(environ []string, stdin string) (int, string) {
 		var so, se testkit.LockedBuffer

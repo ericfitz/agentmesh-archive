@@ -36,7 +36,7 @@ func target(cmdName string, o client.Options, stderr io.Writer) (server string, 
 	want := strings.TrimSuffix(o.Server, "/")
 	switch {
 	case sel.Defined && sel.Profile.Mode != profile.ModeServer:
-		return exit(client.NoLocalModeError(sel.Name))
+		return exit(client.LocalModeError(sel.Name))
 	case sel.Defined && want != "" && want != sel.Profile.Server:
 		return exit(fmt.Errorf("profile %q uses server %s; -server %s disagrees", sel.Name, sel.Profile.Server, profile.RedactURL(o.Server)))
 	case sel.Defined:
@@ -52,8 +52,6 @@ func target(cmdName string, o client.Options, stderr io.Writer) (server string, 
 			return exit(fmt.Errorf("profile %q: %w", sel.Name, err))
 		}
 		return want, -1
-	case sel.Name == "default":
-		return exit(client.NoLocalModeError(sel.Name))
 	}
 	return exit(fmt.Errorf("profile %q is not defined in %s: pass -server URL, or run agentmesh-mcponly register -server URL -identity NAME", sel.Name, sel.Config.Path))
 }

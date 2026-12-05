@@ -16,7 +16,7 @@ import (
 
 // SelectedProfile is the profile a command works on, before any identity
 // resolution: the config file, the name and its source, and the profile (the
-// built-in local profile for an undefined "default").
+// built-in server profile for an undefined "default").
 type SelectedProfile struct {
 	Config    profile.Config
 	ConfigDir string

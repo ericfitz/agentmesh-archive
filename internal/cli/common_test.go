@@ -6,16 +6,12 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"os"
-	"runtime"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/ericfitz/agentmesh/internal/auth/keys"
 	"github.com/ericfitz/agentmesh/internal/bus"
 	"github.com/ericfitz/agentmesh/internal/client"
-	"github.com/ericfitz/agentmesh/internal/client/localmode"
 	"github.com/ericfitz/agentmesh/internal/credential"
 	"github.com/ericfitz/agentmesh/internal/procs"
 	"github.com/ericfitz/agentmesh/internal/profile"
@@ -104,27 +100,16 @@ func TestOpenUsageExits(t *testing.T) {
 	}
 }
 
-// TestOpenUsageVersusRuntimeExit keeps the local-mode parts of open's exit codes
-// (rule 2: a broken SQLite path, a good local profile). The usage exits are
-// TestOpenUsageExits.
-func TestOpenUsageVersusRuntimeExit(t *testing.T) {
+// TestOpenRefusesLocalProfile: a profile of mode local is a usage error (exit
+// 2) that names the way to a local server, and creates nothing.
+func TestOpenRefusesLocalProfile(t *testing.T) {
 	e := newTestEnv(t)
-	ctx := context.Background()
+	e.writeProfile(t, profile.Profile{Name: "old", Mode: profile.ModeLocal, Identity: "pat"})
 	var stderr bytes.Buffer
-
-	// A failure to open the store is a runtime error.
-	e.writeProfile(t, profile.Profile{Name: "broken", Mode: profile.ModeLocal, Identity: "pat", SQLite: e.DataDir + "/no/such/dir/x.sqlite"})
-	if c, code := open(ctx, client.Options{Environ: e.Environ, Cwd: e.Home, Profile: "broken"}, &stderr); c != nil || code != 1 {
-		t.Fatalf("store failure: code %d, stderr %q", code, stderr.String())
+	c, code := open(context.Background(), client.Options{Environ: e.Environ, Cwd: e.Home, Profile: "old"}, &stderr)
+	if c != nil || code != 2 || !strings.Contains(stderr.String(), `mode "local" is not supported`) || !strings.Contains(stderr.String(), "agentmesh-deploy up") {
+		t.Fatalf("code %d, stderr %q", code, stderr.String())
 	}
-
-	// A good local profile opens.
-	stderr.Reset()
-	c, code := open(ctx, client.Options{Environ: e.Environ, Cwd: e.Home}, &stderr)
-	if c == nil || code != 0 || stderr.Len() != 0 {
-		t.Fatalf("good profile: code %d, stderr %q", code, stderr.String())
-	}
-	_ = c.Close()
 }
 
 // Nothing is dialed at open: a server profile pointing at a closed port opens,
@@ -148,49 +133,6 @@ func TestOpenDialsNothingInServerMode(t *testing.T) {
 	defer func() { _ = c.Close() }()
 	if _, err := c.Bus.ListChannels(context.Background()); err == nil {
 		t.Fatal("ListChannels reached a server on port 1")
-	}
-}
-
-func TestOpenAppliesTestClientOptions(t *testing.T) {
-	e := newTestEnv(t)
-	var seen client.Options
-	prev := testClientOptions
-	testClientOptions = func(o *client.Options) { prev(o); seen = *o }
-	var stderr bytes.Buffer
-	c, code := open(context.Background(), client.Options{Environ: e.Environ, Cwd: e.Home}, &stderr)
-	if c == nil || code != 0 {
-		t.Fatalf("code %d, stderr %q", code, stderr.String())
-	}
-	defer func() { _ = c.Close() }()
-	if seen.PollInterval != 50*time.Millisecond || localmode.Core(c).Cfg.WatchMergeSeconds != 0 {
-		t.Fatalf("seen %+v, WatchMergeSeconds %d", seen, localmode.Core(c).Cfg.WatchMergeSeconds)
-	}
-
-	// With the hook nil the defaults hold.
-	testClientOptions = nil
-	c2, code := open(context.Background(), client.Options{Environ: e.Environ, Cwd: e.Home}, &stderr)
-	if c2 == nil || code != 0 {
-		t.Fatalf("code %d, stderr %q", code, stderr.String())
-	}
-	defer func() { _ = c2.Close() }()
-	if localmode.Core(c2).Cfg.WatchMergeSeconds != 2 {
-		t.Fatalf("WatchMergeSeconds %d, want the default 2", localmode.Core(c2).Cfg.WatchMergeSeconds)
-	}
-}
-
-// TestTestEnvFixtureLocalConn is the local-profile conn part of the fixture
-// check (rule 2: Task 17 deletes it with newTestEnv's local opener).
-func TestTestEnvFixtureLocalConn(t *testing.T) {
-	ctx := context.Background()
-	e := newTestEnv(t)
-
-	// conn as pat and sam over the one default profile.
-	pat, sam := e.conn(t, "pat"), e.conn(t, "sam")
-	if pat.Resolved.Identity != "pat" || sam.Resolved.Identity != "sam" {
-		t.Fatalf("identities %q %q", pat.Resolved.Identity, sam.Resolved.Identity)
-	}
-	if _, err := sam.Bus.ListChannels(ctx); err != nil {
-		t.Fatal(err)
 	}
 }
 
@@ -241,71 +183,5 @@ func TestTestEnvFixture(t *testing.T) {
 	res, err := ss.Watch(ctx, bus.WatchInput{Session: "s1", After: 3})
 	if err != nil || res.Seq != 9 || got.Session != "s1" || got.After != 3 {
 		t.Fatalf("stubSessions.Watch: %+v %+v %v", got, res, err)
-	}
-}
-
-func TestTestEnvRestoresGlobals(t *testing.T) {
-	prevPoll := procs.HarnessPollInterval
-	t.Run("inner", func(t *testing.T) {
-		_ = newTestEnv(t)
-		if procs.HarnessPollInterval == prevPoll || testClientOptions == nil || selfPID() != 42 {
-			t.Fatal("newTestEnv did not pin the globals")
-		}
-	})
-	if procs.HarnessPollInterval != prevPoll || testClientOptions != nil || selfPID() == 42 {
-		t.Fatal("newTestEnv did not restore the globals")
-	}
-	if _, ok := processTable.(*fakeTable); ok {
-		t.Fatal("processTable still the fake")
-	}
-}
-
-// TestOpenWarnsOnReadableSQLiteOnStderr: a local profile over a SQLite file
-// others can read opens, and the warning (path and mode) goes to stderr; the
-// command's stdout is unchanged (post-build decision 8).
-func TestOpenWarnsOnReadableSQLiteOnStderr(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("no Unix mode bits")
-	}
-	e := newTestEnv(t)
-	run := func() (int, string, string) {
-		var out, errb bytes.Buffer
-		code := RunStatus(context.Background(), nil, e.Environ, strings.NewReader(""), &out, &errb)
-		return code, out.String(), errb.String()
-	}
-	first, firstOut, firstErr := run()
-	if first != 0 || firstErr != "" {
-		t.Fatalf("first run: code %d stderr %q", first, firstErr)
-	}
-	db := profile.SQLitePath(e.Config.Profiles["default"], e.DataDir)
-	if err := os.Chmod(db, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	code, out, errOut := run()
-	if code != 0 {
-		t.Fatalf("code %d, stderr %q", code, errOut)
-	}
-	if !strings.Contains(errOut, "level=WARN") || !strings.Contains(errOut, db) || !strings.Contains(errOut, "0644") || strings.Contains(errOut, "signing key") {
-		t.Fatalf("stderr lacks the warning: %q", errOut)
-	}
-	if out != firstOut {
-		t.Fatalf("stdout changed: %q, want %q", out, firstOut)
-	}
-}
-
-// TestOpenCoreWarningsStayOffStderr: open gives stderr only the SQLite open
-// warning; the core's logger (and so the maintenance loop's, which runs under
-// the TUI's alternate screen) never writes there.
-func TestOpenCoreWarningsStayOffStderr(t *testing.T) {
-	e := newTestEnv(t)
-	var errb bytes.Buffer
-	c, code := open(context.Background(), client.Options{Environ: e.Environ}, &errb)
-	if code != 0 {
-		t.Fatalf("open: code %d, stderr %q", code, errb.String())
-	}
-	defer func() { _ = c.Close() }()
-	localmode.Core(c).Log.Warn("maintenance job failed", "err", "boom")
-	if errb.Len() != 0 {
-		t.Fatalf("core warning reached stderr: %q", errb.String())
 	}
 }

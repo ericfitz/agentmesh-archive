@@ -144,3 +144,34 @@ func TestStopHookMakesNoDiscoverCall(t *testing.T) {
 		t.Fatalf("%d discover requests from the stop hook, want 0 (%v)", n, paths)
 	}
 }
+
+// TestStopHookFallsOpenWithoutServer: after agentmesh install nothing listens
+// on the built-in default's port. The hook still exits 0 with nothing on
+// stdout, leaves a hook log naming the failure, and returns inside its own
+// bound: the budget, not the refusal, ends it (a refused loopback connect
+// takes about two seconds on Windows). newTestEnv's default profile is a
+// server at http://127.0.0.1:1, where nothing listens.
+func TestStopHookFallsOpenWithoutServer(t *testing.T) {
+	e := newTestEnv(t)
+	key, err := keys.Generate(keys.EdDSA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := (credential.Store{Dir: profile.CredentialDir(e.ConfigDir, "default")}).Save("pat", key); err != nil {
+		t.Fatal(err)
+	}
+	e.writeState(t, sessionstate.File{Session: "s1", Identity: "pat", Profile: "default", DisplayName: "pat", ResumeToken: "x",
+		HarnessPID: testHarness.Pid, HarnessStart: testHarness.Start, Primary: true, OpenedAt: 1})
+
+	var so, se testkit.LockedBuffer
+	start := time.Now()
+	code := RunStopHook(context.Background(), nil, e.Environ, strings.NewReader(`{}`), &so, &se)
+	// Hang bound, not a speed check: the budget plus scheduling slack.
+	if d := time.Since(start); code != 0 || so.String() != "" || se.String() != "" || d > hookBudget+2*time.Second {
+		t.Fatalf("exit %d stdout %q stderr %q after %v", code, so.String(), se.String(), d)
+	}
+	b, err := os.ReadFile(hookLogPath(e.DataDir))
+	if err != nil || !strings.Contains(string(b), `"stage":"peek"`) || !strings.Contains(string(b), "unavailable") {
+		t.Fatalf("hook log %q, %v: want the peek stage and an unavailable error", b, err)
+	}
+}

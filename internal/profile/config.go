@@ -232,8 +232,11 @@ func Getenv(environ []string, name string) (string, bool) {
 	return val, val != ""
 }
 
-// DefaultProfile is the built-in profile used when "default" is not defined.
-func DefaultProfile() Profile { return Profile{Name: "default", Mode: ModeLocal} }
+// DefaultProfile is the built-in profile used when "default" is not defined: a
+// server profile at the address agentmesh-deploy up serves on this machine.
+func DefaultProfile() Profile {
+	return Profile{Name: "default", Mode: ModeServer, Server: "http://localhost:8420"}
+}
 
 type configFile struct {
 	Profiles map[string]Profile `json:"profiles"`
@@ -350,7 +353,7 @@ func (c Config) Save() error {
 }
 
 // Resolve returns the named profile. An undefined "default" is the built-in
-// local profile; any other undefined name is an error naming the file.
+// server profile (DefaultProfile); any other undefined name is an error naming the file.
 func (c Config) Resolve(name string) (Profile, error) {
 	if err := repoconfig.ValidProfileName(name); err != nil {
 		return Profile{}, fmt.Errorf("profile %q: %w", name, err)

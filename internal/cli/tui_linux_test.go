@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/ericfitz/agentmesh/internal/bus"
 	"github.com/ericfitz/agentmesh/internal/client"
 	"github.com/ericfitz/agentmesh/internal/profile"
+	"github.com/ericfitz/agentmesh/internal/testkit"
 	"github.com/ericfitz/agentmesh/internal/tui"
 )
 
@@ -30,7 +32,7 @@ func TestRunTUIServerProfile(t *testing.T) {
 	e := newTestEnv(t)
 	hs := startHumanServer(t, e, "lab")
 
-	sam, err := client.Open(ctx, client.Options{Environ: e.Environ, Cwd: e.Home, Profile: "lab", Identity: "sam", PollInterval: 50 * time.Millisecond})
+	sam, err := client.Open(ctx, client.Options{Environ: e.Environ, Cwd: e.Home, Profile: "lab", Identity: "sam"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +66,7 @@ func TestRunTUIRailWidthSaved(t *testing.T) {
 	pinTUI(t, 100, 32)
 	e := newTestEnv(t)
 	startHumanServer(t, e, "lab")
-	sam, err := client.Open(context.Background(), client.Options{Environ: e.Environ, Cwd: e.Home, Profile: "lab", Identity: "sam", PollInterval: 50 * time.Millisecond})
+	sam, err := client.Open(context.Background(), client.Options{Environ: e.Environ, Cwd: e.Home, Profile: "lab", Identity: "sam"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +97,7 @@ func humanTUIEnv(t *testing.T) (*testEnv, *client.Conn) {
 	t.Helper()
 	e := newTestEnv(t)
 	startHumanServer(t, e, "lab")
-	sam, err := client.Open(context.Background(), client.Options{Environ: e.Environ, Cwd: e.Home, Profile: "lab", Identity: "sam", PollInterval: 50 * time.Millisecond})
+	sam, err := client.Open(context.Background(), client.Options{Environ: e.Environ, Cwd: e.Home, Profile: "lab", Identity: "sam"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,3 +140,157 @@ func TestRunTUIHostnameFallbackServer(t *testing.T) {
 		t.Fatalf("exit %d, stderr %q", code, r.stderr.String())
 	}
 }
+
+// runningTUI is a RunTUI in a goroutine fed through a pipe.
+type runningTUI struct {
+	in     *io.PipeWriter
+	out    *testkit.LockedBuffer
+	stderr *testkit.LockedBuffer
+	done   chan int
+	cancel context.CancelFunc
+}
+
+func startTUI(t *testing.T, e *testEnv, args ...string) *runningTUI {
+	t.Helper()
+	pr, pw := io.Pipe()
+	ctx, cancel := context.WithCancel(context.Background())
+	r := &runningTUI{in: pw, out: &testkit.LockedBuffer{}, stderr: &testkit.LockedBuffer{}, done: make(chan int, 1), cancel: cancel}
+	go func() { r.done <- RunTUI(ctx, args, e.Environ, pr, r.out, r.stderr) }()
+	t.Cleanup(func() {
+		cancel()
+		_ = pw.Close()
+		select {
+		case <-r.done:
+		case <-time.After(15 * time.Second):
+			t.Error("RunTUI did not return")
+		}
+	})
+	return r
+}
+
+// quit sends ctrl+c and returns RunTUI's exit code.
+func (r *runningTUI) quit(t *testing.T) int {
+	t.Helper()
+	go func() { _, _ = r.in.Write([]byte("\x03")) }()
+	select {
+	case code := <-r.done:
+		r.done <- code // the cleanup also waits for it
+		return code
+	case <-time.After(10 * time.Second):
+		t.Fatalf("RunTUI did not exit on ctrl+c (stderr %q)", r.stderr.String())
+		return -1
+	}
+}
+
+// waitUntil polls cond until it holds or the deadline passes.
+func waitUntil(t *testing.T, what string, d time.Duration, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(d)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// tuiSessionUp waits until the identities list shows a session named want.
+func tuiSessionUp(t *testing.T, b bus.Bus, want string) {
+	t.Helper()
+	waitUntil(t, "session "+want, 5*time.Second, func() bool {
+		ids, err := b.Identities(context.Background())
+		if err != nil {
+			return false
+		}
+		for _, id := range ids {
+			for _, s := range id.Sessions {
+				if s.DisplayName == want {
+					return true
+				}
+			}
+		}
+		return false
+	})
+}
+
+// driveSendAs runs the shared script for a TUI whose identity is identity: wait for
+// its session and its first frame, type a message into general, expect sam to
+// receive it from identity/macmini, then quit. wantKind, when
+// set, is the SenderKind sam must see; wantStderr is the exact stderr the TUI
+// must leave behind (nil: none), computed once the TUI has quit.
+func driveSendAs(t *testing.T, r *runningTUI, sam *client.Conn, identity string, wantKind bus.IdentityKind, wantStderr func() string) {
+	t.Helper()
+	ctx := context.Background()
+	sess, err := sam.Bus.Open(ctx, bus.OpenSessionInput{Hint: "probe"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tuiSessionUp(t, sam.Bus, identity+"/macmini")
+	waitUntil(t, "the first frame to list general", 5*time.Second, func() bool { return strings.Contains(r.out.String(), "general") })
+	if _, err := r.in.Write([]byte("i")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.in.Write([]byte("from the tui\r")); err != nil {
+		t.Fatal(err)
+	}
+	var got *bus.Message
+	prev := ""
+	already := 0 // history keeps what an earlier TUI of the same test sent
+	if wantKind == bus.IdentityHuman {
+		h, err := sam.Bus.History(ctx, bus.HistoryInput{Channel: "general", Count: 20})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range h {
+			if m.Content == "from the tui" {
+				already++
+			}
+		}
+	}
+	waitUntil(t, "sam to receive the TUI's message", 2*time.Second, func() bool {
+		msgs := []bus.Message(nil)
+		if wantKind == bus.IdentityHuman {
+			// A session with no state file takes no human message (Decision 44):
+			// sam reads the human's message through history, which applies no
+			// session rule.
+			h, err := sam.Bus.History(ctx, bus.HistoryInput{Channel: "general", Count: 20})
+			if err != nil {
+				t.Fatal(err)
+			}
+			msgs = h
+		} else {
+			res, err := sam.Bus.Receive(ctx, bus.ReceiveInput{Session: sess.ID, Ack: prev, IncludeOwn: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			prev = res.Batch
+			msgs = res.Messages
+		}
+		n := 0
+		for i := range msgs {
+			if msgs[i].Content == "from the tui" {
+				got, n = &msgs[i], n+1
+			}
+		}
+		return n > already
+	})
+	if got.Display != identity+"/macmini" || got.Sender != identity || got.Channel != "general" {
+		t.Fatalf("message %+v, want sender %s, display %s/macmini on general", *got, identity, identity)
+	}
+	if wantKind != "" && got.SenderKind != wantKind {
+		t.Fatalf("message sender kind %q, want %q", got.SenderKind, wantKind)
+	}
+	if code := r.quit(t); code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, r.stderr.String())
+	}
+	want := ""
+	if wantStderr != nil {
+		want = wantStderr()
+	}
+	if s := r.stderr.String(); s != want {
+		t.Fatalf("stderr %q, want %q", s, want)
+	}
+}
+
+// -identity names an agent's key; on a server profile the identity comes from
+// sign-in, so the flag is refused before anything is dialed.

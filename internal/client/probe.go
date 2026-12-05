@@ -62,7 +62,7 @@ func EnsureServerTrust(ctx context.Context, o Options, hc *http.Client) error {
 		p = profile.Profile{Name: sel.Name, Mode: profile.ModeServer, Server: strings.TrimSuffix(o.Server, "/"), InsecureHTTP: o.InsecureHTTP, RootThumbprint: o.RootThumbprint, Installation: o.Installation}
 	}
 	if p.Mode != profile.ModeServer {
-		return NoLocalModeError(p.Name)
+		return LocalModeError(p.Name)
 	}
 	plain, err := unauthenticated(hc, p.Server)
 	if err != nil {

@@ -3,11 +3,13 @@ package mcpcli
 import (
 	"fmt"
 	"net"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 
 	"github.com/ericfitz/agentmesh/internal/fileacl"
+	"github.com/ericfitz/agentmesh/internal/profile"
 )
 
 func lines(s string) []string {
@@ -18,13 +20,24 @@ func lines(s string) []string {
 	return strings.Split(s, "\n")
 }
 
-func TestCheckNoServerAndNoLocalMode(t *testing.T) {
-	environ, _ := testEnviron(t)
+func TestCheckNoServerAndLocalProfile(t *testing.T) {
+	environ, cfgDir := testEnviron(t)
 	t.Chdir(t.TempDir())
 	for _, c := range []string{"check", "config"} {
 		code, out, errs := run([]string{c, "-identity", "pat"}, environ)
-		if code != 2 || out != "" || !strings.Contains(errs, "has no local mode") {
+		if code != 2 || out != "" || !strings.Contains(errs, `profile "default" is not defined in`) || !strings.Contains(errs, "pass -server URL") {
 			t.Errorf("%s with no server: code %d, stdout %q, stderr %q", c, code, out, errs)
+		}
+	}
+	// A profile of mode local is refused with the local-mode message.
+	cfg := profile.Config{Path: filepath.Join(cfgDir, "config.json"), Profiles: map[string]profile.Profile{"default": {Name: "default", Mode: profile.ModeLocal}}}
+	if err := cfg.Save(); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []string{"check", "config"} {
+		code, out, errs := run([]string{c, "-identity", "pat"}, environ)
+		if code != 2 || out != "" || !strings.Contains(errs, `profile "default": mode "local" is not supported: every profile is a server profile (agentmesh-deploy up starts a local server)`) {
+			t.Errorf("%s with a local profile: code %d, stdout %q, stderr %q", c, code, out, errs)
 		}
 	}
 	// An undefined named profile with no -server is a usage error too.

@@ -29,9 +29,9 @@ func TestLoginHumanIdentityRefused(t *testing.T) {
 	if code != 2 || !strings.Contains(errb.String(), "-identity does not apply") {
 		t.Fatalf("exit %d stderr %q", code, errb.String())
 	}
-	// A local profile is refused by the existing mode check.
+	// The default profile has no oidc setting: login -human says so (exit 2).
 	errb = testkit.LockedBuffer{}
-	if code := RunLogin(context.Background(), []string{"-human"}, e.Environ, nil, &out, &errb); code != 2 || !strings.Contains(errb.String(), "server profiles only") {
-		t.Fatalf("local: exit %d stderr %q", code, errb.String())
+	if code := RunLogin(context.Background(), []string{"-human"}, e.Environ, nil, &out, &errb); code != 2 || !strings.Contains(errb.String(), "needs an oidc setting") {
+		t.Fatalf("no oidc: exit %d stderr %q", code, errb.String())
 	}
 }

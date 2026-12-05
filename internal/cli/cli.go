@@ -6,7 +6,6 @@ import (
 	"io"
 
 	"github.com/ericfitz/agentmesh/internal/client"
-	"github.com/ericfitz/agentmesh/internal/client/localmode"
 	"github.com/ericfitz/agentmesh/internal/mcpserver"
 	"github.com/ericfitz/agentmesh/internal/version"
 )
@@ -86,7 +85,6 @@ func runMCP(ctx context.Context, args []string, environ []string, _ io.Reader, _
 		_, _ = fmt.Fprintln(stderr, err)
 		return 1
 	}
-	opts.Client.Local = localmode.Open
 	if err := mcpserver.Run(ctx, opts); err != nil {
 		return fail(stderr, err)
 	}

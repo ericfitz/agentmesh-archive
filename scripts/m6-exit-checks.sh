@@ -32,11 +32,11 @@
 #       internal/gen/... or internal/bus/local (issue #29; internal/tui is also
 #       allowlisted by m8; internal/mcpcli's internal/cli ban is m10's).
 #       --deps-only runs inside make verify.
-#   client group ./internal/client (the package alone, not internal/client/localmode)
+#   client group ./internal/client
 #       must not import internal/core or below (except internal/core/notify, a
 #       leaf), internal/server, internal/bus/local or
-#       internal/store/{sqlite,postgres,sqlstore}: local mode is the injected
-#       Options.Local opener (open note: mcp-only-client 1)
+#       internal/store/{sqlite,postgres,sqlstore}: there is no local mode (ADR 0030
+#       plan 3 Task 17; open note: mcp-only-client 1)
 #   sign-in group ./internal/oidcclient ./internal/oidctest
 #       import no package of this module (oidcclient is stdlib-only and oidctest
 #       stdlib plus go-jose by convention: the direct-import check cannot tell a

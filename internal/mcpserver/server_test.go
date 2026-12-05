@@ -13,16 +13,20 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/ericfitz/agentmesh/internal/auth/keys"
 	"github.com/ericfitz/agentmesh/internal/bus"
 	"github.com/ericfitz/agentmesh/internal/client"
+	"github.com/ericfitz/agentmesh/internal/credential"
 	"github.com/ericfitz/agentmesh/internal/mcpserver"
 	"github.com/ericfitz/agentmesh/internal/procs"
 	"github.com/ericfitz/agentmesh/internal/profile"
 )
 
-// testEnv is a temp HOME, config dir and data dir with a local profile
-// `default` whose identity is pat. The tests that open a Bus use serverEnv
-// (serverenv_linux_test.go), which makes the profile a server profile.
+// testEnv is a temp HOME, config dir and data dir with a server profile
+// `default` at http://127.0.0.1:1, a port nothing listens on, whose identity is
+// pat: a native test that dials by mistake fails at once and never reaches a
+// developer's deployment on port 8420. The tests that need a server use
+// serverEnv (serverenv_linux_test.go), which points the profile at a real one.
 type testEnv struct {
 	Home, ConfigDir, DataDir string
 	Environ                  []string
@@ -41,7 +45,7 @@ func newTestEnv(t *testing.T) *testEnv {
 	}
 	e.Environ = []string{"HOME=" + e.Home, "AGENTMESH_CONFIG_DIR=" + e.ConfigDir, "AGENTMESH_DATA_DIR=" + e.DataDir, "PATH=" + os.Getenv("PATH")}
 	e.Config = profile.Config{Path: e.ConfigDir + "/config.json", Profiles: map[string]profile.Profile{
-		"default": {Name: "default", Mode: profile.ModeLocal, Identity: "pat"},
+		"default": {Name: "default", Mode: profile.ModeServer, Server: "http://127.0.0.1:1", Identity: "pat"},
 	}}
 	if err := e.Config.Save(); err != nil {
 		t.Fatal(err)
@@ -51,7 +55,21 @@ func newTestEnv(t *testing.T) *testEnv {
 
 // clientOptions are the client.Options every server and conn in a test use.
 func (e *testEnv) clientOptions() client.Options {
-	return client.Options{Environ: e.Environ, Cwd: e.Home, PollInterval: 50 * time.Millisecond, Now: e.Now}
+	return client.Options{Environ: e.Environ, Cwd: e.Home, Now: e.Now}
+}
+
+// saveCredential writes a generated key for identity under the default
+// profile: the credential a registered client holds, which lets client.Open
+// build its Bus without a server to register with.
+func (e *testEnv) saveCredential(t *testing.T, identity string) {
+	t.Helper()
+	k, err := keys.Generate(keys.EdDSA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := (credential.Store{Dir: profile.CredentialDir(e.ConfigDir, "default")}).Save(identity, k); err != nil {
+		t.Fatal(err)
+	}
 }
 
 type fakeProc struct {

@@ -19,7 +19,7 @@
 # hold; otherwise one line per hit and exit 1:
 #   (a) transitive: every package of `go list -deps ./cmd/agentmesh-mcponly`
 #       that is internal/core/... (except internal/core/notify, a leaf),
-#       internal/{server,tui,cli,slackapi,slackbridge,bus/local,client/localmode},
+#       internal/{server,tui,cli,slackapi,slackbridge,bus/local},
 #       internal/store/{sqlite,postgres,sqlstore}, internal/gen/spec, pgx,
 #       kin-openapi, gorilla/mux, slack-go, modernc.org/ or charm.land/ prints
 #       deps_violation=<pkg> [rule transitive]
@@ -62,7 +62,7 @@ HELP_LEAVES=(overview connect register configure verify troubleshoot)
 
 # The leaf names of internal/e2e's TestMCPOnly (scripts/check-gates-selftest.sh
 # block 33 keeps the same list).
-LEAVES=(1-check-reach 2-register-from-token-file 3-register-again 4-check-identity 5-config 6-serve-stdio 7-register-without-token 8-check-unregistered-key 9-no-local-mode)
+LEAVES=(1-check-reach 2-register-from-token-file 3-register-again 4-check-identity 5-config 6-serve-stdio 7-register-without-token 8-check-unregistered-key 9-local-profile-refused)
 
 if [ "$#" -ne 1 ]; then
 	usage
@@ -111,7 +111,7 @@ trap 'rm -rf "$tmp"' EXIT
 cd "$ROOT"
 
 # (a) the transitive set.
-transitive="^$MOD/internal/core(/|\$)|^$MOD/internal/(server|tui|cli|slackapi|slackbridge|bus/local|client/localmode)(/|\$)|^$MOD/internal/store/(sqlite|postgres|sqlstore)(/|\$)|^$MOD/internal/gen/spec\$|^github.com/(jackc/pgx|getkin/kin-openapi|gorilla/mux|slack-go/slack)|^modernc.org/|^charm.land/"
+transitive="^$MOD/internal/core(/|\$)|^$MOD/internal/(server|tui|cli|slackapi|slackbridge|bus/local)(/|\$)|^$MOD/internal/store/(sqlite|postgres|sqlstore)(/|\$)|^$MOD/internal/gen/spec\$|^github.com/(jackc/pgx|getkin/kin-openapi|gorilla/mux|slack-go/slack)|^modernc.org/|^charm.land/"
 go list -deps "$BIN" >"$tmp/deps.txt"
 while IFS= read -r pkg; do
 	[ -n "$pkg" ] || continue

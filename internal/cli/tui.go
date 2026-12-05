@@ -39,7 +39,7 @@ var testTUITable procs.Table
 // usage or resolution error.
 func RunTUI(ctx context.Context, args []string, environ []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs := newFlagSet("tui", stderr)
-	o := client.Options{Environ: environ, Maintenance: true}
+	o := client.Options{Environ: environ}
 	client.Flags(fs, &o)
 	logFile := fs.String("log-file", "", "diagnostic log file (default: AGENTMESH_LOG_FILE, then <data dir>/logs/tui-<pid>.log)")
 	if err := fs.Parse(args); err != nil {

@@ -104,6 +104,14 @@ type answerBus struct {
 	ins    []bus.ReceiveInput
 }
 
+// Open and Close answer a throwaway session: the Bus under the layer is a
+// server profile whose server does not exist.
+func (a *answerBus) Open(context.Context, bus.OpenSessionInput) (bus.Session, error) {
+	return bus.Session{ID: "throwaway", Identity: "pat", DisplayName: "pat/throwaway"}, nil
+}
+
+func (a *answerBus) Close(context.Context, bus.CloseSessionInput) error { return nil }
+
 func (a *answerBus) Receive(_ context.Context, in bus.ReceiveInput) (bus.ReceiveResult, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -122,14 +130,13 @@ func (a *answerBus) Search(context.Context, bus.SearchInput) (bus.SearchResult, 
 func withLayer(t *testing.T, e *testEnv, s *signer) *answerBus {
 	t.Helper()
 	a := &answerBus{}
-	testConn = func(c *client.Conn) {
+	stubConn(t, func(c *client.Conn) {
 		a.Bus = c.Bus
 		c.Bus = client.NewLayer(a, client.LayerOptions{
 			Store: s.store, DataDir: e.DataDir, Profile: "default", Identity: "pat", SessionRules: true,
 			Expect: trust.Expect{Server: provServer},
 		})
-	}
-	t.Cleanup(func() { testConn = nil })
+	})
 	return a
 }
 

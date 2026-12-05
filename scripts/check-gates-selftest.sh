@@ -1362,19 +1362,7 @@ block_replaced_exit_ignored() {
 		fi
 	fi
 	revert
-	# 2. A local Watch that cannot see another connection's send: the in-process
-	# notifier replaces the polling one.
-	if mutate_file "$label" internal/client/localmode/localmode.go 'n = notify.NewPolling(poll)' 'n, _ = notify.NewMemory(), poll'; then
-		if [ "$(grep -c 'notify.NewMemory()' "$wt/internal/client/localmode/localmode.go")" -ne 1 ]; then
-			problem "$label" "localmode.go: notify.NewMemory() count is not 1"
-		else
-			log="$tmp/b24b.log"
-			(cd "$wt" && go test -count=1 -run '^TestLocalWatchWakesAcrossConns$' ./internal/client/localmode/ >"$log" 2>&1) || true
-			grep -qF -- '--- FAIL' "$log" || problem "$label" "polling mutation: log lacks '--- FAIL': $(tail -n 3 "$log" | tr '\n' ' ')"
-		fi
-	fi
-	revert
-	# 3. The harness-gone cause: cancel(nil) maps through cancelCause to
+	# 2. The harness-gone cause: cancel(nil) maps through cancelCause to
 	# errReplaced, so both 4 cells read 3.
 	if mutate_file "$label" internal/procs/harness.go 'cancel(ErrHarnessGone)' 'cancel(nil)'; then
 		if [ "$(grep -c 'cancel(nil)' "$wt/internal/procs/harness.go")" -ne 1 ] || [ "$(grep -c 'cancel(ErrHarnessGone)' "$wt/internal/procs/harness.go" || true)" -ne 0 ]; then
@@ -1435,9 +1423,9 @@ block_m8_exit_script_fires() {
 	[ "$rc" -eq 2 ] || problem "$label" "no argument: exit $rc, expected 2"
 	# TestRunTUIServerProfile is Linux-only: the server group runs on Linux, in the container or in place.
 	(cd "$wt" && go test -count=1 -v -run '^(TestBothModes|TestNoInboxView|TestRunTUI.*)$' ./internal/tui/ ./internal/cli/) >"$real" 2>&1 || true
-	m8_expect "$label" 0 "$real" modes=2 noinbox=1 cli=2 fail=0 words_ok=1 deps_ok=1
+	m8_expect "$label" 0 "$real" modes=2 noinbox=1 cli=1 fail=0 words_ok=1 deps_ok=1
 	sed '/TestRunTUIServerProfile/d' "$real" >"$tmp/b25-m8-cli.log"
-	m8_expect "$label" 1 "$tmp/b25-m8-cli.log" cli=1
+	m8_expect "$label" 1 "$tmp/b25-m8-cli.log" cli=0
 	sed '/TestBothModes\/server/d' "$real" >"$tmp/b25-m8-one.log"
 	m8_expect "$label" 1 "$tmp/b25-m8-one.log" modes=1
 	sed 's/^\(    --- \)PASS\(: TestBothModes\/local\)/\1FAIL\2/' "$real" >"$tmp/b25-m8-fail.log"
@@ -1679,7 +1667,7 @@ block_agent_status_rules_fire() {
 
 # --- 33. m10-deps-rule-fires ----------------------------------------------------------
 # Docker-free. scripts/m10-exit-checks.sh --deps-only guards the MCP-only binary:
-# the clean tree passes with 14 modules, a probe that pulls local mode, a Store
+# the clean tree passes with 14 modules, a probe that pulls the server, a Store
 # engine or an unlisted module into the binary fails naming it, a direct
 # internal/cli import by internal/mcpcli fails (the other direct bans are m6's
 # consumer group), and the one allowed core edge (internal/core/notify) stays
@@ -1687,7 +1675,7 @@ block_agent_status_rules_fire() {
 # missing log, and its counts on a synthetic log (a deleted, failed or repeated
 # leaf line and a package FAIL) are checked.
 # open note: mcp-only-client 9
-M10_LEAVES=(1-check-reach 2-register-from-token-file 3-register-again 4-check-identity 5-config 6-serve-stdio 7-register-without-token 8-check-unregistered-key 9-no-local-mode)
+M10_LEAVES=(1-check-reach 2-register-from-token-file 3-register-again 4-check-identity 5-config 6-serve-stdio 7-register-without-token 8-check-unregistered-key 9-local-profile-refused)
 
 M10_HELP_LEAVES=(overview connect register configure verify troubleshoot)
 
@@ -1721,7 +1709,7 @@ block_m10_deps_rule_fires() {
 	else
 		problem "$label" "clean tree: expected exit 0: $(tail -n 3 "$log" | tr '\n' ' ')"
 	fi
-	deps_probe "$label" internal/mcpcli/probe_m10.go "$m/internal/client/localmode" "deps_violation=$m/internal/client/localmode [rule transitive]" m10-exit-checks.sh
+	deps_probe "$label" internal/mcpcli/probe_m10.go "$m/internal/server" "deps_violation=$m/internal/server [rule transitive]" m10-exit-checks.sh
 	deps_probe "$label" internal/client/probe_m10.go "$m/internal/store/sqlite" "deps_violation=$m/internal/store/sqlite [rule transitive]" m10-exit-checks.sh
 	deps_probe "$label" internal/mcpcli/probe_m10.go github.com/jmoiron/sqlx "module_violation=github.com/jmoiron/sqlx" m10-exit-checks.sh
 	printf 'package mcpcli\n\nimport _ "%s"\n' "$m/internal/core/notify" >"$wt/internal/mcpcli/probe_m10.go"

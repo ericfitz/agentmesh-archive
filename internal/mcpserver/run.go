@@ -60,7 +60,6 @@ func Run(ctx context.Context, o Options) error {
 	if o.Table == nil {
 		o.Table = procs.System
 	}
-	o.Client.Maintenance = true // the local-mode maintenance tick; server mode ignores it
 
 	if n, err := sessionstate.Sweep(dataDir, o.Table); err != nil {
 		log.Warn("sweeping the session state files failed", "err", err)

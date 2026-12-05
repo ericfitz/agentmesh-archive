@@ -25,7 +25,12 @@ func TestOneShotCallsDiscoverOnce(t *testing.T) {
 	}
 	rt := &pathCounter{}
 	prev := testClientOptions
-	testClientOptions = func(o *client.Options) { prev(o); o.HTTP = &http.Client{Transport: rt} }
+	testClientOptions = func(o *client.Options) {
+		if prev != nil {
+			prev(o)
+		}
+		o.HTTP = &http.Client{Transport: rt}
+	}
 	t.Cleanup(func() { testClientOptions = prev })
 
 	var out2, err2 testkit.LockedBuffer

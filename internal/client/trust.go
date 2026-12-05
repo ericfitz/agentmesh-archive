@@ -30,6 +30,27 @@ const discoverTimeout = 10 * time.Second
 // which is the error of a call to it. The returned Store is the profile's trust
 // directory whether or not it holds a pin; use wrapTrust to put the layer on a
 // Bus.
+// DiscoverError is Open's failure to reach the server for first contact: no
+// pin is held, so there is no trust to go on with. It is not a ResolveError
+// (the operator changes nothing in a flag or a file); a caller that answers in
+// the Bus's terms maps it to unavailable, retryable. For the built-in default
+// profile the text also names the two ways to get a server (plan 3 ruling 8).
+type DiscoverError struct {
+	Server string
+	Err    error
+	hint   bool
+}
+
+func (e *DiscoverError) Error() string {
+	s := fmt.Sprintf("discover %s: %v", e.Server, e.Err)
+	if e.hint {
+		s += deployHint
+	}
+	return s
+}
+
+func (e *DiscoverError) Unwrap() error { return e.Err }
+
 func ensureTrust(ctx context.Context, o Options, r Resolved, plain *gen.ClientWithResponses) (trust.Store, error) {
 	p := r.Profile
 	st := trust.Store{Dir: trust.Dir(r.ConfigDir, p.Name)}
@@ -75,7 +96,7 @@ func ensureTrust(ctx context.Context, o Options, r Resolved, plain *gen.ClientWi
 			say("profile %s: discover at %s failed (%v); going on with the trust held for it", p.Name, p.Server, err)
 			return st, nil
 		}
-		return st, fmt.Errorf("discover %s: %w", p.Server, err)
+		return st, &DiscoverError{Server: p.Server, Err: err, hint: r.BuiltInDefault}
 	}
 	acc, err := st.Accept(b, exp, o.AcceptNewRoot)
 	if err != nil {

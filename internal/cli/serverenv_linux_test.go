@@ -152,4 +152,7 @@ func TestServerEnvFixture(t *testing.T) {
 	if testClientOptions != nil || procs.HarnessPollInterval != prevPoll || selfPID() != prevSelf {
 		t.Fatal("the globals were not restored after the cleanup")
 	}
+	if _, ok := processTable.(*fakeTable); ok {
+		t.Fatal("processTable is still the fake after the cleanup")
+	}
 }

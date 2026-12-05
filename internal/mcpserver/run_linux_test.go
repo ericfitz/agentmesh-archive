@@ -247,3 +247,24 @@ func TestStateFileRecordsAbsoluteLogFile(t *testing.T) {
 		t.Fatalf("state log_file %q is not the absolute path", f.LogFile)
 	}
 }
+
+func logFiles(t *testing.T, e *testEnv) []string {
+	t.Helper()
+	m, err := filepath.Glob(filepath.Join(e.DataDir, "logs", "mcp-*.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if cond() {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for %s", what)
+}

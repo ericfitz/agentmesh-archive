@@ -33,8 +33,7 @@ func (f *fakeKeysBus) RotateSigningKey(_ context.Context, in bus.RotateSigningKe
 func useFakeKeys(t *testing.T) *fakeKeysBus {
 	t.Helper()
 	fake := &fakeKeysBus{}
-	testConn = func(c *client.Conn) { fake.Bus = c.Bus; c.Bus = fake }
-	t.Cleanup(func() { testConn = nil })
+	stubConn(t, func(c *client.Conn) { fake.Bus = c.Bus; c.Bus = fake })
 	return fake
 }
 
@@ -127,19 +126,6 @@ func TestSigningKeysBusError(t *testing.T) {
 	}
 }
 
-// On a local profile there are no signing keys; the conformance suite and the
-// server answer the same way.
-func TestSigningKeysCommandsUnavailableLocally(t *testing.T) {
-	e := adminEnv(t)
-	run := runner(e, RunSigningKeys)
-	for _, args := range [][]string{{"list"}, {"rotate"}} {
-		code, _, er := run(args...)
-		if code != 1 || !strings.Contains(er, "agentmesh: unavailable: "+bus.SigningKeysNotConfigured) {
-			t.Fatalf("%v: %d %q", args, code, er)
-		}
-	}
-}
-
 func TestSigningKeysUsage(t *testing.T) {
 	e := adminEnv(t)
 	run := runner(e, RunSigningKeys)
@@ -175,17 +161,5 @@ func TestRotateNeedsOIDC(t *testing.T) {
 	code, out, er := runner(e, RunSigningKeys)("rotate", "-profile", "lab")
 	if code != 2 || out != "" || !strings.Contains(er, "oidc") || !strings.Contains(er, `"lab"`) {
 		t.Fatalf("exit %d stdout %q stderr %q", code, out, er)
-	}
-}
-
-func TestRotateLocalProfile(t *testing.T) {
-	e := adminEnv(t)
-	opened := 0
-	prev := testOpenBrowser
-	testOpenBrowser = func(string) error { opened++; return nil }
-	t.Cleanup(func() { testOpenBrowser = prev })
-	code, out, er := runner(e, RunSigningKeys)("rotate")
-	if code != 1 || out != "" || !strings.Contains(er, "agentmesh: unavailable: "+bus.SigningKeysNotConfigured) || opened != 0 {
-		t.Fatalf("exit %d stdout %q stderr %q opens %d", code, out, er, opened)
 	}
 }

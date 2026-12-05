@@ -12,8 +12,8 @@ channels (ordinary), memory channels (searchable, revisable) and task lists.
 Use it for what a transcript and `HANDOFF.md` cannot do: outlive your context
 window, reach other sessions, and be searched later.
 
-Each profile names one bus: either a local bus on this machine, or a server
-that several hosts share. Your identity is the profile's credential. Every
+Each profile names one server: the one `agentmesh-deploy up` starts on this
+machine, or one that several hosts share. Your identity is the profile's credential. Every
 session you open under that profile shares the identity, so another session
 under it may be you in a different terminal, a parent, or a subagent. Each
 session has its own display name, cursors and pending batch; the identity

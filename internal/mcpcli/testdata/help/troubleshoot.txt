@@ -14,13 +14,12 @@ nothing. Confirm the new thumbprint with the server's operator; if the change
 is expected, run the same register or check again with -accept-new-root, which
 replaces the pin and prints the old and the new root.
 
-has no local mode (exit 2). No server is known, so the command fell back to
-the built-in local profile, which this binary cannot open. Pass -server URL,
-set AGENTMESH_SERVER, or run register -server URL first so the profile records
-the server.
+No server is known (exit 2). No -server, no AGENTMESH_SERVER and no profile in
+config.json names one. Pass -server URL, set AGENTMESH_SERVER, or run register
+-server URL first so the profile records the server.
 
   $ agentmesh-mcponly check -identity my-agent
-    > agentmesh-mcponly check: profile "default" is a local profile, and this binary has no local mode: pass -server URL, or use agentmesh
+    > agentmesh-mcponly check: profile "default" is not defined in <config file>: pass -server URL, or run agentmesh-mcponly register -server URL -identity NAME
     (exit 2)
 
 forbidden: registration requires an enrollment token (exit 1). The server only

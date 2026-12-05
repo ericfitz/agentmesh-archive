@@ -7,9 +7,9 @@
 # The log must come from a Linux run (`make test-linux CMD='go test -v ...'`): TestRunTUIServerProfile is in
 # a *_linux_test.go file and does not run natively on a Mac or Windows. It must exist and be non-empty (exit 2 naming the
 # path). The script prints modes=<n> (the TestBothModes local and server
-# subtests), noinbox=<n>, cli=<n> (TestRunTUILocalProfile and
-# TestRunTUIServerProfile) and fail=<n> (every --- FAIL line), and exits 1
-# unless fail=0, modes=2, noinbox=1 and cli=2.
+# subtests), noinbox=<n>, cli=<n> (TestRunTUIServerProfile alone: the local
+# profile is gone, ADR 0030 plan 3 ruling 11) and fail=<n> (every --- FAIL
+# line), and exits 1 unless fail=0, modes=2, noinbox=1 and cli=1.
 #
 # The word check: no non-test Go file under internal/tui may use the words
 # of v1's direct-message and merged-view design (comments included), and
@@ -68,14 +68,14 @@ fi
 count() { grep -c -E "$1" "$log" || true; }
 modes="$(count '^[[:space:]]+--- PASS: TestBothModes/(local|server) \([0-9.]+s\)$')"
 noinbox="$(count '^--- PASS: TestNoInboxView \([0-9.]+s\)$')"
-cli="$(count '^--- PASS: TestRunTUI(LocalProfile|ServerProfile) \([0-9.]+s\)$')"
+cli="$(count '^--- PASS: TestRunTUIServerProfile \([0-9.]+s\)$')"
 fail="$(count '^[[:space:]]*--- FAIL')"
 echo "modes=$modes"
 echo "noinbox=$noinbox"
 echo "cli=$cli"
 echo "fail=$fail"
 rc=0
-if [ "$fail" -ne 0 ] || [ "$modes" -ne 2 ] || [ "$noinbox" -ne 1 ] || [ "$cli" -ne 2 ]; then
+if [ "$fail" -ne 0 ] || [ "$modes" -ne 2 ] || [ "$noinbox" -ne 1 ] || [ "$cli" -ne 1 ]; then
 	rc=1
 fi
 

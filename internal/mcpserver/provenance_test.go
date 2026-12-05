@@ -12,10 +12,12 @@ import (
 	"github.com/ericfitz/agentmesh/internal/mcpserver"
 )
 
-// provBus wraps the real local Bus and answers Receive, Watch, History and
-// Search from canned values, so a test can hand the tools what the client
+// provBus wraps the opened Bus (a server profile whose server does not exist:
+// the seam is mcpserver.SetTestConn) and answers Open, Receive, Watch, History
+// and Search from canned values, so a test can hand the tools what the client
 // layer (verify.go, session.go) produces: origin, in_context, renamed and
-// dropped entries.
+// dropped entries. Every other method reaches the unreachable server and
+// answers unavailable.
 type provBus struct {
 	bus.Bus
 	mu      sync.Mutex
@@ -25,6 +27,10 @@ type provBus struct {
 	history []bus.Message
 	search  bus.SearchResult
 	memory  bus.Message
+}
+
+func (p *provBus) Open(context.Context, bus.OpenSessionInput) (bus.Session, error) {
+	return bus.Session{ID: "s1", Identity: "pat", DisplayName: "pat", ResumeToken: "tok"}, nil
 }
 
 func (p *provBus) GetMemory(context.Context, int64) (bus.Message, error) { return p.memory, nil }
@@ -62,19 +68,11 @@ func (p *provBus) calls() (recv, watch int) {
 func provServer(t *testing.T, p *provBus) (*running, string) {
 	t.Helper()
 	e := newTestEnv(t)
-	real := localOpener()
+	e.saveCredential(t, "pat")
 	e.Environ = append(e.Environ, "AGENTMESH_IDENTITY=pat")
-	r := startServer(t, e, newFakeTable(), "test-client", func(o *mcpserver.Options) {
-		o.Client.Local = func(ctx context.Context, co client.Options, res client.Resolved) (*client.Conn, error) {
-			c, err := real(ctx, co, res)
-			if err != nil {
-				return nil, err
-			}
-			p.Bus = c.Bus
-			c.Bus = p
-			return c, nil
-		}
-	})
+	t.Cleanup(mcpserver.SetTestConn(func(c *client.Conn) { p.Bus = c.Bus; c.Bus = p }))
+	// NoDiscover: Open makes no discover call, so it needs no server.
+	r := startServer(t, e, newFakeTable(), "test-client", func(o *mcpserver.Options) { o.Client.NoDiscover = true })
 	sid := str(r.must(t, "register", nil), "session")
 	return r, sid
 }

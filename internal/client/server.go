@@ -37,7 +37,11 @@ func openServer(ctx context.Context, o Options, r Resolved) (*Conn, error) {
 			if reg == "" {
 				reg = "agentmesh register"
 			}
-			return nil, resolveErr(fmt.Errorf("no credential for %q in profile %q: run %s", r.Identity, p.Name, reg))
+			hint := ""
+			if r.BuiltInDefault {
+				hint = deployHint
+			}
+			return nil, resolveErr(fmt.Errorf("no credential for %q in profile %q: run %s%s", r.Identity, p.Name, reg, hint))
 		}
 		k, _, err := r.Credentials.Load(r.Identity)
 		if err != nil {

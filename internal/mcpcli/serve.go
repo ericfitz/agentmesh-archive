@@ -10,8 +10,7 @@ import (
 )
 
 // serveOptions parses `serve`'s flags and builds the server's options. The
-// code is -1 to proceed, else the exit code. Options.Client.Local stays nil:
-// this binary has no local mode (open note: mcp-only-client 1).
+// code is -1 to proceed, else the exit code.
 func serveOptions(args, environ []string, stderr io.Writer) (mcpserver.Options, int) {
 	fs := newFlagSet("serve", stderr)
 	o := client.Options{Environ: environ}

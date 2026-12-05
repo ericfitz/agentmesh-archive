@@ -709,15 +709,6 @@ func TestCertificateAnywhereInAnswer(t *testing.T) {
 	}
 }
 
-func TestLocalProfileHasNoLayer(t *testing.T) {
-	in := &fakeInner{}
-	var made bus.Bus = in
-	conn := NewConn(made, Resolved{}, nil, nil, nil)
-	if _, ok := conn.Bus.(*trustBus); ok {
-		t.Fatal("the layer is on a Bus opened by a local opener")
-	}
-}
-
 func TestDropLoggedOnce(t *testing.T) {
 	h := newHierarchy(t)
 	e := newLayerEnv(t, layerCfg{h: h, inters: true})

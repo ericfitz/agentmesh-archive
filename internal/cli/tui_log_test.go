@@ -6,7 +6,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -20,57 +19,6 @@ func TestTUILogFlagUsage(t *testing.T) {
 	code := RunTUI(context.Background(), []string{"-log-file"}, e.Environ, strings.NewReader(""), io.Discard, &stderr)
 	if code != 2 {
 		t.Errorf("missing -log-file value: exit %d", code)
-	}
-}
-
-// openWarnEnv returns an env whose SQLite file exists with mode 0644.
-func openWarnEnv(t *testing.T) *testEnv {
-	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("Windows has no Unix mode bits, so sqlite never warns about the database file's permissions")
-	}
-	e := newTestEnv(t)
-	if _, code := tuiLocalUpAndQuit(t, e, "-identity", "eric", "-log-file", filepath.Join(t.TempDir(), "first.log")); code != 0 {
-		t.Fatalf("first run exit %d", code)
-	}
-	db := filepath.Join(e.DataDir, "agentmesh.sqlite")
-	if err := os.Chmod(db, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	return e
-}
-
-const openWarning = "readable or writable by other accounts"
-
-func TestTUIOpenWarningOnStderrAndInLog(t *testing.T) {
-	pinTUI(t, 80, 24)
-	e := openWarnEnv(t)
-	path := filepath.Join(t.TempDir(), "w.log")
-	r, code := tuiLocalUpAndQuit(t, e, "-identity", "eric", "-log-file", path)
-	if code != 0 {
-		t.Fatalf("exit %d", code)
-	}
-	if !strings.Contains(r.stderr.String(), openWarning) {
-		t.Errorf("stderr lacks the open warning: %q", r.stderr.String())
-	}
-	if b, _ := os.ReadFile(path); !strings.Contains(string(b), openWarning) {
-		t.Errorf("log lacks the open warning: %q", b)
-	}
-}
-
-func TestTUIOpenWarningWithUnwritableLog(t *testing.T) {
-	pinTUI(t, 80, 24)
-	e := openWarnEnv(t)
-	blocker := filepath.Join(t.TempDir(), "file")
-	if err := os.WriteFile(blocker, []byte("x"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	r, code := tuiLocalUpAndQuit(t, e, "-identity", "eric", "-log-file", filepath.Join(blocker, "x.log"))
-	if code != 0 {
-		t.Fatalf("exit %d", code)
-	}
-	if !strings.Contains(r.stderr.String(), openWarning) {
-		t.Errorf("stderr lacks the open warning: %q", r.stderr.String())
 	}
 }
 
@@ -98,15 +46,4 @@ func TestTUIFailedStartRemovesItsLog(t *testing.T) {
 	if _, err := os.Stat(named); err != nil {
 		t.Errorf("a named log file was removed: %v", err)
 	}
-}
-
-// tuiLocalUpAndQuit starts the TUI on the local default profile as eric (the
-// open-warning tests are local-mode only: they are about the SQLite file),
-// waits for its session, quits and returns the exit code.
-func tuiLocalUpAndQuit(t *testing.T, e *testEnv, args ...string) (*runningTUI, int) {
-	t.Helper()
-	sam := e.conn(t, "sam")
-	r := startTUI(t, e, args...)
-	tuiSessionUp(t, sam.Bus, "eric/macmini")
-	return r, r.quit(t)
 }

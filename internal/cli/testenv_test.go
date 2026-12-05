@@ -17,11 +17,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ericfitz/agentmesh/internal/auth/keys"
 	"github.com/ericfitz/agentmesh/internal/bus"
 	"github.com/ericfitz/agentmesh/internal/client"
-	"github.com/ericfitz/agentmesh/internal/client/localmode"
-	"github.com/ericfitz/agentmesh/internal/core"
-	"github.com/ericfitz/agentmesh/internal/core/identities"
+	"github.com/ericfitz/agentmesh/internal/credential"
 	"github.com/ericfitz/agentmesh/internal/procs"
 	"github.com/ericfitz/agentmesh/internal/profile"
 	"github.com/ericfitz/agentmesh/internal/sessionstate"
@@ -30,20 +29,19 @@ import (
 // testHarness is the fake harness ref every state file in this package uses.
 var testHarness = procs.Ref{Pid: 10, Start: 5}
 
-// pinned is core.Defaults with the wake merge window off, so a wake does not
-// wait two seconds for more messages.
-func pinned() *core.Config {
-	c := core.Defaults()
-	c.WatchMergeSeconds = 0
-	return &c
-}
-
 type testEnv struct {
 	Home, ConfigDir, DataDir string
 	Environ                  []string // HOME, AGENTMESH_CONFIG_DIR, AGENTMESH_DATA_DIR, PATH
 	Config                   profile.Config
 }
 
+// newTestEnv is a temp HOME, config dir and data dir whose profile `default` is
+// a server profile at http://127.0.0.1:1, a port nothing listens on, with
+// identity pat and a credential for it. A native test that dials by mistake
+// fails at once and never reaches a developer's deployment on port 8420; a
+// stub Bus goes in front of the opened one through testConn (the Conn is
+// built without a server: Open dials nothing until the first call). The tests
+// that need a server use newServerEnv (serverenv_linux_test.go).
 func newTestEnv(t *testing.T) *testEnv {
 	t.Helper()
 	root := t.TempDir()
@@ -55,17 +53,21 @@ func newTestEnv(t *testing.T) *testEnv {
 	}
 	e.Environ = []string{"HOME=" + e.Home, "AGENTMESH_CONFIG_DIR=" + e.ConfigDir, "AGENTMESH_DATA_DIR=" + e.DataDir, "PATH=" + os.Getenv("PATH")}
 	e.Config = profile.Config{Path: filepath.Join(e.ConfigDir, "config.json"), Profiles: map[string]profile.Profile{
-		"default": {Name: "default", Mode: profile.ModeLocal, Identity: "pat"},
+		"default": {Name: "default", Mode: profile.ModeServer, Server: "http://127.0.0.1:1", Identity: "pat"},
 	}}
 	if err := e.Config.Save(); err != nil {
 		t.Fatal(err)
 	}
+	k, err := keys.Generate(keys.EdDSA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := (credential.Store{Dir: profile.CredentialDir(e.ConfigDir, "default")}).Save("pat", k); err != nil {
+		t.Fatal(err)
+	}
 
 	prevOpts, prevPoll, prevTable, prevSelf := testClientOptions, procs.HarnessPollInterval, processTable, selfPID
-	testClientOptions = func(o *client.Options) {
-		o.PollInterval = 50 * time.Millisecond
-		o.Local = localmode.Opener(localmode.Options{Config: pinned()})
-	}
+	testClientOptions = nil
 	procs.HarnessPollInterval = 10 * time.Millisecond
 	tbl := newFakeTable()
 	tbl.set(10, 1, 5, "claude")
@@ -78,11 +80,25 @@ func newTestEnv(t *testing.T) *testEnv {
 	return e
 }
 
-// conn opens the default profile as identity with the same pins as
-// testClientOptions, plus tune; it is closed in t.Cleanup.
+// stubConn is the seam of the tests that put a stub Bus in front of the opened
+// one: every Conn a command opens goes through f (testConn), and Open makes no
+// discover call (NoDiscover) and, for a human sign-in, obtains no bearer
+// (HumanDeferSignIn), so neither the default profile's server nor an oidc
+// provider need exist. Both are restored in t.Cleanup.
+func stubConn(t *testing.T, f func(*client.Conn)) {
+	t.Helper()
+	prevConn, prevOpts := testConn, testClientOptions
+	testConn = f
+	testClientOptions = func(o *client.Options) { o.NoDiscover, o.HumanDeferSignIn = true, true }
+	t.Cleanup(func() { testConn, testClientOptions = prevConn, prevOpts })
+}
+
+// conn opens the default profile as identity, plus tune; it is closed in
+// t.Cleanup. A test that names another profile (tune sets o.Profile) opens a
+// server profile it wrote itself.
 func (e *testEnv) conn(t *testing.T, identity string, tune ...func(*client.Options)) *client.Conn {
 	t.Helper()
-	o := client.Options{Environ: e.Environ, Cwd: e.Home, Identity: identity, PollInterval: 50 * time.Millisecond, Local: localmode.Opener(localmode.Options{Config: pinned()})}
+	o := client.Options{Environ: e.Environ, Cwd: e.Home, Identity: identity}
 	for _, f := range tune {
 		f(&o)
 	}
@@ -193,14 +209,15 @@ func (s stubSessions) Watch(ctx context.Context, in bus.WatchInput) (bus.WatchRe
 	return s.watch(ctx, in)
 }
 
-// adminEnv makes the default profile's identity (pat) an administrator.
+// adminEnv is newTestEnv for the commands that need an administrator's Bus:
+// the tests put a stub in front of it (stubConn), so pat's flag is not read.
+// The default profile gets an oidc setting, which signing-keys rotate (a human
+// sign-in) requires; stubConn defers the sign-in, so no provider is dialed.
 func adminEnv(t *testing.T) *testEnv {
 	t.Helper()
 	e := newTestEnv(t)
-	pat := e.conn(t, "pat")
-	if err := (identities.Service{Core: localmode.Core(pat)}).MakeAdmin(context.Background(), "pat", true); err != nil {
-		t.Fatal(err)
-	}
+	e.writeProfile(t, profile.Profile{Name: "default", Mode: profile.ModeServer, Server: "http://127.0.0.1:1", Identity: "pat",
+		OIDC: &profile.OIDC{Issuer: "https://idp.example", ClientID: "cid", RedirectPort: 8765, Scopes: []string{"openid"}}})
 	return e
 }
 

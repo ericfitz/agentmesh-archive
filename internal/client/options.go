@@ -1,7 +1,6 @@
 package client
 
 import (
-	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -12,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ericfitz/agentmesh/internal/core/notify"
 	"github.com/ericfitz/agentmesh/internal/credential"
 	"github.com/ericfitz/agentmesh/internal/profile"
 )
@@ -43,22 +41,8 @@ type Options struct {
 	// HumanDeferSignIn (with HumanSignIn) makes Open obtain nothing: the caller
 	// drives Conn.Human itself and Resolved.Identity stays empty until it has.
 	HumanDeferSignIn bool
-	// Maintenance (local mode) runs maintenance.New(c).Tick on a ticker.
-	Maintenance bool
-	Logger      *slog.Logger
-	// OpenLogger receives only the SQLite open warning (local mode). The core,
-	// the in-process handler and the maintenance loop never use it, so their
-	// warnings cannot reach a terminal (the TUI owns the screen). Logger, when
-	// set, receives the open warning too.
-	OpenLogger *slog.Logger
-	Now        func() time.Time // tests only
-
-	Notifier     notify.Notifier // tests only; nil: notify.NewPolling(PollInterval)
-	PollInterval time.Duration   // 0: 1 s (v1 WaitPollInterval)
-	// Local opens a local profile; the full binary passes localmode.Open; nil:
-	// a local profile is a ResolveError (NoLocalModeError).
-	// open note: mcp-only-client 1
-	Local LocalOpener
+	Logger           *slog.Logger
+	Now              func() time.Time // tests only
 	// Server and Credential are the MCP-only binary's -server and -credential;
 	// the full binary sets neither. Server names the server of an undefined
 	// profile (nothing is written) or must agree with a defined one; Credential
@@ -90,11 +74,6 @@ type Options struct {
 	HTTP *http.Client
 }
 
-// LocalOpener builds the Conn of a local (SQLite) profile. It lives outside
-// this package so a binary that never opens a local profile links no core,
-// server or Store engine (internal/client/localmode is the one implementation).
-type LocalOpener func(ctx context.Context, o Options, r Resolved) (*Conn, error)
-
 // Flags registers -profile and -identity on fs, writing into o.
 func Flags(fs *flag.FlagSet, o *Options) {
 	fs.StringVar(&o.Profile, "profile", "", "profile name (default: AGENTMESH_PROFILE, then .local/agentmesh.json, then default)")
@@ -111,11 +90,18 @@ func (e *ResolveError) Unwrap() error { return e.Err }
 
 func resolveErr(err error) error { return &ResolveError{Err: err} }
 
-// NoLocalModeError is the ResolveError for a local profile in a binary that
-// has no local mode (Options.Local nil).
-func NoLocalModeError(profileName string) error {
-	return resolveErr(fmt.Errorf("profile %q is a local profile, and this binary has no local mode: pass -server URL, or use agentmesh", profileName))
+// LocalModeError is the ResolveError for a profile of mode local: no binary
+// has a local mode, every profile is a server profile (ADR 0030 Decision 1;
+// the member goes with it in Task 19).
+func LocalModeError(profileName string) error {
+	return resolveErr(fmt.Errorf("profile %q: mode %q is not supported: every profile is a server profile (agentmesh-deploy up starts a local server)", profileName, profile.ModeLocal))
 }
+
+// deployHint ends the identity and credential errors of the built-in default
+// profile, the one a fresh install resolves: it names the two ways to get a
+// server (plan 3 ruling 8). Other profiles are the operator's choice and get
+// none.
+const deployHint = "; run `agentmesh-deploy up` to start a local server, or `agentmesh register -server URL`"
 
 // Resolved is the outcome of the selection rules.
 type Resolved struct {
@@ -126,6 +112,10 @@ type Resolved struct {
 	Credentials              credential.Store
 	// Hooks is config.json's "hooks" (the zero value when absent).
 	Hooks profile.HookSettings
+	// BuiltInDefault is true when Profile is the built-in fallback: nothing
+	// selected another profile and config.json defines no "default" (a -server
+	// flag does not count: it names the server).
+	BuiltInDefault bool
 }
 
 // Resolve applies the directory rules, loads config.json and selects the
@@ -158,6 +148,8 @@ func Resolve(o Options) (Resolved, error) {
 	if r.Profile, err = resolveProfile(cfg, name, o); err != nil {
 		return Resolved{}, err
 	}
+	_, defined := cfg.Profiles[name]
+	r.BuiltInDefault = name == "default" && !defined && o.Server == ""
 	if cfg.Hooks != nil {
 		r.Hooks = *cfg.Hooks
 	}
@@ -182,6 +174,9 @@ func Resolve(o Options) (Resolved, error) {
 	envIdentity, _ := profile.Getenv(o.Environ, "AGENTMESH_IDENTITY")
 	r.Identity, r.IdentitySource, err = r.Profile.ResolveIdentity(profile.IdentitySelection{Flag: o.Identity, Env: envIdentity, Credentials: creds, Fallback: o.FallbackIdentity, SkipProfile: o.HumanIdentity && src == profile.SourceRepo})
 	if err != nil {
+		if r.BuiltInDefault {
+			err = fmt.Errorf("%w%s", err, deployHint)
+		}
 		return Resolved{}, resolveErr(err)
 	}
 	return r, nil

@@ -26,7 +26,7 @@ var routeSiteNames = map[string]bool{
 
 // TestNoRoutesOutsideTheDocument pins that the server has no route the
 // document does not generate: across the non-test files of internal/server,
-// internal/server/cmd and internal/client/localmode, the only selector
+// and internal/server/cmd, the only selector
 // references to the names above are one http.NewServeMux and one
 // gen.HandlerWithOptions in internal/server/server.go; an http.ServeMux
 // composite literal, new(http.ServeMux) and a dot-import are refused outright.
@@ -37,7 +37,7 @@ func TestNoRoutesOutsideTheDocument(t *testing.T) {
 	got := map[string]int{}
 	var positions []string
 	fset := token.NewFileSet()
-	for _, dir := range []string{".", "cmd", "../client/localmode"} {
+	for _, dir := range []string{".", "cmd"} {
 		files, err := filepath.Glob(filepath.Join(dir, "*.go"))
 		if err != nil {
 			t.Fatal(err)

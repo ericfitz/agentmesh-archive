@@ -73,17 +73,6 @@ func TestLoginExchangesAndCaches(t *testing.T) {
 		t.Fatal("the second login reused the cached token instead of exchanging again")
 	}
 
-	// A local profile: exit 2, with the mode message, even with no identity.
-	e.writeProfile(t, profile.Profile{Name: "loc", Mode: profile.ModeLocal})
-	out, errb = &testkit.LockedBuffer{}, &testkit.LockedBuffer{}
-	if code := RunLogin(ctx, []string{"-profile", "loc"}, e.Environ, nil, out, errb); code != 2 || !strings.Contains(errb.String(), "login applies to server profiles only") {
-		t.Fatalf("local: %d %q", code, errb.String())
-	}
-	out, errb = &testkit.LockedBuffer{}, &testkit.LockedBuffer{}
-	if code := RunLogin(ctx, []string{"-profile", "default"}, e.Environ, nil, out, errb); code != 2 {
-		t.Fatalf("default: %d %q", code, errb.String())
-	}
-
 	// A server profile with no credential: exit 2 naming register.
 	e.writeProfile(t, profile.Profile{Name: "bare", Mode: profile.ModeServer, Server: base, Identity: "kim"})
 	out, errb = &testkit.LockedBuffer{}, &testkit.LockedBuffer{}

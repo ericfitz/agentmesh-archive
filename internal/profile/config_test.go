@@ -252,6 +252,18 @@ func TestSaveRejectsInvalid(t *testing.T) {
 	}
 }
 
+// TestBuiltInDefaultIsLocalhostServer: the built-in fallback is a server
+// profile at the address agentmesh-deploy up serves (ADR 0030 Decision 1).
+func TestBuiltInDefaultIsLocalhostServer(t *testing.T) {
+	want := Profile{Name: "default", Mode: ModeServer, Server: "http://localhost:8420"}
+	if got := DefaultProfile(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("DefaultProfile() = %+v, want %+v", got, want)
+	}
+	if err := DefaultProfile().Validate(); err != nil {
+		t.Fatalf("the built-in default does not validate: %v", err)
+	}
+}
+
 func TestResolveDefault(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.json")
 	c := Config{Path: path, Profiles: map[string]Profile{"lab": {Name: "lab", Mode: ModeLocal}}}

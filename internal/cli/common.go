@@ -7,12 +7,10 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"log/slog"
 	"os"
 
 	"github.com/ericfitz/agentmesh/internal/bus"
 	"github.com/ericfitz/agentmesh/internal/client"
-	"github.com/ericfitz/agentmesh/internal/client/localmode"
 	"github.com/ericfitz/agentmesh/internal/procs"
 )
 
@@ -56,7 +54,7 @@ func printJSON(stdout io.Writer, v any) error {
 }
 
 // testClientOptions is nil in production. open applies it last, so a test of a
-// Run<Name> command can pin PollInterval, Now and Config on the Conn the
+// Run<Name> command can pin Now and HTTP on the Conn the
 // command builds from environ and flags, which it could not reach otherwise.
 var testClientOptions func(*client.Options)
 
@@ -68,16 +66,8 @@ var testConn func(*client.Conn)
 // resolution error is a usage error: it prints through fail and returns exit
 // 2. Any other error returns exit 1. Nothing is dialed here in server mode.
 func open(ctx context.Context, o client.Options, stderr io.Writer) (*client.Conn, int) {
-	o.Local = localmode.Open
 	if testClientOptions != nil {
 		testClientOptions(&o)
-	}
-	if o.Logger == nil && o.OpenLogger == nil {
-		// Only the SQLite open warning (a file others can read or write) goes to
-		// stderr, never stdout: results are JSON there. The core and the
-		// maintenance loop keep their discard logger, so nothing prints over
-		// the TUI's screen.
-		o.OpenLogger = slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
 	}
 	if o.Notice == nil {
 		// Trust events (first contact, a replaced root, a refused CRL) are for

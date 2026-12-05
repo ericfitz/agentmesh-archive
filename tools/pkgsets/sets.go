@@ -20,11 +20,9 @@ const serverTags = "awskms,gcpkms,azurekms,hashivault"
 
 // nativeDespite lists a package that counts as native although its tests link the named server-only packages.
 // A stale entry (the package no longer links them, or they are no longer server-only) fails check.
-var nativeDespite = map[string][]string{
-	// Two constants of the Slack port in the bounds table. The package ships in the client through local mode
-	// until plan 3, which makes it server-only and deletes this entry.
-	"internal/server": {"internal/slackapi"},
-}
+// The map is empty since ADR 0030 plan 3 Task 17: the client links no server-side package, so no package
+// needs an excuse; the mechanism stays for the next exception, which must carry a reason and an end.
+var nativeDespite = map[string][]string{}
 
 // inModule reports whether an import path belongs to this module.
 func inModule(p string) bool { return p == module || strings.HasPrefix(p, module+"/") }

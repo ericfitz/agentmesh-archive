@@ -12,7 +12,6 @@ import (
 
 	"github.com/ericfitz/agentmesh/internal/bus"
 	"github.com/ericfitz/agentmesh/internal/client"
-	"github.com/ericfitz/agentmesh/internal/client/localmode"
 	"github.com/ericfitz/agentmesh/internal/diaglog"
 	"github.com/ericfitz/agentmesh/internal/profile"
 )
@@ -160,7 +159,6 @@ func stopHookWork(ctx context.Context, environ []string, stdin io.Reader) hookRe
 	if err := bindProfile(&o, l); err != nil {
 		return hookResult{stage: "bind", err: err}
 	}
-	o.Local = localmode.Open
 	if testClientOptions != nil {
 		testClientOptions(&o)
 	}

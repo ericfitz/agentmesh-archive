@@ -1,6 +1,7 @@
 package client
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -78,7 +79,7 @@ func TestResolveOrder(t *testing.T) {
 		})
 	}
 
-	t.Run("local default without identity", func(t *testing.T) {
+	t.Run("built-in default without identity", func(t *testing.T) {
 		e2 := testkit.NewProfileEnv(t)
 		_, err := Resolve(Options{Cwd: t.TempDir(), Environ: e2.Environ})
 		if err == nil || !strings.Contains(err.Error(), "identity is required") {
@@ -93,8 +94,12 @@ func TestResolveOrder(t *testing.T) {
 		}
 	})
 
+	// On a server profile the fallback names one of the credential files: it
+	// breaks the tie when there are two.
 	t.Run("fallback identity", func(t *testing.T) {
 		e2 := testkit.NewProfileEnv(t)
+		saveCredential(t, e2, "default", "efitz")
+		saveCredential(t, e2, "default", "kim")
 		r, err := Resolve(Options{Cwd: t.TempDir(), Environ: e2.Environ, FallbackIdentity: "efitz"})
 		if err != nil || r.Identity != "efitz" || r.IdentitySource != "os-user" {
 			t.Fatalf("got %q (%s), %v", r.Identity, r.IdentitySource, err)
@@ -336,7 +341,7 @@ func TestResolveCarriesHooks(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(e.Config, "config.json"), []byte(`{"profiles":{},"hooks":{"status_stale_minutes":12}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	r, err := Resolve(Options{Environ: e.Environ, Cwd: t.TempDir(), FallbackIdentity: "pat"})
+	r, err := Resolve(Options{Environ: e.Environ, Cwd: t.TempDir(), Identity: "pat"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -344,7 +349,7 @@ func TestResolveCarriesHooks(t *testing.T) {
 		t.Fatalf("StaleMinutes = %d, want 12", got)
 	}
 	e2 := testkit.NewProfileEnv(t)
-	r, err = Resolve(Options{Environ: e2.Environ, Cwd: t.TempDir(), FallbackIdentity: "pat"})
+	r, err = Resolve(Options{Environ: e2.Environ, Cwd: t.TempDir(), Identity: "pat"})
 	if err != nil || r.Hooks.StaleMinutes() != 30 {
 		t.Fatalf("absent: %d, %v", r.Hooks.StaleMinutes(), err)
 	}
@@ -399,4 +404,43 @@ func TestInMemoryProfileTrustOptions(t *testing.T) {
 	loc := profile.Profile{Name: "lab", Mode: profile.ModeLocal}
 	_, err = resolve(t, []profile.Profile{loc}, Options{Installation: "prod"})
 	refused(t, err, "apply to server profiles")
+}
+
+// TestBuiltInDefaultNamesDeploy: with no config.json the built-in default is
+// the one a fresh install gets, and its identity and credential errors name
+// the two ways to get a server (plan 3 ruling 8). A defined default carries no
+// such hint: the operator chose that profile.
+func TestBuiltInDefaultNamesDeploy(t *testing.T) {
+	const hint = "agentmesh-deploy up"
+	t.Run("identity required", func(t *testing.T) {
+		e := testkit.NewProfileEnv(t)
+		_, err := Resolve(Options{Cwd: t.TempDir(), Environ: e.Environ})
+		if err == nil || !strings.Contains(err.Error(), hint) || !strings.Contains(err.Error(), "agentmesh register -server URL") {
+			t.Fatalf("Resolve = %v, want the deploy hint", err)
+		}
+		var re *ResolveError
+		if !errors.As(err, &re) || !errors.Is(err, profile.ErrIdentityRequired) {
+			t.Fatalf("err %T %v: want a ResolveError wrapping ErrIdentityRequired", err, err)
+		}
+	})
+	t.Run("missing credential", func(t *testing.T) {
+		e := testkit.NewProfileEnv(t)
+		_, err := Open(context.Background(), Options{Cwd: t.TempDir(), Environ: e.Environ, Identity: "pat"})
+		var re *ResolveError
+		if !errors.As(err, &re) || !strings.Contains(err.Error(), "no credential") || !strings.Contains(err.Error(), hint) {
+			t.Fatalf("Open = %v, want a missing-credential ResolveError with the deploy hint", err)
+		}
+	})
+	t.Run("a defined default has no hint", func(t *testing.T) {
+		e := testkit.NewProfileEnv(t)
+		e.Save(t, profile.Profile{Name: "default", Mode: profile.ModeServer, Server: "http://127.0.0.1:1"})
+		_, err := Resolve(Options{Cwd: t.TempDir(), Environ: e.Environ})
+		if err == nil || strings.Contains(err.Error(), hint) {
+			t.Fatalf("Resolve = %v, want the identity error without the deploy hint", err)
+		}
+		_, err = Open(context.Background(), Options{Cwd: t.TempDir(), Environ: e.Environ, Identity: "pat"})
+		if err == nil || !strings.Contains(err.Error(), "no credential") || strings.Contains(err.Error(), hint) {
+			t.Fatalf("Open = %v, want the missing-credential error without the deploy hint", err)
+		}
+	})
 }

@@ -128,6 +128,14 @@ func TestNativeKeepsPackagesWithoutTests(t *testing.T) {
 	}
 }
 
+// TestNativeDespiteIsEmpty: the repository has no excused package (plan 3 Task 17); an
+// entry added later is a visible edit to this test.
+func TestNativeDespiteIsEmpty(t *testing.T) {
+	if len(nativeDespite) != 0 {
+		t.Fatalf("nativeDespite holds %v, want it empty", nativeDespite)
+	}
+}
+
 func TestNativeDespite(t *testing.T) {
 	f := sample()
 	f.server = lines(m+"b", m+"cmd/agentmesh-server")
@@ -399,8 +407,9 @@ func TestRealServerOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	hasAll(t, got, "internal/server/cmd", "internal/store/postgres", "internal/slackbridge", "internal/keyprovider/awskms", "cmd/agentmesh-server")
-	hasNone(t, got, "internal/core", "internal/server", "internal/store/sqlite", "internal/pki")
+	hasAll(t, got, "internal/server/cmd", "internal/store/postgres", "internal/slackbridge", "internal/keyprovider/awskms", "cmd/agentmesh-server",
+		"internal/core", "internal/server", "internal/store/sqlite", "internal/store/sqlstore", "internal/gen/spec", "internal/auth/token")
+	hasNone(t, got, "internal/pki", "internal/client", "internal/cli", "internal/bus")
 }
 
 func TestRealNative(t *testing.T) {
@@ -409,8 +418,8 @@ func TestRealNative(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		hasAll(t, got, "internal/fileacl", "internal/credential", "internal/server", "internal/core", ".")
-		hasNone(t, got, "internal/e2e", "internal/conformance/bus", "internal/server/cmd", "internal/store/postgres")
+		hasAll(t, got, "internal/fileacl", "internal/credential", "internal/client", "internal/cli", "internal/mcpserver", ".")
+		hasNone(t, got, "internal/e2e", "internal/conformance/bus", "internal/server/cmd", "internal/store/postgres", "internal/server", "internal/core")
 	}
 }
 

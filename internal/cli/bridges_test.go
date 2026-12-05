@@ -25,8 +25,7 @@ func (f *fakeBridgeBus) CreateBridge(_ context.Context, in bus.CreateBridgeInput
 func TestBridgesCreateOutputMapping(t *testing.T) {
 	e := adminEnv(t)
 	fake := &fakeBridgeBus{}
-	testConn = func(c *client.Conn) { fake.Bus = c.Bus; c.Bus = fake }
-	t.Cleanup(func() { testConn = nil })
+	stubConn(t, func(c *client.Conn) { fake.Bus = c.Bus; c.Bus = fake })
 	run := runner(e, RunBridges)
 
 	// A live bridge with two members not invited: every field is mapped.

@@ -7,10 +7,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -31,15 +29,11 @@ func (errTable) StartTime(int) (int64, error) { return 0, errors.New("process ta
 // (serverenv_linux_test.go).
 var runTests = func(m *testing.M) int { return m.Run() }
 
-// helperLocal opens a local profile in the helper process; only the tests that
-// assert a local-mode behavior set it (storelog_test.go).
-var helperLocal client.LocalOpener
-
 // TestMain turns the test binary into the stdio MCP server when
 // AGENTMESH_MCP_HELPER is set (v1 integration_test.go's pattern).
 func TestMain(m *testing.M) {
 	if os.Getenv("AGENTMESH_MCP_HELPER") == "1" {
-		o := mcpserver.Options{Client: client.Options{Environ: os.Environ(), Local: helperLocal}, Edition: mcpserver.EditionFull}
+		o := mcpserver.Options{Client: client.Options{Environ: os.Environ()}, Edition: mcpserver.EditionFull}
 		switch os.Getenv("AGENTMESH_MCP_HELPER_TABLE") {
 		case "error":
 			o.Table = errTable{}
@@ -85,27 +79,6 @@ func helperSession(t *testing.T, e *testEnv, extraEnv ...string) (*running, *syn
 	r := &running{CS: cs}
 	t.Cleanup(func() { _ = cs.Close() })
 	return r, stderr
-}
-
-func logFiles(t *testing.T, e *testEnv) []string {
-	t.Helper()
-	m, err := filepath.Glob(filepath.Join(e.DataDir, "logs", "mcp-*.log"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return m
-}
-
-func waitFor(t *testing.T, what string, cond func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
-		if cond() {
-			return
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	t.Fatalf("timed out waiting for %s", what)
 }
 
 // sweepTable answers procs.ErrGone for pid 2147483000 and a non-ErrGone error

@@ -83,10 +83,10 @@ var testInputs = map[string]inputs{
 	"internal/provenance": {Paths: []string{"api/openapi.yaml"}},
 	// repoconfig_test.go: ".." is an invalid profile name to refuse.
 	"internal/repoconfig": {None: "uses \"..\" only as an invalid profile name to refuse", Files: []string{"repoconfig_test.go"}},
-	// routes_test.go globs *.go in "cmd" (internal/server/cmd) and "../client/localmode"; wire_roundtrip_test.go globs
+	// routes_test.go globs *.go in "cmd" (internal/server/cmd); wire_roundtrip_test.go globs
 	// ../gen/*.go; spec_bounds_test.go reads ../conformance/bus/testdata/core_bound_rows.txt.
 	"internal/server": {Paths: []string{
-		"internal/server/cmd/*.go", "internal/client/localmode/*.go", "internal/gen/*.go",
+		"internal/server/cmd/*.go", "internal/gen/*.go",
 		"internal/conformance/bus/testdata/core_bound_rows.txt"}},
 	// docs_test.go reads docs/ops/*.md (opsDir) and deploy/docker-compose.yml and deploy/config.example.json (deployDir).
 	"internal/server/config": {Paths: []string{"docs/ops/*.md", "deploy/docker-compose.yml", "deploy/config.example.json"}},

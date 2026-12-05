@@ -148,10 +148,11 @@ func TestRegisterCreatesServerProfile(t *testing.T) {
 	}
 
 	// A local profile needs no registration.
-	if code, _, errs = register("-profile", "default"); code != 2 || !strings.Contains(errs, "register applies to server profiles only; a local profile needs no registration") {
+	e.writeProfile(t, profile.Profile{Name: "old", Mode: profile.ModeLocal})
+	if code, _, errs = register("-profile", "old"); code != 2 || !strings.Contains(errs, "register applies to server profiles only; a local profile needs no registration") {
 		t.Fatalf("local: code %d %q", code, errs)
 	}
-	if code, _, _ = register("-profile", "default", "-server", base); code != 2 {
+	if code, _, _ = register("-profile", "old", "-server", base); code != 2 {
 		t.Fatalf("local with -server: code %d", code)
 	}
 

@@ -92,9 +92,6 @@ func TestServeOptions(t *testing.T) {
 	if o.Edition != mcpserver.EditionMCPOnly {
 		t.Errorf("Edition = %v", o.Edition)
 	}
-	if o.Client.Local != nil {
-		t.Error("Client.Local is set: the MCP-only binary has no local mode")
-	}
 	if o.Client.Server != "https://h:1" {
 		t.Errorf("Server = %q", o.Client.Server)
 	}

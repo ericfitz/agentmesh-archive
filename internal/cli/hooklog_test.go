@@ -65,6 +65,9 @@ func TestHookFailureWritesHookLog(t *testing.T) {
 		if fi, err := os.Stat(hookLogPath(e.DataDir)); err != nil || fi.Mode().Perm() != 0o600 {
 			t.Fatalf("mode %v, %v", fi, err)
 		}
+		if fi, err := os.Stat(filepath.Dir(hookLogPath(e.DataDir))); err != nil || fi.Mode().Perm() != 0o700 {
+			t.Fatalf("logs dir mode %v, %v", fi, err)
+		}
 	}
 }
 

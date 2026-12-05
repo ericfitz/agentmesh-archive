@@ -89,3 +89,52 @@ func TestRunTUIRailWidthSaved(t *testing.T) {
 		t.Fatalf("exit %d, stderr %q", code, r.stderr.String())
 	}
 }
+
+// humanTUIEnv starts the fake-provider server and an agent sam to watch it.
+func humanTUIEnv(t *testing.T) (*testEnv, *client.Conn) {
+	t.Helper()
+	e := newTestEnv(t)
+	startHumanServer(t, e, "lab")
+	sam, err := client.Open(context.Background(), client.Options{Environ: e.Environ, Cwd: e.Home, Profile: "lab", Identity: "sam", PollInterval: 50 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sam.Close() })
+	return e, sam
+}
+
+// TestRunTUIWarnsOnSharedIdentityServer: a second TUI of the same signed-in
+// human warns about the first, without the local-only "(pass -identity ...)"
+// hint (replaces the local-mode TestRunTUIWarnsOnSharedIdentity).
+func TestRunTUIWarnsOnSharedIdentityServer(t *testing.T) {
+	pinTUI(t, 80, 24)
+	e, sam := humanTUIEnv(t)
+	first := startTUI(t, e, "-profile", "lab")
+	tuiSessionUp(t, sam.Bus, "eric@corp.example/macmini")
+	second := startTUI(t, e, "-profile", "lab")
+	want := "agentmesh tui: identity eric@corp.example has 1 other live session(s); subscriptions and acks are shared with them\n"
+	waitUntil(t, "the shared-identity warning", 5*time.Second, func() bool { return strings.Contains(second.stderr.String(), want) })
+	if strings.Contains(second.stderr.String(), "pass -identity") {
+		t.Fatalf("stderr %q carries the local-only hint", second.stderr.String())
+	}
+	if code := second.quit(t); code != 0 {
+		t.Fatalf("second exit %d, stderr %q", code, second.stderr.String())
+	}
+	if code := first.quit(t); code != 0 {
+		t.Fatalf("first exit %d, stderr %q", code, first.stderr.String())
+	}
+}
+
+// TestRunTUIHostnameFallbackServer: a host name that fails the name rule makes
+// the session <human identity>/tui (replaces the local-mode
+// TestRunTUIHostnameFallback).
+func TestRunTUIHostnameFallbackServer(t *testing.T) {
+	pinTUI(t, 80, 24)
+	osHostname = func() (string, error) { return "a/b", nil }
+	e, sam := humanTUIEnv(t)
+	r := startTUI(t, e, "-profile", "lab")
+	tuiSessionUp(t, sam.Bus, "eric@corp.example/tui")
+	if code := r.quit(t); code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, r.stderr.String())
+	}
+}

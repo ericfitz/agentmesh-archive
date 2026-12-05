@@ -192,7 +192,8 @@ func TestPurgeAllowedNames(t *testing.T) {
 }
 
 // TestPurgeRefusesLeftoverSQLite: a database an earlier build left behind
-// (plan ruling 9) makes -purge refuse, naming it, and deletes nothing.
+// (plan ruling 9) makes -purge refuse, naming it, and deletes nothing. The
+// refusal is exit 1, as every refusal of the uninstall spec (2026-11-22).
 func TestPurgeRefusesLeftoverSQLite(t *testing.T) {
 	for _, name := range []string{"agentmesh.sqlite", "agentmesh.sqlite-wal", "agentmesh.sqlite-shm", "agentmesh.sqlite-journal"} {
 		t.Run(name, func(t *testing.T) {
@@ -211,8 +212,8 @@ func TestPurgeRefusesLeftoverSQLite(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), name) || !strings.Contains(err.Error(), "nothing was deleted") {
 				t.Fatalf("err = %v, want a refusal naming %s\n%s", err, name, out)
 			}
-			if !errors.As(err, &ue) {
-				t.Errorf("err %T is not a usage error (exit 2)", err)
+			if errors.As(err, &ue) {
+				t.Errorf("err %T is a usage error (exit 2); a purge refusal is exit 1", err)
 			}
 			if after := uninstSnapshot(t, f.e.Home, f.e.ConfigDir, f.e.DataDir); len(after) != len(before) {
 				t.Errorf("files changed although the purge was refused")
@@ -221,6 +222,27 @@ func TestPurgeRefusesLeftoverSQLite(t *testing.T) {
 				t.Errorf("leftover deleted: %v", err)
 			}
 		})
+	}
+}
+
+// TestRunUninstallLeftoverSQLiteExit1 pins the exit code through the command.
+func TestRunUninstallLeftoverSQLiteExit1(t *testing.T) {
+	f := newUninstFixture(t)
+	f.e.writeProfile(t, profile.Profile{Name: "default", Server: "http://127.0.0.1:1"})
+	leftover := filepath.Join(f.e.DataDir, "agentmesh.sqlite")
+	if err := os.MkdirAll(f.e.DataDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(leftover, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out, errb bytes.Buffer
+	code := RunUninstall(t.Context(), []string{"-purge"}, f.e.Environ, strings.NewReader("yes\n"), &out, &errb)
+	if code != 1 || !strings.Contains(errb.String(), "agentmesh.sqlite") || !strings.Contains(errb.String(), "nothing was deleted") {
+		t.Fatalf("exit %d, stderr %q", code, errb.String())
+	}
+	if _, err := os.Stat(leftover); err != nil {
+		t.Errorf("leftover deleted: %v", err)
 	}
 }
 

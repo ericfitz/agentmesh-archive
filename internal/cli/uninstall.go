@@ -302,7 +302,8 @@ type purgeDir struct{ given, resolved string }
 
 // Names agentmesh writes at the top level of its two directories. Sources:
 // config.json (internal/profile, atomicfile), credentials/ (profile.CredentialDir,
-// internal/credential), trust/ (internal/trust.Dir); tokens/ (internal/client/server.go, internal/credential), sessions/
+// internal/credential), trust/ (internal/trust.Dir); tokens/
+// (internal/client/server.go, internal/credential), sessions/
 // (internal/sessionstate.Dir, with .state.lock and .register.lock inside),
 // logs/ (internal/diaglog: the per-process mcp, tui and hook
 // files). A name may also carry atomicfile's ".tmp-<16 hex>" suffix or a
@@ -369,7 +370,9 @@ func (in *installer) planPurge() ([]purgeDir, error) {
 			if slices.ContainsFunc(strangers, func(n string) bool { return strings.HasPrefix(n, "agentmesh.sqlite") }) {
 				hint = " (an agentmesh.sqlite file is an earlier build's local database: no build reads it any more)"
 			}
-			return nil, &usageError{fmt.Sprintf("refusing -purge: %s holds entries agentmesh does not write: %s%s (check AGENTMESH_CONFIG_DIR, AGENTMESH_DATA_DIR, XDG_CONFIG_HOME and XDG_DATA_HOME; move or delete them yourself); nothing was deleted", resolved, strings.Join(strangers, ", "), hint)}
+			// Exit 1, as every refusal of the uninstall spec (2026-11-22); only a
+			// config.json that does not load is exit 2 (plan 3 line 97).
+			return nil, fmt.Errorf("refusing -purge: %s holds entries agentmesh does not write: %s%s (check AGENTMESH_CONFIG_DIR, AGENTMESH_DATA_DIR, XDG_CONFIG_HOME and XDG_DATA_HOME; move or delete them yourself); nothing was deleted", resolved, strings.Join(strangers, ", "), hint)
 		}
 		plan = append(plan, purgeDir{given: abs, resolved: resolved})
 	}

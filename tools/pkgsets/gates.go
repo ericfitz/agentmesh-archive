@@ -11,6 +11,7 @@ type gate struct {
 	AnyGo  bool     // applies when any package is affected by code (the tests row: by code or inputs, and no suite)
 	Always string   // the reason a precondition runs on every change (hooks-check only)
 	Why    string   // Tier "none": what tests these paths instead
+	Make   []string // Makefile targets (or `target|text`: the recipe lines of target containing text) the row also depends on, besides the target of a `make X` Run
 }
 
 // gates is in run order: a verify run prints the rows of both tiers in this order, a check run the commit rows.
@@ -29,26 +30,26 @@ var gates = []gate{
 	{Name: "build-deploy", Tier: "commit", Run: "make build-deploy", Pkgs: []string{module + "/cmd/agentmesh-deploy"}},
 	{Name: "build-server", Tier: "commit", Run: "make build-server", Pkgs: []string{module + "/cmd/agentmesh-server"}},
 	{Name: "build-all", Tier: "commit", Run: "make build-all", AnyGo: true},
-	{Name: "vet-tagged", Tier: "commit", Run: "bash scripts/vet-tagged.sh",
+	{Name: "vet-tagged", Tier: "commit", Run: "bash scripts/vet-tagged.sh", Make: []string{"vet-tagged"},
 		Pkgs: []string{"code:" + module + "/internal/deploy", "code:" + module + "/internal/server/cmd"}},
 	{Name: "fmt-check", Tier: "commit", Run: "make fmt-check", Paths: []string{"**/*.go"}},
-	{Name: "vet", Tier: "commit", Run: "go vet", AnyGo: true},
-	{Name: "lint", Tier: "commit", Run: "golangci-lint run", AnyGo: true},
+	{Name: "vet", Tier: "commit", Run: "go vet", Make: []string{"vet"}, AnyGo: true},
+	{Name: "lint", Tier: "commit", Run: "golangci-lint run", Make: []string{"lint"}, AnyGo: true},
 	{Name: "tidy-check", Tier: "commit", Run: "make tidy-check", Paths: []string{"go.mod", "go.sum", "**/*.go"}},
 	{Name: "generate-check", Tier: "commit", Run: "make generate-check",
 		Paths: []string{"api/**", "internal/gen/**", "go.mod", "go.sum"}},
-	{Name: "m10", Tier: "commit", Run: "bash scripts/m10-exit-checks.sh --deps-only", AnyGo: true, Paths: []string{"scripts/m10-exit-checks.sh"}},
-	{Name: "m11", Tier: "commit", Run: "bash scripts/m11-exit-checks.sh --deps-only", AnyGo: true, Paths: []string{"scripts/m11-exit-checks.sh"}},
-	{Name: "m5", Tier: "commit", Run: "bash scripts/m5-exit-checks.sh --deps-only", AnyGo: true, Paths: []string{"scripts/m5-exit-checks.sh"}},
-	{Name: "m6", Tier: "commit", Run: "bash scripts/m6-exit-checks.sh --deps-only", AnyGo: true, Paths: []string{"scripts/m6-exit-checks.sh"}},
-	{Name: "m4", Tier: "commit", Run: "bash scripts/m4-exit-checks.sh --deps-only", AnyGo: true, Paths: []string{"scripts/m4-exit-checks.sh"}},
-	{Name: "m7", Tier: "commit", Run: "bash scripts/m7-exit-checks.sh --deps-only", AnyGo: true, Paths: []string{"scripts/m7-exit-checks.sh"}},
-	{Name: "m8", Tier: "commit", Run: "bash scripts/m8-exit-checks.sh --deps-only", AnyGo: true, Paths: []string{"scripts/m8-exit-checks.sh"}},
+	{Name: "m10", Tier: "commit", Run: "bash scripts/m10-exit-checks.sh --deps-only", Make: []string{"verify|m10-exit-checks.sh"}, AnyGo: true, Paths: []string{"scripts/m10-exit-checks.sh"}},
+	{Name: "m11", Tier: "commit", Run: "bash scripts/m11-exit-checks.sh --deps-only", Make: []string{"verify|m11-exit-checks.sh"}, AnyGo: true, Paths: []string{"scripts/m11-exit-checks.sh"}},
+	{Name: "m5", Tier: "commit", Run: "bash scripts/m5-exit-checks.sh --deps-only", Make: []string{"verify|m5-exit-checks.sh"}, AnyGo: true, Paths: []string{"scripts/m5-exit-checks.sh"}},
+	{Name: "m6", Tier: "commit", Run: "bash scripts/m6-exit-checks.sh --deps-only", Make: []string{"verify|m6-exit-checks.sh"}, AnyGo: true, Paths: []string{"scripts/m6-exit-checks.sh"}},
+	{Name: "m4", Tier: "commit", Run: "bash scripts/m4-exit-checks.sh --deps-only", Make: []string{"verify|m4-exit-checks.sh"}, AnyGo: true, Paths: []string{"scripts/m4-exit-checks.sh"}},
+	{Name: "m7", Tier: "commit", Run: "bash scripts/m7-exit-checks.sh --deps-only", Make: []string{"verify|m7-exit-checks.sh"}, AnyGo: true, Paths: []string{"scripts/m7-exit-checks.sh"}},
+	{Name: "m8", Tier: "commit", Run: "bash scripts/m8-exit-checks.sh --deps-only", Make: []string{"verify|m8-exit-checks.sh"}, AnyGo: true, Paths: []string{"scripts/m8-exit-checks.sh"}},
 	{Name: "platform-check", Tier: "commit", Run: "make platform-check", AnyGo: true,
 		Paths: []string{"tools/pkgsets/**", "scripts/pre-push.sh"}},
 	// Interim: every Go file may hold an anchor, and Task 7.2 replaces AnyGo and the file list with the paths the
 	// selftest blocks declare. The non-Go files are the ones the anchors of check-gates-selftest.sh name today.
-	{Name: "anchors-check", Tier: "commit", Run: "make anchors-check", AnyGo: true, Paths: []string{
+	{Name: "anchors-check", Tier: "commit", Run: "make anchors-check", Make: []string{"test"}, AnyGo: true, Paths: []string{
 		"scripts/check-gates-selftest.sh", "scripts/cats-harness.sh", "scripts/cats-precommit.sh", "scripts/check-gates-signal-selftest.sh",
 		"scripts/check-gates.sh", "scripts/ci-gate-negative.sh", "scripts/ci-sim.sh", "scripts/m10-exit-checks.sh", "scripts/m11-exit-checks.sh",
 		"scripts/m7-exit-checks.sh", "scripts/pre-push.sh", "scripts/verify-linux.sh",
@@ -57,8 +58,8 @@ var gates = []gate{
 	{Name: "spec-lint", Tier: "commit", Run: "make spec-lint", Paths: []string{"api/openapi.yaml", "api/vacuum-ruleset.yaml"}},
 	// scripts/gate.sh, scripts/gate-selftest.sh, scripts/testdata/gate/** and scripts/vet-tagged.sh join this row in Task 2.3.
 	{Name: "gate-selftest", Tier: "commit", Run: "make gate-selftest", Paths: []string{"tools/pkgsets/**"}},
-	{Name: "tests", Tier: "commit", Run: "tests", AnyGo: true},
-	{Name: "suites", Tier: "push", Run: "suites", Pkgs: []string{suitePkgs}},
+	{Name: "tests", Tier: "commit", Run: "tests", Make: []string{"test", "test-server", "test-linux"}, AnyGo: true},
+	{Name: "suites", Tier: "push", Run: "suites", Make: []string{"test-conformance", "test-server"}, Pkgs: []string{suitePkgs}},
 	{Name: "check-gates", Tier: "push", Run: "make check-gates", Pkgs: []string{suitePkgs}, Paths: []string{
 		"scripts/check-gates.sh", "internal/dbtest/**", "internal/gen/**", "api/openapi.yaml", "api/oapi-codegen.yaml",
 		"api/oapi-codegen-spec.yaml", "go.mod", "go.sum", "scripts/verify-linux.sh", "scripts/lib/devstate.sh"}},

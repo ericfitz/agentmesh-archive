@@ -21,4 +21,5 @@ skip platform-check	not applicable
 skip anchors-check	not applicable
 run spec-lint	make spec-lint
 skip gate-selftest	not applicable
-skip tests	not applicable
+run tests	tests
+native github.com/ericfitz/agentmesh/tools/pkgsets inputs

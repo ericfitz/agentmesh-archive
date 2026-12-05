@@ -1,0 +1,1 @@
+-gate check -old-makefile testdata/plan/makefile-test-filter.old

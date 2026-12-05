@@ -1,0 +1,5 @@
+.PHONY: test lint
+test:
+	go test $$(printf '%s\n' $$pk | grep -v '^x/internal/conformance')
+lint:
+	golangci-lint run ./...

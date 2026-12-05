@@ -68,6 +68,7 @@ func sortedKeysIn2(m map[string]string) []string {
 type makeFile struct {
 	blocks  map[string]string
 	deps    map[string][]string // target -> its prerequisites and the `$(MAKE) Y` of its recipe
+	lines   map[string][]string // target -> its recipe lines (comments and blanks dropped)
 	outside string
 }
 
@@ -75,7 +76,7 @@ var makeCall = regexp.MustCompile(`[$][({]MAKE[)}]\s+([A-Za-z0-9_.-]+)`)
 var makeName = regexp.MustCompile(`^[A-Za-z0-9_.%/-]+$`)
 
 func parseMakefile(text string) makeFile {
-	mf := makeFile{blocks: map[string]string{}, deps: map[string][]string{}}
+	mf := makeFile{blocks: map[string]string{}, deps: map[string][]string{}, lines: map[string][]string{}}
 	var outside []string
 	var cur []string
 	inDefine := false
@@ -99,6 +100,7 @@ func parseMakefile(text string) makeFile {
 			}
 			for _, t := range cur {
 				mf.blocks[t] += "\n" + line
+				mf.lines[t] = append(mf.lines[t], line)
 				for _, m := range makeCall.FindAllStringSubmatch(line, -1) {
 					mf.deps[t] = append(mf.deps[t], m[1])
 				}
@@ -247,7 +249,9 @@ func (c *planCtx) applies(g gate) bool {
 }
 
 // makeSelects reports whether a changed Makefile selects the row: every row after a difference outside the rule
-// blocks, and a `make X` row when the rule of X, or of a target it needs, differs.
+// blocks, and a row one of whose Makefile dependencies differs. The dependencies are the target of a `make X` Run and
+// the row's Make entries; a target counts through its prerequisites and `$(MAKE) Y` calls, and an entry
+// `target|text` counts only the recipe lines of target that contain text.
 func (c *planCtx) makeSelects(g gate) bool {
 	if !c.mkChanged || g.Tier == "none" {
 		return false
@@ -255,18 +259,37 @@ func (c *planCtx) makeSelects(g gate) bool {
 	if c.mkAll {
 		return true
 	}
-	f := strings.Fields(g.Run)
-	if len(f) != 2 || f[0] != "make" {
-		return false
+	specs := append([]string(nil), g.Make...)
+	if f := strings.Fields(g.Run); len(f) == 2 && f[0] == "make" {
+		specs = append(specs, f[1])
 	}
-	for _, mf := range []makeFile{c.oldMake, c.newMake} {
-		for _, n := range mf.needs(f[1]) {
-			if c.mkTargets[n] {
+	for _, sp := range specs {
+		if t, text, ok := strings.Cut(sp, "|"); ok {
+			if linesWith(c.oldMake.lines[t], text) != linesWith(c.newMake.lines[t], text) {
 				return true
+			}
+			continue
+		}
+		for _, mf := range []makeFile{c.oldMake, c.newMake} {
+			for _, n := range mf.needs(sp) {
+				if c.mkTargets[n] {
+					return true
+				}
 			}
 		}
 	}
 	return false
+}
+
+// linesWith joins the recipe lines that contain text.
+func linesWith(lines []string, text string) string {
+	var out []string
+	for _, l := range lines {
+		if strings.Contains(l, text) {
+			out = append(out, l)
+		}
+	}
+	return strings.Join(out, "\n")
 }
 
 // covered reports whether a changed path is accounted for: a row of any tier, the Makefile (its own rule), or a
@@ -343,22 +366,7 @@ func runPlan(args []string, stdout, stderr io.Writer, ls lister) int {
 		}
 		oldText = string(b)
 	}
-	lines, dirs, err := affectedSet(ls, host, paths)
-	if err != nil {
-		return fail(err)
-	}
-	c := &planCtx{paths: paths, any: map[string]bool{}, code: map[string]bool{}, dirs: dirs}
-	for _, l := range lines {
-		f := strings.Fields(l)
-		list, pkg, how := f[0], f[1], f[2]
-		c.any[pkg] = true
-		if how == "code" {
-			c.code[pkg] = true
-		}
-		if list != "suite" {
-			c.testable = true
-		}
-	}
+	c := &planCtx{paths: paths, any: map[string]bool{}, code: map[string]bool{}}
 	if slices.Contains(paths, "Makefile") {
 		c.mkChanged = true
 		cur, err := readMakefile()
@@ -375,6 +383,27 @@ func runPlan(args []string, stdout, stderr io.Writer, ls lister) int {
 			for _, t := range changedTargets(c.oldMake, c.newMake) {
 				c.mkTargets[t] = true
 			}
+		}
+	}
+	// A Makefile whose rule blocks and outside text are unchanged (help text, comments, .PHONY) is not a test input.
+	affPaths := paths
+	if c.mkChanged && !c.mkAll && len(c.mkTargets) == 0 {
+		affPaths = slices.DeleteFunc(slices.Clone(paths), func(p string) bool { return p == "Makefile" })
+	}
+	lines, dirs, err := affectedSet(ls, host, affPaths)
+	if err != nil {
+		return fail(err)
+	}
+	c.dirs = dirs
+	for _, l := range lines {
+		f := strings.Fields(l)
+		list, pkg, how := f[0], f[1], f[2]
+		c.any[pkg] = true
+		if how == "code" {
+			c.code[pkg] = true
+		}
+		if list != "suite" {
+			c.testable = true
 		}
 	}
 

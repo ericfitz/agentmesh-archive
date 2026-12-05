@@ -1,0 +1,25 @@
+exit 0
+skip build	not applicable
+skip build-mcponly	not applicable
+skip build-deploy	not applicable
+skip build-server	not applicable
+skip build-all	not applicable
+skip vet-tagged	not applicable
+skip fmt-check	not applicable
+skip vet	not applicable
+skip lint	not applicable
+skip tidy-check	not applicable
+skip generate-check	not applicable
+skip m10	not applicable
+skip m11	not applicable
+skip m5	not applicable
+skip m6	not applicable
+skip m4	not applicable
+skip m7	not applicable
+skip m8	not applicable
+skip platform-check	not applicable
+run anchors-check	make anchors-check
+skip spec-lint	not applicable
+skip gate-selftest	not applicable
+run tests	tests
+native github.com/ericfitz/agentmesh/tools/pkgsets inputs

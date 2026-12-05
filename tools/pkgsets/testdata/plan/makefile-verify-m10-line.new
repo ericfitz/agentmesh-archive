@@ -1,0 +1,5 @@
+.PHONY: verify
+verify:
+	$(MAKE) build
+	bash scripts/m10-exit-checks.sh --deps-only --fast
+	bash scripts/m11-exit-checks.sh --deps-only

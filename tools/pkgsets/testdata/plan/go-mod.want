@@ -45,4 +45,5 @@ native github.com/ericfitz/agentmesh/internal/client code
 native github.com/ericfitz/agentmesh/internal/dbtest code
 native github.com/ericfitz/agentmesh/internal/deploy code
 native github.com/ericfitz/agentmesh/internal/gen code
+native github.com/ericfitz/agentmesh/tools/pkgsets code
 suite github.com/ericfitz/agentmesh/internal/conformance/bus code

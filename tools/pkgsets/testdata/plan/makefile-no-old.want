@@ -22,3 +22,4 @@ run anchors-check	make anchors-check
 run spec-lint	make spec-lint
 run gate-selftest	make gate-selftest
 run tests	tests
+native github.com/ericfitz/agentmesh/tools/pkgsets inputs

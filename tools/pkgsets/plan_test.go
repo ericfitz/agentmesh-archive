@@ -28,6 +28,7 @@ func planWorld() world {
 		{dir: "internal/dbtest"},
 		{dir: "internal/conformance/bus", tdeps: []string{"internal/server", "internal/dbtest"}, tests: []string{"bus_test.go"}},
 		{dir: "internal/deploy", tests: []string{"deploy_test.go"}},
+		{dir: "tools/pkgsets", tests: []string{"sets_test.go"}},
 		{dir: "cmd/agentmesh-server", deps: []string{"internal/server/cmd"}, server: true},
 		{dir: "cmd/agentmesh-deploy", deps: []string{"internal/deploy"}, client: true},
 		{dir: "cmd/agentmesh-mcponly", deps: []string{"internal/client"}, client: true},
@@ -39,6 +40,7 @@ func planInputs() map[string]inputs {
 		"internal/server/config": {Paths: []string{"docs/ops/*.md", "deploy/docker-compose.yml", "deploy/config.example.json"}},
 		"internal/deploy":        {Paths: []string{"deploy/docker-compose.yml"}, Binaries: true},
 		"internal/gen":           {Paths: []string{"api/openapi.yaml"}},
+		"tools/pkgsets":          {Paths: []string{"Makefile"}},
 	}
 }
 
@@ -154,6 +156,7 @@ func ran(out string) []string {
 	return r
 }
 
+// A rule that differs also selects the tools/pkgsets tests (planInputs: they read the Makefile); help text alone does not.
 // The brief's expectations for the named cases, stated as the set of steps that run (the .want files hold the whole output).
 func TestPlanSelections(t *testing.T) {
 	withTables(t, planInputs(), realTagged())
@@ -168,17 +171,23 @@ func TestPlanSelections(t *testing.T) {
 		{"one exit script", []string{"-gate", "check"}, "scripts/m8-exit-checks.sh\n", []string{"m8"}},
 		// m7-exit-checks.sh is also a file the anchors of check-gates-selftest.sh name, so anchors-check runs with it.
 		{"one anchored exit script", []string{"-gate", "check"}, "scripts/m7-exit-checks.sh\n", []string{"m7", "anchors-check"}},
-		{"makefile one target", []string{"-gate", "check", "-old-makefile", "testdata/plan/makefile-one-target.old"}, "Makefile\n", []string{"spec-lint"}},
+		{"makefile one target", []string{"-gate", "check", "-old-makefile", "testdata/plan/makefile-one-target.old"}, "Makefile\n", []string{"spec-lint", "tests"}},
 		{"makefile help text only", []string{"-gate", "check", "-old-makefile", "testdata/plan/makefile-help-text-only.old"}, "Makefile\n", nil},
 		{"dockerfile at verify", []string{"-gate", "verify"}, "Dockerfile\n", []string{"hooks-check", "deploy-e2e"}},
 		{"dockerfile at check", []string{"-gate", "check"}, "Dockerfile\n", nil},
+		{"makefile lint recipe", []string{"-gate", "check", "-old-makefile", "testdata/plan/makefile-lint-recipe.old"}, "Makefile\n", []string{"lint", "tests"}},
+		{"makefile test recipe", []string{"-gate", "check", "-old-makefile", "testdata/plan/makefile-test-filter.old"}, "Makefile\n", []string{"anchors-check", "tests"}},
+		{"makefile verify m10 line", []string{"-gate", "check", "-old-makefile", "testdata/plan/makefile-verify-m10-line.old"}, "Makefile\n", []string{"m10", "tests"}},
 		{"tests gate", []string{"-gate", "tests"}, "internal/client/x.go\n", []string{"tests"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			mk := map[string]string{
-				"makefile one target":     "makefile-one-target",
-				"makefile help text only": "makefile-help-text-only",
+				"makefile one target":      "makefile-one-target",
+				"makefile help text only":  "makefile-help-text-only",
+				"makefile lint recipe":     "makefile-lint-recipe",
+				"makefile test recipe":     "makefile-test-filter",
+				"makefile verify m10 line": "makefile-verify-m10-line",
 			}[c.name]
 			if mk != "" {
 				text, _ := readOptional(t, filepath.Join("testdata", "plan", mk+".new"))
@@ -730,4 +739,19 @@ func planRealRun(t *testing.T, paths []string) (int, string, string) {
 	var out, errb bytes.Buffer
 	code := run([]string{"plan", "-gate", "verify", "-full"}, &out, &errb, goList)
 	return code, out.String(), errb.String()
+}
+
+// TestTaggedGOOSNamesTaggedPackages pins taggedGOOS to taggedTests: a system for a package that is not tagged is stale.
+func TestTaggedGOOSNamesTaggedPackages(t *testing.T) {
+	for d, g := range taggedGOOS {
+		if _, ok := taggedTests[d]; !ok {
+			t.Errorf("taggedGOOS names %s, which is not in taggedTests", d)
+		}
+		if !validGOOS[g] {
+			t.Errorf("taggedGOOS[%s] = %q", d, g)
+		}
+	}
+	if taggedGOOS["internal/server/cmd"] != "linux" {
+		t.Error("internal/server/cmd must be vetted for linux (the key provider tags)")
+	}
 }

@@ -22,7 +22,7 @@ skip platform-check	not applicable
 skip anchors-check	not applicable
 skip spec-lint	not applicable
 skip gate-selftest	not applicable
-skip tests	not applicable
+run tests	tests
 skip suites	not applicable
 skip check-gates	not applicable
 run deploy-e2e	make deploy-e2e
@@ -33,3 +33,4 @@ skip check-gates-signal-selftest	not applicable
 skip check-gates-anchors-selftest	not applicable
 skip verify-linux-selftest	not applicable
 skip windows-test-selftest	not applicable
+native github.com/ericfitz/agentmesh/tools/pkgsets inputs

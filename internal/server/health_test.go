@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -68,12 +69,29 @@ func TestHealthIdentityAndAdminTiers(t *testing.T) {
 		t.Fatalf("identity tier carries admin members: %+v", h)
 	}
 
+	// Postgres bytes is the logical sum over the measured tables: an empty
+	// store is legitimately 0, so seed one memory message first.
+	var ch store.Channel
+	if err := e.store.Tx(ctx, func(ctx context.Context, tx store.Tx) error {
+		var err error
+		ch, err = tx.CreateChannel(ctx, store.ChannelCreate{Name: "mem", Kind: store.KindMemory, CreatedAt: e.core.NowMs()})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.store.Append(ctx, func(ctx context.Context, tx store.Tx) error {
+		_, _, err := e.core.Append(ctx, tx, core.AppendInput{ChannelID: ch.ID, Channel: ch.Name, Kind: ch.Kind, Sender: "pat", SenderKind: store.IdentityAgent, Content: "remember"})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
 	r, err = e.client("root").HealthWithResponse(ctx)
 	if err != nil || r.JSON200 == nil {
 		t.Fatalf("%v %v", r, err)
 	}
 	h = r.JSON200
-	if h.Tier != "admin" || h.Storage == nil || h.Notices == nil || len(*h.Notices) != 0 ||
+	if h.Tier != "admin" || h.Storage == nil || h.Storage.Bytes <= 0 || h.Notices == nil || len(*h.Notices) != 0 ||
 		h.Maintenance == nil || h.Maintenance.Lock != "unknown" || h.Maintenance.Jobs == nil || len(h.Maintenance.Jobs) != 0 {
 		t.Fatalf("admin tier: %+v", h)
 	}
@@ -131,8 +149,18 @@ func TestHealthStoreDownIs503(t *testing.T) {
 	if p.Code != "unavailable" || !p.Retryable {
 		t.Fatalf("status %d problem %+v", r.StatusCode(), p)
 	}
-	if p.Detail == nil || *p.Detail != "store unreachable" || strings.Contains(*p.Detail, e.dsn) {
+	if p.Detail == nil || *p.Detail != "store unreachable" {
 		t.Fatalf("detail = %v", p.Detail)
+	}
+	u, err := url.Parse(e.dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pw, _ := u.User.Password(); pw != "" && strings.Contains(*p.Detail, pw) {
+		t.Fatalf("detail leaks the DSN password: %q", *p.Detail)
+	}
+	if h := u.Hostname(); h != "" && strings.Contains(*p.Detail, h) {
+		t.Fatalf("detail leaks the DSN host: %q", *p.Detail)
 	}
 }
 

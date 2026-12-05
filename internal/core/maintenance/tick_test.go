@@ -71,6 +71,22 @@ func TestTickLockHeldAcrossTicks(t *testing.T) {
 		t.Fatal("second core ran while the holder's connection holds the lock")
 	}
 
+	// The holder's Store closes (its connection ends): the other core takes
+	// the lock at once.
+	if err := a.Store.Close(); err != nil {
+		t.Fatalf("close holder store: %v", err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if ran, _ := b.Tick(ctx); ran {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("second core never took the lock after the holder's store closed")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
 	// A fresh pair: after Release the other core takes it at once.
 	a, b, _ = twoCores(t)
 	if ran, _ := a.Tick(ctx); !ran {

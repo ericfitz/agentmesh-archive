@@ -85,7 +85,7 @@ type envOptions struct {
 	// dsn opens this Postgres schema instead of a fresh one, so two envs
 	// model two replicas over one database.
 	dsn string
-	// fixture is the certificate fixture of the issuer, for an env over another env's dbPath (its
+	// fixture is the certificate fixture of the issuer, for an env over another env's dsn (its
 	// replica, which must share the trust material); nil: a new one.
 	fixture *trusttest.Fixture
 }

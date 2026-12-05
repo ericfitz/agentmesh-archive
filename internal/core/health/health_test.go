@@ -123,11 +123,26 @@ func TestHealthIdentityTier(t *testing.T) {
 
 func TestHealthAdminTier(t *testing.T) {
 	e := newEnv(t, nil)
+	// Postgres Bytes is the logical sum over the measured tables: an empty
+	// store is legitimately 0, so seed one memory message.
+	var ch store.Channel
+	e.tx(t, func(ctx context.Context, tx store.Tx) error {
+		var err error
+		ch, err = tx.CreateChannel(ctx, store.ChannelCreate{Name: "mem", Kind: store.KindMemory, CreatedAt: startMs})
+		return err
+	})
+	err := e.svc.Store.Append(context.Background(), func(ctx context.Context, tx store.Tx) error {
+		_, _, err := e.svc.Append(ctx, tx, core.AppendInput{ChannelID: ch.ID, Channel: ch.Name, Kind: ch.Kind, Sender: "pat", SenderKind: store.IdentityAgent, Content: "remember"})
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	h := e.health(t, "root")
 	if h.Tier != bus.TierAdmin {
 		t.Fatalf("tier = %q", h.Tier)
 	}
-	if h.Storage == nil || h.Storage.DiskBytes <= 0 || !h.Storage.Evictable {
+	if h.Storage == nil || h.Storage.Bytes <= 0 || h.Storage.DiskBytes <= 0 || !h.Storage.Evictable {
 		t.Fatalf("storage = %+v", h.Storage)
 	}
 	if h.Notices == nil || len(h.Notices) != 0 {

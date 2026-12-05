@@ -442,10 +442,9 @@ func TestRotateNotCovered(t *testing.T) {
 	}
 }
 
-// A rotation whose clock runs past the lock's lease still finishes: the lock is
-// held for the whole of the rotation (the case of another owner taking an
-// expired lease is SQLite-only: a Postgres advisory lock has no lease).
-func TestRotateRenewsTheLease(t *testing.T) {
+// A Postgres advisory lock has no lease, so a clock that runs on changes
+// nothing: the rotation finishes and stores its state.
+func TestRotateFinishesWhenTheClockRunsPastTheLockTTL(t *testing.T) {
 	ctx := context.Background()
 	e := newEnv(t)
 	e.f.Install(t, e.c)
@@ -471,6 +470,66 @@ func TestRotateRenewsTheLease(t *testing.T) {
 	if got := e.snap(t); got.leaves != s.leaves+1 || got.crl == s.crl {
 		t.Fatalf("state %+v from %+v", got, s)
 	}
+}
+
+// The holder's pinned connection dies mid-rotation and another replica takes
+// the lock: the renew before the CRL write finds it held, and the rotation
+// ends unavailable with the state unchanged.
+func TestRotateRenewLosesTheLock(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t)
+	e.f.Install(t, e.c)
+	e.admin(t, "root")
+	other := openAt(t, e.dsn)
+	db := rawDB(t, e)
+	hp := &hookProvider{Provider: e.tr.Provider}
+	tr := e.tr
+	tr.Provider = hp
+	m, err := signingkeys.New(ctx, signingkeys.Options{Trust: tr, LeafValidity: week})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hp.n.Store(0)
+	stolen := false
+	hp.onSigner = func(n int) {
+		if n != 2 { // the second use of the key signs the CRL
+			return
+		}
+		const holder = "FROM pg_locks l WHERE l.locktype = 'advisory' AND l.classid = hashtext(current_schema())::oid AND l.objid = hashtext($1)::oid AND l.pid <> pg_backend_pid()"
+		if _, err := db.ExecContext(ctx, "SELECT pg_terminate_backend(l.pid) "+holder, signingkeys.LockName); err != nil {
+			t.Error(err)
+			return
+		}
+		deadline := time.Now().Add(5 * time.Second)
+		for { // the terminated backend releases its locks asynchronously
+			var c int
+			if err := db.QueryRowContext(ctx, "SELECT count(*) "+holder, signingkeys.LockName).Scan(&c); err != nil {
+				t.Error(err)
+				return
+			}
+			if c == 0 {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Error("advisory lock still held after pg_terminate_backend")
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		held, err := other.TryLock(ctx, signingkeys.LockName, "another-replica", e.nowMs(), e.nowMs()+signingkeys.LockTTL.Milliseconds())
+		if err != nil || !held {
+			t.Errorf("the other replica did not take the lock: %v, %v", held, err)
+			return
+		}
+		stolen = true
+	}
+	s := e.snap(t)
+	_, err = rotate(ctx, m, "k")
+	if !stolen {
+		t.Fatal("the lock was not taken over")
+	}
+	wantUnavailable(t, err)
+	e.wantSnap(t, s)
 }
 
 func TestRotateWhenOwnLeafRevoked(t *testing.T) {

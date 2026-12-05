@@ -26,6 +26,12 @@ FAKE=$TMP/root
 mkdir -p "$FAKE/scripts/lib" "$FAKE/internal/dbtest" "$TMP/bin"
 cp "$SRC" "$FAKE/scripts/check-gates-selftest.sh"
 cp "$ROOT/scripts/lib/snapshot.sh" "$FAKE/scripts/lib/snapshot.sh"
+# the planner the script builds at start (it selects blocks and checks their rows; the module is the standard library only)
+mkdir -p "$FAKE/tools/pkgsets"
+for f in "$ROOT"/tools/pkgsets/*.go; do
+  case "$f" in *_test.go) ;; *) cp "$f" "$FAKE/tools/pkgsets/" ;; esac
+done
+printf 'module github.com/ericfitz/agentmesh\n\ngo 1.27\n' >"$FAKE/go.mod"
 # the fake container runner: records its pid, sleeps, and on TERM records that its cleanup ran
 cat >"$FAKE/scripts/verify-linux.sh" <<'FAKEVL'
 #!/usr/bin/env bash
@@ -74,7 +80,7 @@ for sig in TERM INT HUP ALRM; do
   fi
   RC=0
   # shellcheck disable=SC2016 # perl code
-  (cd "$FAKE" && exec env FAKE_PID="$pidfile" FAKE_VL_CLEANED="$cleaned" FAKE_VL_CHILD="$finished" FAKE_DOCKER_LOG="$dlog" PATH="$TMP/bin:$PATH" TMPDIR="$tdir" "${modeenv[@]}" perl -e '$SIG{INT} = "DEFAULT"; my $a = shift; alarm $a if $a; exec @ARGV' "$alarm" bash scripts/check-gates-selftest.sh HEAD) >"$TMP/out-$name" 2>&1 &
+  (cd "$FAKE" && exec env FAKE_PID="$pidfile" FAKE_VL_CLEANED="$cleaned" FAKE_VL_CHILD="$finished" FAKE_DOCKER_LOG="$dlog" PATH="$TMP/bin:$PATH" TMPDIR="$tdir" "${modeenv[@]}" perl -e '$SIG{INT} = "DEFAULT"; my $a = shift; alarm $a if $a; exec @ARGV' "$alarm" bash scripts/check-gates-selftest.sh HEAD --full) >"$TMP/out-$name" 2>&1 &
   runpid=$!
   n=0
   until [ -s "$pidfile" ]; do

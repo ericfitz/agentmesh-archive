@@ -1,10 +1,12 @@
 package main
 
+import "slices"
+
 // gate is one row of the applicability table: what a gate step, or a set of paths that no step tests, covers.
 // gates is the only place that says so (ADR 0030, Eric's decisions of 2026-12-04 for plan 3; plan rulings 31 to 33).
 type gate struct {
 	Name   string   // the step (make check, make verify) or the none row's label
-	Tier   string   // "commit", "push" or "none" ("block" arrives with the selftest blocks, Task 7.2)
+	Tier   string   // "commit", "push", "block" (a block of check-gates-selftest.sh) or "none"
 	Run    string   // the command of a step; "tests" and "suites" are the driver's own, "go vet" and "golangci-lint run" get their package lists from it
 	Paths  []string // globs over repository paths; "**" crosses directories
 	Pkgs   []string // import path patterns matched against the affected set ("..." as in go list); the prefix "code:" matches only a package affected by its code
@@ -47,14 +49,9 @@ var gates = []gate{
 	{Name: "m8", Tier: "commit", Run: "bash scripts/m8-exit-checks.sh --deps-only", Make: []string{"verify|m8-exit-checks.sh"}, AnyGo: true, Paths: []string{"scripts/m8-exit-checks.sh"}},
 	{Name: "platform-check", Tier: "commit", Run: "make platform-check", AnyGo: true,
 		Paths: []string{"tools/pkgsets/**", "scripts/pre-push.sh"}},
-	// Interim: every Go file may hold an anchor, and Task 7.2 replaces AnyGo and the file list with the paths the
-	// selftest blocks declare. The non-Go files are the ones the anchors of check-gates-selftest.sh name today.
-	{Name: "anchors-check", Tier: "commit", Run: "make anchors-check", Make: []string{"test"}, AnyGo: true, Paths: []string{
-		"scripts/check-gates-selftest.sh", "scripts/cats-harness.sh", "scripts/cats-precommit.sh", "scripts/check-gates-signal-selftest.sh",
-		"scripts/check-gates.sh", "scripts/ci-gate-negative.sh", "scripts/ci-sim.sh", "scripts/m10-exit-checks.sh", "scripts/m11-exit-checks.sh",
-		"scripts/m7-exit-checks.sh", "scripts/pre-push.sh", "scripts/verify-linux.sh", "scripts/lib/snapshot.sh",
-		"api/arazzo.yaml", "api/oapi-codegen.yaml", "api/oapi-codegen-spec.yaml", "api/openapi.yaml", "api/vacuum-ruleset.yaml",
-		"internal/arazzotest/testdata/refuse-operation-path.arazzo.yaml", "internal/conformance/bus/testdata/core_bound_rows.txt"}},
+	// The selftest script, and (added by init below) every path a block row declares: a block mutates those files, and
+	// anchors-check proves each anchor text is still there exactly once. Makefile is not added: Make names its recipe.
+	{Name: "anchors-check", Tier: "commit", Run: "make anchors-check", Make: []string{"test"}, Paths: []string{"scripts/check-gates-selftest.sh"}},
 	{Name: "spec-lint", Tier: "commit", Run: "make spec-lint", Paths: []string{"api/openapi.yaml", "api/vacuum-ruleset.yaml"}},
 	{Name: "gate-selftest", Tier: "commit", Run: "make gate-selftest", Paths: []string{
 		"tools/pkgsets/**", "scripts/gate.sh", "scripts/gate-selftest.sh", "scripts/testdata/gate/**", "scripts/vet-tagged.sh", "scripts/lib/devstate.sh"}},
@@ -92,6 +89,71 @@ var gates = []gate{
 		"tools/catscheck/**", "api/cats-false-positives.yaml", "scripts/lib/devstate.sh",
 		"Dockerfile", "internal/dbtest/dbtest.go"}}, // the last two are what the images-pinned case reads
 
+	// The blocks of scripts/check-gates-selftest.sh, in dispatch order (Task 7.2; Eric's decisions 12 and 13, plan ruling 34).
+	// Paths of a block row hold (a) every existing file the block mutates, deletes or appends a probe line to, (b) the gate
+	// or exit script it runs, and (c) the directory of the test that must detect the mutation (a package's own files as
+	// `dir/*.go`, a suite as `dir/**`). A probe file the block creates is not a path: it does not exist. Rows are matched by
+	// path only; scripts/check-gates-selftest.sh itself selects blocks by comparing block functions (plan.go).
+	{Name: "skip-in-wiring", Tier: "block", Paths: []string{"internal/dbtest/**", "scripts/check-gates.sh"}},
+	{Name: "unit-set-leaks-conformance", Tier: "block", Paths: []string{"Makefile", "scripts/check-gates.sh"}},
+	{Name: "gen-hand-edited", Tier: "block", Paths: []string{"internal/gen/gen.go", "scripts/check-gates.sh"}},
+	{Name: "gen-stray-file", Tier: "block", Paths: []string{"internal/gen/**"}},
+	{Name: "gen-spec-hand-edited", Tier: "block", Paths: []string{"internal/gen/spec/spec.go", "scripts/check-gates.sh"}},
+	{Name: "ci-gate-negative-fires", Tier: "block", Paths: []string{"scripts/ci-gate-negative.sh"}},
+	{Name: "ci-sim-fails-and-cleans-up", Tier: "block", Paths: []string{"scripts/ci-sim.sh"}},
+	{Name: "search-postgres-phrase", Tier: "block", Paths: []string{"internal/store/postgres/postgres.go", confStore}},
+	{Name: "search-sqlite-prefix", Tier: "block", Paths: []string{"internal/store/sqlite/sqlite.go", confStore}},
+	{Name: "acl-check-removed", Tier: "block", Paths: []string{"internal/core/delivery/receive.go", confBus}},
+	{Name: "pending-batch-wakes", Tier: "block", Paths: []string{"internal/core/delivery/peek.go", confBus}},
+	{Name: "inproc-crosses-the-wire", Tier: "block", Paths: []string{"internal/bus/remote/messages.go", confBus}},
+	{Name: "deps-rule-fires", Tier: "block", Paths: []string{"scripts/m4-exit-checks.sh"}},
+	{Name: "transport-check-fires", Tier: "block", Paths: []string{"scripts/check-gates.sh", confBus}},
+	{Name: "bearer-signature-ignored", Tier: "block", Paths: []string{"internal/auth/token/issuer.go", confBus}},
+	{Name: "admin-flag-ignored", Tier: "block", Paths: []string{"internal/core/access/decide.go", confBus}},
+	{Name: "m5-deps-rule-fires", Tier: "block", Paths: []string{"scripts/m5-exit-checks.sh"}},
+	{Name: "m7-deps-rule-fires", Tier: "block", Paths: []string{"scripts/m7-exit-checks.sh"}},
+	{Name: "notify-append-removed", Tier: "block", Paths: []string{"internal/store/postgres/notify.go", confBus}},
+	{Name: "advisory-lock-ignored", Tier: "block", Paths: []string{"internal/store/postgres/lock.go", confBus}},
+	{Name: "sqlite-lease-ignored", Tier: "block", Paths: []string{"internal/store/sqlstore/lock.go", confBus}},
+	{Name: "assertion-replay-ignored", Tier: "block", Paths: []string{"internal/server/auth_handlers.go", confBus}},
+	{Name: "m6-exit-script-fires", Tier: "block", Paths: []string{"scripts/m6-exit-checks.sh", "internal/cli/skills/using-agentmesh/SKILL.md"}},
+	{Name: "replaced-exit-code-ignored", Tier: "block", Paths: []string{"internal/cli/exit.go", "internal/client/localmode/localmode.go",
+		"internal/procs/harness.go", "internal/e2e/*.go", "internal/client/localmode/*.go"}},
+	{Name: "m8-exit-script-fires", Tier: "block", Paths: []string{"scripts/m8-exit-checks.sh", "internal/tui/**", "internal/cli/tui.go", "internal/cli/tui*_test.go"}},
+	{Name: "tui-hint-mutation", Tier: "block", Paths: []string{"internal/tui/**"}},
+	{Name: "slackbridge-overlap-row", Tier: "block", Paths: []string{"internal/slackbridge/outbound.go", confBus}},
+	{Name: "slackbridge-catchup-before-drain", Tier: "block", Paths: []string{"internal/slackbridge/runner.go", confBus}},
+	{Name: "access-rule-sites-fires", Tier: "block", Paths: []string{"internal/cli/stophook.go", "internal/core/channels/channels.go",
+		"internal/store/sqlstore/acl.go", "internal/store/sqlstore/identities.go", "internal/core/access/*.go"}},
+	{Name: "postgres-budget-physical-measure", Tier: "block", Paths: []string{"internal/store/postgres/space.go", confBus}},
+	{Name: "eviction-message-floor-removed", Tier: "block", Paths: []string{"internal/core/budget.go", confBus}},
+	{Name: "agent-status-rules-fire", Tier: "block", Paths: []string{"internal/core/statuses/statuses.go", "internal/core/access/*.go", confBus}},
+	{Name: "m10-deps-rule-fires", Tier: "block", Paths: []string{"scripts/m10-exit-checks.sh"}},
+	{Name: "wire-roundtrip-fires", Tier: "block", Paths: []string{"internal/bus/sessions.go", "internal/gen/gen.go", "internal/server/convert.go",
+		"internal/server/*.go", "internal/mcpserver/coverage_test.go"}},
+	{Name: "tool-coverage-fires", Tier: "block", Paths: []string{"internal/bus/sessions.go", "internal/mcpserver/*.go"}},
+	{Name: "error-responses-fire", Tier: "block", Paths: []string{"api/openapi.yaml", "api/oapi-codegen.yaml", "api/oapi-codegen-spec.yaml",
+		"internal/core/messaging/send.go", "internal/core/*.go", "internal/server/*.go", confBus}},
+	{Name: "spec-bounds-fire", Tier: "block", Paths: []string{"api/openapi.yaml", "api/oapi-codegen.yaml", "api/oapi-codegen-spec.yaml",
+		"internal/core/config.go", "internal/core/rules/status.go", "internal/core/rules/tags.go", "internal/server/*.go", confBus}},
+	{Name: "spec-validation-fires", Tier: "block", Paths: []string{"api/openapi.yaml", "api/arazzo.yaml", "api/vacuum-ruleset.yaml",
+		"api/oapi-codegen.yaml", "api/oapi-codegen-spec.yaml", "internal/arazzotest/**", "internal/server/server.go", "internal/server/cmd/serve.go",
+		"internal/gen/*.go", "internal/server/*.go", "internal/e2e/*.go", "scripts/m4-exit-checks.sh"}},
+	{Name: "spec-examples-fire", Tier: "block", Paths: []string{"api/openapi.yaml", "api/oapi-codegen.yaml", "api/oapi-codegen-spec.yaml",
+		"internal/gen/*.go", "internal/e2e/*.go"}},
+	{Name: "cats-gates-fire", Tier: "block", Paths: []string{"tools/catscheck/**", "internal/respcheck/**", ".githooks/pre-commit",
+		"scripts/cats-harness.sh", "scripts/cats-harness-selftest.sh", "scripts/cats-precommit.sh", "scripts/cats-precommit-selftest.sh",
+		"scripts/testdata/cats-fake/**", "scripts/testdata/cats-harness/**", "api/cats-false-positives.yaml", "scripts/lib/devstate.sh",
+		"Dockerfile", "internal/dbtest/dbtest.go"}},
+	{Name: "trust-gates-fire", Tier: "block", Paths: []string{"scripts/m4-exit-checks.sh", "scripts/m7-exit-checks.sh", "scripts/pen-gate.sh",
+		"scripts/pen-gate-selftest.sh", "internal/pki/**", "internal/core/signingkeys/*.go", "internal/core/trust.go", "internal/store/sqlstore/trust.go",
+		"internal/trust/*.go", "internal/profile/*.go", confBus, confStore}},
+	{Name: "provenance-gates-fire", Tier: "block", Paths: []string{"scripts/m7-exit-checks.sh", "internal/provenance/**", "internal/client/*.go",
+		"internal/core/access/*.go", "internal/core/append.go", "internal/core/*.go"}},
+	{Name: "m11-deps-rule-fires", Tier: "block", Paths: []string{"scripts/m11-exit-checks.sh"}},
+	{Name: "platform-selection-fires", Tier: "block", Paths: []string{"tools/pkgsets/main.go", "tools/pkgsets/sets.go", "scripts/check-gates.sh",
+		"scripts/verify-linux.sh", "scripts/verify-linux-selftest.sh", "scripts/testdata/verify-linux/**"}},
+
 	// Paths no step of either tier tests (plan ruling 32): what tests them instead is in Why.
 	{Name: "none-docs", Tier: "none", Paths: []string{"docs/**", "*.md"},
 		Why: "documents; docs/ops/** and deploy/** are also test inputs of internal/server/config, which selects that package"},
@@ -111,3 +173,28 @@ var gates = []gate{
 
 // suitePkgs is the pattern of the conformance suites.
 const suitePkgs = module + "/internal/conformance/..."
+
+// The suite directories a block row names as its detector.
+const (
+	confBus   = "internal/conformance/bus/**"
+	confStore = "internal/conformance/store/**"
+)
+
+// init adds every path a block row declares to the anchors-check row (Makefile excepted: its Make entry is narrower).
+func init() {
+	for i := range gates {
+		if gates[i].Name != "anchors-check" {
+			continue
+		}
+		for _, g := range gates {
+			if g.Tier != "block" {
+				continue
+			}
+			for _, p := range g.Paths {
+				if p != "Makefile" && !slices.Contains(gates[i].Paths, p) {
+					gates[i].Paths = append(gates[i].Paths, p)
+				}
+			}
+		}
+	}
+}

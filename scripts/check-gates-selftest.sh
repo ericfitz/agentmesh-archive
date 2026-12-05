@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# check-gates-selftest.sh [COMMIT] [--server | --host] [--only LABEL[,LABEL...]] | --anchors-only: self-test of the
+# check-gates-selftest.sh [COMMIT] [--server | --host] [--base REV | --full | --only LABEL[,LABEL...]] | --anchors-only: self-test of the
 # gate harness (Definition of Done C): one real mutation per check, applied to a throwaway repository made from
 # the archive of COMMIT (default HEAD), with the exact expected FAIL/ok vector asserted for scripts/check-gates.sh,
 # plus proofs that scripts/ci-gate-negative.sh and scripts/ci-sim.sh fire.
@@ -46,6 +46,21 @@
 # --only LABEL[,LABEL...] (hand tool, Task 3 of plan 3): runs only the named blocks, in table order; an unknown
 # label is exit 2 and lists the labels; with --anchors-only it is exit 2, and a second --only is exit 2. The last
 # line is `check-gates-selftest: OK (<n> of <total> blocks)`. The pre-push runner never passes it.
+# Which blocks run (Task 7.2 of plan 3; Eric's decisions 12 and 13): without --full and --only the launcher runs the blocks
+# the change from BASE to COMMIT touches. BASE is --base REV, else $AGENTMESH_GATE_BASE, else the merge base of COMMIT and
+# origin/main (none: exit 2, naming --base and --full). Each block is a `block` row of tools/pkgsets/gates.go that declares
+# the paths it covers (what it mutates, the script it runs, the directory of the test that must detect the mutation);
+# `tools/pkgsets plan -gate selftest` reads `git diff --no-renames --name-only BASE COMMIT` and prints the selection, and
+# when this script is among the changed paths it compares the two texts block function by block function (a difference
+# outside every block function, the BLOCKS table aside, selects every block); when no block is selected, every block
+# runs. The launcher passes the selection to the snapshot copy as --only and prints `selftest: skipped LABEL: not
+# applicable` for each other block; the last line is `check-gates-selftest: OK (N of TOTAL blocks; K skipped: not
+# applicable)`, plain `OK` for --full (the release preflight and the dispatch-only ci.yml job use it). --base, --full and
+# --only exclude one another. At start, in every mode, the BLOCKS table must equal the block rows (exit 2 names the label
+# that is in one and not the other), and in --anchors-only mode every covered helper's FILE must match a glob of its
+# block's row: `selftest: FAIL LABEL: FILE is not in the block's row (tools/pkgsets/gates.go)`.
+# CHECK_GATES_SELFTEST_PRINT_ANCHORS=1 (a debugging aid for writing rows) prints `anchor LABEL FILE` for every covered
+# helper call of the anchors mode.
 # A block whose `go test` ran nothing (`no tests to run` or `[no test files]`) fails: `selftest: FAIL <label>: no test ran`.
 #
 # --anchors-only (issue #87; part of make verify as anchors-check, seconds): checks the working tree instead of a
@@ -72,9 +87,11 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ARGS=("$@")
-usage="usage: check-gates-selftest.sh [COMMIT] [--server | --host] [--only LABEL[,LABEL...]] | --anchors-only"
+usage="usage: check-gates-selftest.sh [COMMIT] [--server | --host] [--base REV | --full | --only LABEL[,LABEL...]] | --anchors-only"
 ANCHORS_ONLY=0
 ONLY=
+BASE=
+FULL=0
 COMMIT=
 GROUP=
 while [ $# -gt 0 ]; do
@@ -84,6 +101,13 @@ while [ $# -gt 0 ]; do
 		[ -z "$GROUP" ] || { echo "$usage" >&2; exit 2; }
 		GROUP=${1#--}
 		;;
+	--base)
+		[ $# -ge 2 ] && [ -n "$2" ] || { echo "$usage" >&2; exit 2; }
+		[ -z "$BASE" ] || { echo "check-gates-selftest: --base given twice" >&2; echo "$usage" >&2; exit 2; }
+		BASE=$2
+		shift
+		;;
+	--full) FULL=1 ;;
 	--only)
 		[ $# -ge 2 ] && [ -n "$2" ] || { echo "$usage" >&2; exit 2; }
 		[ -z "$ONLY" ] || { echo "check-gates-selftest: --only given twice; use one comma-separated list" >&2; echo "$usage" >&2; exit 2; }
@@ -98,14 +122,24 @@ while [ $# -gt 0 ]; do
 	esac
 	shift
 done
-if [ "$ANCHORS_ONLY" -eq 1 ] && { [ -n "$ONLY" ] || [ -n "$COMMIT" ] || [ -n "$GROUP" ]; }; then echo "$usage" >&2; exit 2; fi
+if [ "$ANCHORS_ONLY" -eq 1 ] && { [ -n "$ONLY" ] || [ -n "$COMMIT" ] || [ -n "$GROUP" ] || [ -n "$BASE" ] || [ "$FULL" -eq 1 ]; }; then echo "$usage" >&2; exit 2; fi
+# the three ways to choose the blocks are exclusive
+modes=0
+[ -z "$BASE" ] || modes=$((modes + 1))
+[ "$FULL" -eq 0 ] || modes=$((modes + 1))
+[ -z "$ONLY" ] || modes=$((modes + 1))
+if [ "$modes" -gt 1 ]; then
+	echo "check-gates-selftest: --base, --full and --only exclude one another" >&2
+	echo "$usage" >&2
+	exit 2
+fi
 COMMIT=${COMMIT:-HEAD}
 SNAPSHOT=${CHECK_GATES_SELFTEST_SNAPSHOT:-}
 if [ -n "$SNAPSHOT" ]; then
 	# the snapshot copy: it tests its own tree, so it takes no COMMIT, it never runs the anchors mode and the
 	# launcher always names its group
 	if [ -e "$ROOT/.git" ]; then echo "check-gates-selftest: CHECK_GATES_SELFTEST_SNAPSHOT is set in a repository ($ROOT has a .git)" >&2; exit 2; fi
-	if [ "$ANCHORS_ONLY" -eq 1 ] || [ "$COMMIT" != HEAD ] || [ -z "$GROUP" ]; then echo "$usage" >&2; exit 2; fi
+	if [ "$ANCHORS_ONLY" -eq 1 ] || [ "$COMMIT" != HEAD ] || [ -z "$GROUP" ] || [ -n "$BASE" ] || [ "$FULL" -eq 1 ]; then echo "$usage" >&2; exit 2; fi
 fi
 # shellcheck source=scripts/lib/snapshot.sh
 . "$ROOT/scripts/lib/snapshot.sh"
@@ -286,6 +320,24 @@ trap 'exit 130' INT # never fires in the background inner run (SIGINT is ignored
 trap 'exit 129' HUP
 trap 'exit 142' ALRM
 
+# tools/pkgsets decides which blocks a change selects, and its block rows (tools/pkgsets/gates.go) must be the labels
+# of the BLOCKS table: both are checked at start, in every mode, before anything runs (exit 2 names the label).
+PKGSETS="$tmp/pkgsets"
+if ! (cd "$ROOT" && go build -o "$PKGSETS" ./tools/pkgsets) >"$tmp/pkgsets-build.log" 2>&1; then
+	echo "check-gates-selftest: cannot build tools/pkgsets in $ROOT: $(tail -n 3 "$tmp/pkgsets-build.log" | tr '\n' ' ')" >&2
+	exit 2
+fi
+rows_out=$("$PKGSETS" plan -gate selftest -full </dev/null) || { echo "check-gates-selftest: tools/pkgsets plan -gate selftest -full failed" >&2; exit 2; }
+mapfile -t row_labels < <(printf '%s\n' "$rows_out" | sed -n 's/^run //p')
+table_labels=()
+for e in "${BLOCKS[@]}"; do read -r tl _ <<<"$e"; table_labels+=("$tl"); done
+for l in "${table_labels[@]}"; do
+	in_list "$l" "${row_labels[@]}" || { echo "check-gates-selftest: block $l is in the BLOCKS table and has no block row in tools/pkgsets/gates.go" >&2; exit 2; }
+done
+for l in "${row_labels[@]}"; do
+	in_list "$l" "${table_labels[@]}" || { echo "check-gates-selftest: tools/pkgsets/gates.go has a block row $l that the BLOCKS table lacks" >&2; exit 2; }
+done
+
 # The launcher (this script from the working tree): archive COMMIT once, run the snapshot copy of this script per
 # group, report. The anchors mode and the snapshot copy skip it.
 if [ -z "$SNAPSHOT" ] && ! anchors_only; then
@@ -295,6 +347,32 @@ if [ -z "$SNAPSHOT" ] && ! anchors_only; then
 	rm -f "$tmp/driver.sh"
 	mkdir "$tmp/src"
 	(cd "$ROOT" && snapshot_tree "$sha" "$tmp/src") || exit 2
+	# Which blocks: --full all, --only the named ones; otherwise the ones the change from the base to COMMIT touches
+	# (tools/pkgsets plan -gate selftest: the paths each block row declares and, when this script changed, the block
+	# functions that differ). The launcher computes it because it has the repository; the snapshot copy has none and
+	# is handed the labels as --only.
+	skipped_labels=()
+	planned=0
+	if [ -z "$ONLY" ] && [ "$FULL" -eq 0 ]; then
+		base=${BASE:-${AGENTMESH_GATE_BASE:-}}
+		if [ -z "$base" ]; then
+			base=$(git -C "$ROOT" merge-base "$sha" origin/main 2>/dev/null) || {
+				echo "check-gates-selftest: $COMMIT has no merge base with origin/main: pass --base REV to name the base, or --full to run every block" >&2
+				exit 2
+			}
+		fi
+		base_sha=$(git -C "$ROOT" rev-parse --verify "$base^{commit}" 2>/dev/null) || { echo "check-gates-selftest: the base '$base' is not a commit (--base, AGENTMESH_GATE_BASE or the merge base)" >&2; exit 2; }
+		git -C "$ROOT" show "$base_sha:scripts/check-gates-selftest.sh" >"$tmp/old-script.sh" 2>/dev/null || : >"$tmp/old-script.sh"
+		git -C "$ROOT" show "$sha:scripts/check-gates-selftest.sh" >"$tmp/new-script.sh"
+		git -C "$ROOT" diff --no-renames --name-only "$base_sha" "$sha" >"$tmp/changed.txt"
+		plan_out=$("$PKGSETS" plan -gate selftest -old-script "$tmp/old-script.sh" -new-script "$tmp/new-script.sh" <"$tmp/changed.txt") || { echo "check-gates-selftest: tools/pkgsets plan -gate selftest failed" >&2; exit 2; }
+		mapfile -t ONLY_LABELS < <(printf '%s\n' "$plan_out" | sed -n 's/^run //p')
+		mapfile -t skipped_labels < <(printf '%s\n' "$plan_out" | awk -F '\t' '/^skip / { sub(/^skip /, "", $1); print $1 }')
+		[ "${#ONLY_LABELS[@]}" -gt 0 ] || { echo "check-gates-selftest: the plan selected no block" >&2; exit 2; }
+		ONLY=$(IFS=,; echo "${ONLY_LABELS[*]}")
+		planned=1
+		for l in ${skipped_labels[@]+"${skipped_labels[@]}"}; do echo "selftest: skipped $l: not applicable"; done
+	fi
 	n_server=0 n_host=0
 	for e in "${BLOCKS[@]}"; do
 		read -r blabel _ _ bgroup <<<"$e"
@@ -349,7 +427,9 @@ if [ -z "$SNAPSHOT" ] && ! anchors_only; then
 	if { [ -z "$GROUP" ] || [ "$GROUP" = host ]; } && [ "$n_host" -gt 0 ]; then
 		run_group host "${inner_env[@]}" bash "$snap_script" --host ${only_args[@]+"${only_args[@]}"}
 	fi
-	if [ -n "$ONLY" ]; then
+	if [ "$planned" -eq 1 ]; then
+		suffix=" ($((${#BLOCKS[@]} - ${#skipped_labels[@]})) of ${#BLOCKS[@]} blocks; ${#skipped_labels[@]} skipped: not applicable)"
+	elif [ -n "$ONLY" ]; then
 		ran=0
 		if [ -z "$GROUP" ] || [ "$GROUP" = server ]; then ran=$((ran + n_server)); fi
 		if [ -z "$GROUP" ] || [ "$GROUP" = host ]; then ran=$((ran + n_host)); fi
@@ -385,6 +465,20 @@ fi
 bad=0
 block_ok=1
 status=0
+
+# in_row FILE: the block being run (CUR_BLOCK) declares FILE in its row (the anchors mode asks tools/pkgsets, which
+# prints `run <label>` for a block whose row matches a changed path and a note when no row does).
+in_row() {
+	local out err="$tmp/in-row.err"
+	out=$("$PKGSETS" plan -gate selftest <<<"$1" 2>"$err") || return 1
+	if grep -q 'no block declares a changed path' "$err"; then return 1; fi
+	grep -qxF "run $CUR_BLOCK" <<<"$out"
+}
+# check_row FILE: anchors mode only; a problem when the current block's row lacks FILE.
+check_row() {
+	if ! anchors_only; then return 0; fi
+	if ! in_row "$1"; then problem "$CUR_BLOCK" "$1 is not in the block's row (tools/pkgsets/gates.go)"; return 1; fi
+}
 
 # problem LABEL MESSAGE: record a failure of the current block.
 problem() {
@@ -423,11 +517,14 @@ finish() {
 }
 
 anchor_count=0
+CUR_BLOCK=
 # anchor_file LABEL FILE: count one anchor that is the file itself; a problem (return 1) when it is
 # absent from the snapshot.
 anchor_file() {
 	local label="$1" file="$2"
 	anchor_count=$((anchor_count + 1))
+	if [ -n "${CHECK_GATES_SELFTEST_PRINT_ANCHORS:-}" ]; then echo "anchor $CUR_BLOCK $file"; fi
+	check_row "$file" || true
 	file_present "$label" "$file"
 }
 # file_present LABEL FILE: a problem (return 1) when $wt/FILE does not exist; a file that exists in
@@ -449,6 +546,8 @@ file_present() {
 anchor_once() {
 	local label="$1" file="$2" from="$3" f="$wt/$2" content rest n=0
 	anchor_count=$((anchor_count + 1))
+	if [ -n "${CHECK_GATES_SELFTEST_PRINT_ANCHORS:-}" ]; then echo "anchor $CUR_BLOCK $file"; fi
+	check_row "$file" || true
 	file_present "$label" "$file" || return 1
 	if [ -n "$from" ]; then
 		content="$(cat "$f"; printf x)"
@@ -1759,6 +1858,8 @@ mutate_spec_block() {
 	local log="$tmp/$label.log" f="$wt/api/openapi.yaml" start end total span rest n
 	begin
 	anchor_count=$((anchor_count + 1))
+	if [ -n "${CHECK_GATES_SELFTEST_PRINT_ANCHORS:-}" ]; then echo "anchor $CUR_BLOCK api/openapi.yaml"; fi
+	check_row api/openapi.yaml || true
 	file_present "$label" api/openapi.yaml || { finish "$label"; return 0; }
 	start="$(awk -v s="$scope" 'index($0, s) { print NR }' "$f")"
 	if [ -z "$start" ] || [ "$(printf '%s\n' "$start" | wc -l | tr -d ' ')" -ne 1 ]; then
@@ -2498,6 +2599,7 @@ for e in "${BLOCKS[@]}"; do
 	if anchors_only && [ "$cover" = uncovered ]; then continue; fi
 	if ! anchors_only && [ "$bgroup" != "$GROUP" ]; then continue; fi
 	ran=$((ran + 1))
+	CUR_BLOCK=$blabel
 	"$fn"
 done
 

@@ -338,7 +338,7 @@ func (c *planCtx) covered(p string) bool {
 
 func runPlan(args []string, stdout, stderr io.Writer, ls lister) int {
 	usage := func(msg string) int {
-		_, _ = fmt.Fprintf(stderr, "pkgsets: %s\nusage: pkgsets plan -gate check|verify|tests [-full] [-old-makefile FILE] [-goos G]\n", msg)
+		_, _ = fmt.Fprintf(stderr, "pkgsets: %s\nusage: pkgsets plan -gate check|verify|tests|selftest [-full] [-old-makefile FILE] [-old-script FILE -new-script FILE] [-goos G]\n", msg)
 		return 2
 	}
 	fs := flag.NewFlagSet("plan", flag.ContinueOnError)
@@ -346,6 +346,8 @@ func runPlan(args []string, stdout, stderr io.Writer, ls lister) int {
 	gateName := fs.String("gate", "", "check, verify or tests")
 	full := fs.Bool("full", false, "the paths on standard input are every tracked path: also report a row that covers none")
 	oldMake := fs.String("old-makefile", "", "the Makefile at the base, to compare rule blocks with")
+	oldScript := fs.String("old-script", "", "selftest: scripts/check-gates-selftest.sh at the base")
+	newScript := fs.String("new-script", "", "selftest: scripts/check-gates-selftest.sh now")
 	goos := fs.String("goos", "", "the system (default: go env GOOS)")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -353,8 +355,14 @@ func runPlan(args []string, stdout, stderr io.Writer, ls lister) int {
 	if fs.NArg() > 0 {
 		return usage("unexpected argument " + fs.Arg(0))
 	}
+	if *gateName == "selftest" {
+		return runPlanSelftest(*full, *oldScript, *newScript, stdout, stderr)
+	}
+	if *oldScript != "" || *newScript != "" {
+		return usage("-old-script and -new-script are for -gate selftest")
+	}
 	if *gateName != "check" && *gateName != "verify" && *gateName != "tests" {
-		return usage("-gate must be check, verify or tests")
+		return usage("-gate must be check, verify, tests or selftest")
 	}
 	host := *goos
 	if host == "" {
@@ -466,4 +474,159 @@ func inGate(which string, g gate) bool {
 	default:
 		return g.Run == "tests" || g.Run == "suites"
 	}
+}
+
+// ---- the selftest blocks (Task 7.2)
+
+const selftestScript = "scripts/check-gates-selftest.sh"
+
+var (
+	blocksTableLine = regexp.MustCompile(`^\t"([a-z0-9-]+) (block_[a-z0-9_]+) (?:covered|uncovered) [a-z]+"$`)
+	blockFuncStart  = regexp.MustCompile(`^(block_[a-z0-9_]+)\(\) \{$`)
+)
+
+// scriptParts is check-gates-selftest.sh split the way the selection compares it: the text of each block (its table
+// line, the comment lines directly above its function and the function up to the `}` at column 0), keyed by label, and
+// the outside text (everything else, the BLOCKS array excepted: the label check compares that with the rows).
+type scriptParts struct {
+	blocks  map[string]string
+	outside string
+}
+
+func parseSelftestScript(text string) scriptParts {
+	lines := strings.Split(text, "\n")
+	label := map[string]string{} // function -> label
+	tableLine := map[string]string{}
+	inTable := false
+	for _, l := range lines {
+		switch {
+		case l == "BLOCKS=(":
+			inTable = true
+		case inTable && l == ")":
+			inTable = false
+		case inTable:
+			if m := blocksTableLine.FindStringSubmatch(l); m != nil {
+				label[m[2]] = m[1]
+				tableLine[m[1]] = l
+			}
+		}
+	}
+	p := scriptParts{blocks: map[string]string{}}
+	var outside, pending []string // pending: comment lines that may belong to the next function
+	inTable = false
+	for i := 0; i < len(lines); i++ {
+		l := lines[i]
+		switch {
+		case l == "BLOCKS=(":
+			inTable = true
+			outside = append(outside, pending...)
+			pending = nil
+		case inTable:
+			if l == ")" {
+				inTable = false
+			}
+		case blockFuncStart.MatchString(l):
+			fn := blockFuncStart.FindStringSubmatch(l)[1]
+			body := append(append([]string(nil), pending...), l)
+			pending = nil
+			for i++; i < len(lines); i++ {
+				body = append(body, lines[i])
+				if lines[i] == "}" {
+					break
+				}
+			}
+			if lb, ok := label[fn]; ok {
+				p.blocks[lb] = tableLine[lb] + "\n" + strings.Join(body, "\n")
+			} else {
+				outside = append(outside, body...) // a function the table lacks: the label check reports it
+			}
+		case strings.HasPrefix(l, "#"):
+			pending = append(pending, l)
+		default:
+			outside = append(outside, pending...)
+			pending = nil
+			outside = append(outside, l)
+		}
+	}
+	p.outside = strings.Join(append(outside, pending...), "\n")
+	return p
+}
+
+// runPlanSelftest prints `run <label>` or `skip <label>\tnot applicable` for every block row, in dispatch order.
+// Rules, in order: a row whose Paths match a changed path; with the script among the changed paths, a block whose text
+// differs between -old-script and -new-script (a difference outside every block selects every block); when no block is
+// selected, every block (standard error says so); -full selects every block. Without -full the changed paths are read
+// from standard input.
+func runPlanSelftest(full bool, oldScript, newScript string, stdout, stderr io.Writer) int {
+	fail := func(err error) int { _, _ = fmt.Fprintln(stderr, err); return 2 }
+	if (oldScript == "") != (newScript == "") {
+		return fail(fmt.Errorf("pkgsets: -old-script and -new-script go together"))
+	}
+	var labels []string
+	for _, g := range gates {
+		if g.Tier == "block" {
+			labels = append(labels, g.Name)
+		}
+	}
+	selected := map[string]bool{}
+	if full {
+		for _, l := range labels {
+			selected[l] = true
+		}
+	} else {
+		in, err := io.ReadAll(stdin)
+		if err != nil {
+			return fail(err)
+		}
+		paths := cleanPaths(strings.Split(string(in), "\n"))
+		for _, g := range gates {
+			if g.Tier != "block" {
+				continue
+			}
+			for _, glob := range g.Paths {
+				if slices.ContainsFunc(paths, func(p string) bool { return matchGlob(glob, p) }) {
+					selected[g.Name] = true
+				}
+			}
+		}
+		if slices.Contains(paths, selftestScript) {
+			if oldScript == "" {
+				_, _ = fmt.Fprintln(stderr, "plan: "+selftestScript+" changed and no -old-script and -new-script to compare: every block runs")
+				for _, l := range labels {
+					selected[l] = true
+				}
+			} else {
+				ob, err1 := os.ReadFile(oldScript)
+				nb, err2 := os.ReadFile(newScript)
+				if err1 != nil || err2 != nil {
+					return fail(fmt.Errorf("plan: -old-script or -new-script: %v %v", err1, err2))
+				}
+				o, n := parseSelftestScript(string(ob)), parseSelftestScript(string(nb))
+				for _, l := range labels {
+					if o.blocks[l] != n.blocks[l] {
+						selected[l] = true
+					}
+				}
+				if o.outside != n.outside {
+					for _, l := range labels {
+						selected[l] = true
+					}
+				}
+			}
+		}
+		if len(selected) == 0 {
+			_, _ = fmt.Fprintln(stderr, "plan: no block declares a changed path: every block runs")
+			for _, l := range labels {
+				selected[l] = true
+			}
+		}
+	}
+	for _, l := range labels {
+		if selected[l] {
+			_, _ = fmt.Fprintf(stdout, "run %s\n", l)
+		} else {
+			_, _ = fmt.Fprintf(stdout, "skip %s\tnot applicable\n", l)
+		}
+	}
+	return 0
 }

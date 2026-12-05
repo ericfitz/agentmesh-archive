@@ -168,13 +168,13 @@ func TestPlanSelections(t *testing.T) {
 	}{
 		{"docs-only: only the precondition", []string{"-gate", "verify"}, "docs/tui.md\nREADME.md\n", []string{"hooks-check"}},
 		{"docs-ops: tests for the config package alone", []string{"-gate", "check"}, "docs/ops/deploy.md\n", []string{"tests"}},
-		{"one exit script", []string{"-gate", "check"}, "scripts/m8-exit-checks.sh\n", []string{"m8"}},
+		{"one exit script", []string{"-gate", "check"}, "scripts/m8-exit-checks.sh\n", []string{"m8", "anchors-check"}},
 		// m7-exit-checks.sh is also a file the anchors of check-gates-selftest.sh name, so anchors-check runs with it.
 		{"one anchored exit script", []string{"-gate", "check"}, "scripts/m7-exit-checks.sh\n", []string{"m7", "anchors-check"}},
 		{"makefile one target", []string{"-gate", "check", "-old-makefile", "testdata/plan/makefile-one-target.old"}, "Makefile\n", []string{"spec-lint", "tests"}},
 		{"makefile help text only", []string{"-gate", "check", "-old-makefile", "testdata/plan/makefile-help-text-only.old"}, "Makefile\n", nil},
-		{"dockerfile at verify", []string{"-gate", "verify"}, "Dockerfile\n", []string{"hooks-check", "deploy-e2e", "cats-selftest"}},
-		{"dockerfile at check", []string{"-gate", "check"}, "Dockerfile\n", nil},
+		{"dockerfile at verify", []string{"-gate", "verify"}, "Dockerfile\n", []string{"hooks-check", "anchors-check", "deploy-e2e", "cats-selftest"}},
+		{"dockerfile at check", []string{"-gate", "check"}, "Dockerfile\n", []string{"anchors-check"}},
 		{"makefile lint recipe", []string{"-gate", "check", "-old-makefile", "testdata/plan/makefile-lint-recipe.old"}, "Makefile\n", []string{"lint", "tests"}},
 		{"makefile test recipe", []string{"-gate", "check", "-old-makefile", "testdata/plan/makefile-test-filter.old"}, "Makefile\n", []string{"anchors-check", "tests"}},
 		{"makefile verify m10 line", []string{"-gate", "check", "-old-makefile", "testdata/plan/makefile-verify-m10-line.old"}, "Makefile\n", []string{"m10", "tests"}},
@@ -533,7 +533,9 @@ func TestRowsDeclareCoverage(t *testing.T) {
 				t.Errorf("%s: a none row has only Paths and Why", g.Name)
 			}
 		case "block":
-			t.Errorf("%s: block rows come with Task 7.2", g.Name)
+			if len(g.Paths) == 0 || len(g.Pkgs) > 0 || g.AnyGo || g.Always != "" || g.Run != "" || g.Why != "" || len(g.Make) > 0 {
+				t.Errorf("%s: a block row has only Paths", g.Name)
+			}
 		default:
 			t.Errorf("%s: unknown tier %q", g.Name, g.Tier)
 		}
@@ -763,5 +765,177 @@ func TestTaggedGOOSNamesTaggedPackages(t *testing.T) {
 	}
 	if taggedGOOS["internal/server/cmd"] != "linux" {
 		t.Error("internal/server/cmd must be vetted for linux (the key provider tags)")
+	}
+}
+
+// ---- the selftest blocks (Task 7.2)
+
+func selftestRun(t *testing.T, args []string, paths string) (int, string, string) {
+	t.Helper()
+	return planRun(t, planWorld(), append([]string{"-gate", "selftest"}, args...), paths)
+}
+
+func blockRows() []gate {
+	var rows []gate
+	for _, g := range gates {
+		if g.Tier == "block" {
+			rows = append(rows, g)
+		}
+	}
+	return rows
+}
+
+// TestBlockRowsDeclarePaths: every block row is named once, every glob is relative and plain, and the rows are
+// exactly the labels of the BLOCKS table of the script, in its order (the script checks the same at start).
+func TestBlockRowsDeclarePaths(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join(rootDir, selftestScript))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want []string
+	for l := range strings.SplitSeq(string(b), "\n") {
+		if m := blocksTableLine.FindStringSubmatch(l); m != nil {
+			want = append(want, m[1])
+		}
+	}
+	var got []string
+	for _, g := range blockRows() {
+		got = append(got, g.Name)
+		if len(g.Paths) == 0 {
+			t.Errorf("%s: no Paths", g.Name)
+		}
+		for _, p := range g.Paths {
+			if strings.HasPrefix(p, "/") || strings.Contains(p, "..") {
+				t.Errorf("%s: glob %q is not a repository-relative path", g.Name, p)
+			}
+		}
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("block rows %v\nBLOCKS table %v", got, want)
+	}
+	anchors := gates[slices.IndexFunc(gates, func(g gate) bool { return g.Name == "anchors-check" })]
+	for _, g := range blockRows() {
+		for _, p := range g.Paths {
+			if p != "Makefile" && !slices.Contains(anchors.Paths, p) {
+				t.Errorf("anchors-check lacks %s of block %s", p, g.Name)
+			}
+		}
+	}
+}
+
+// prePushRuleGlobs are the globs of Eric's gates-selftest path rule, as the header of scripts/pre-push.sh states them.
+var prePushRuleGlobs = []string{"scripts/check-gates*.sh", "scripts/m*-exit-checks.sh", "scripts/ci-gate-negative.sh",
+	"scripts/ci-sim.sh", "scripts/pen-gate*.sh", "internal/dbtest/**", "api/arazzo.yaml", "api/openapi.yaml"}
+
+// noBlock are the files of that rule that no block row names, each with its reason (2026-12-04).
+var noBlock = map[string]string{
+	"scripts/m9-exit-checks.sh":               "tested by the release preflight; a change to it alone runs every block (rule 3)",
+	"scripts/check-gates-anchors-selftest.sh": "a selftest of the selftest script, run by make verify; a change alone runs every block (rule 3)",
+	"scripts/check-gates-signal-selftest.sh":  "a selftest of the selftest script, run by make verify; a change alone runs every block (rule 3)",
+	"scripts/check-gates-selftest.sh":         "the script itself: its blocks are selected by comparing block functions",
+}
+
+// TestPrePushRuleFilesHaveBlocks reads the real tree: every tracked file of the gates-selftest path rule matches a
+// block row or is in noBlock, and the globs above are the ones the header of scripts/pre-push.sh states.
+func TestPrePushRuleFilesHaveBlocks(t *testing.T) {
+	hdr, err := os.ReadFile(filepath.Join(rootDir, "scripts", "pre-push.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	head := string(hdr)
+	if i := strings.Index(head, "gates-selftest  "); i >= 0 {
+		head = head[i:]
+		if j := strings.Index(head, "windows-test    "); j >= 0 {
+			head = head[:j]
+		}
+	} else {
+		t.Fatal("no gates-selftest rule in the header of scripts/pre-push.sh")
+	}
+	for _, g := range prePushRuleGlobs {
+		if !strings.Contains(head, g) {
+			t.Errorf("glob %s is not in the gates-selftest rule of scripts/pre-push.sh", g)
+		}
+	}
+	for p := range noBlock {
+		if !slices.ContainsFunc(prePushRuleGlobs, func(g string) bool { return matchGlob(g, p) }) {
+			t.Errorf("noBlock names %s, which the rule does not match", p)
+		}
+	}
+	rows := blockRows()
+	for _, p := range treePaths(t) {
+		if !slices.ContainsFunc(prePushRuleGlobs, func(g string) bool { return matchGlob(g, p) }) {
+			continue
+		}
+		if _, ok := noBlock[p]; ok {
+			continue
+		}
+		if !slices.ContainsFunc(rows, func(g gate) bool {
+			return slices.ContainsFunc(g.Paths, func(glob string) bool { return matchGlob(glob, p) })
+		}) {
+			t.Errorf("%s matches the gates-selftest rule and no block row, and is not in noBlock", p)
+		}
+	}
+}
+
+func TestSelftestPlanSelections(t *testing.T) {
+	all := func() []string {
+		var l []string
+		for _, g := range blockRows() {
+			l = append(l, g.Name)
+		}
+		return l
+	}()
+	cases := []struct {
+		name, paths string
+		args        []string
+		want        []string // nil: every block
+		stderr      string
+	}{
+		{"one anchor file", "internal/core/delivery/receive.go\n", nil, []string{"acl-check-removed"}, ""},
+		{"full", "internal/core/delivery/receive.go\n", []string{"-full"}, nil, ""},
+		{"nothing declared", "docs/x.md\n", nil, nil, "plan: no block declares a changed path: every block runs\n"},
+		{"no input", "", nil, nil, "plan: no block declares a changed path: every block runs\n"},
+		{"cats path", "scripts/cats-harness.sh\n", nil, []string{"cats-gates-fire"}, ""},
+		{"m11 script", "scripts/m11-exit-checks.sh\n", nil, []string{"m11-deps-rule-fires"}, ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			code, out, errs := selftestRun(t, c.args, c.paths)
+			if code != 0 || errs != c.stderr {
+				t.Fatalf("exit %d, stderr %q, want %q", code, errs, c.stderr)
+			}
+			want := c.want
+			if want == nil {
+				want = all
+			}
+			if got := ran(out); !slices.Equal(got, want) {
+				t.Fatalf("ran %v, want %v", got, want)
+			}
+			if n := strings.Count(out, "skip ") + len(ran(out)); n != len(all) {
+				t.Fatalf("%d lines, want one per block (%d)", n, len(all))
+			}
+		})
+	}
+}
+
+func TestSelftestPlanRejectsOneScript(t *testing.T) {
+	code, _, errs := selftestRun(t, []string{"-old-script", "x"}, "a\n")
+	if code != 2 || !strings.Contains(errs, "go together") {
+		t.Fatalf("exit %d, stderr %q", code, errs)
+	}
+	code, _, _ = planRun(t, planWorld(), []string{"-gate", "check", "-old-script", "x", "-new-script", "y"}, "a\n")
+	if code != 2 {
+		t.Fatalf("-old-script with -gate check: exit %d", code)
+	}
+}
+
+func TestParseSelftestScript(t *testing.T) {
+	text := "# header\nBLOCKS=(\n\t\"a block_a covered server\"\n\t\"b block_b uncovered host\"\n)\nhelper() {\n\ttrue\n}\n# about a\nblock_a() {\n\tone\n}\nblock_b() {\n\ttwo\n}\n"
+	p := parseSelftestScript(text)
+	if len(p.blocks) != 2 || !strings.Contains(p.blocks["a"], "# about a") || strings.Contains(p.blocks["b"], "one") {
+		t.Fatalf("blocks %q", p.blocks)
+	}
+	if strings.Contains(p.outside, "block_") || !strings.Contains(p.outside, "helper()") || strings.Contains(p.outside, "about a") {
+		t.Fatalf("outside %q", p.outside)
 	}
 }

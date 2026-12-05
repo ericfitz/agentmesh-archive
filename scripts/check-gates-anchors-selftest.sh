@@ -17,6 +17,7 @@ ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 SRC=${CHECK_GATES_ANCHORS_SELFTEST_SCRIPT:-$ROOT/scripts/check-gates-selftest.sh}
 [ -f "$SRC" ] || { echo "check-gates-anchors-selftest: $SRC does not exist" >&2; exit 2; }
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+unset AGENTMESH_GATE_BASE
 
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/check-gates-anchors-selftest.XXXXXX")
 trap 'rm -rf "$TMP"' EXIT
@@ -30,6 +31,12 @@ for tool in go make docker; do
   printf '%s\n' '#!/bin/sh' 'echo "'"$tool"' $*" >>"$FAKE_LOG"' 'exit 97' >"$FAKES/$tool"
   chmod +x "$FAKES/$tool"
 done
+# the go commands the script runs for itself, whatever the mode, are the build of tools/pkgsets (it selects the
+# blocks and checks their rows) and the `go env GOMOD` of that tool's own start: the fake hands them to the real go and
+# logs everything else
+REAL_GO=$(command -v go)
+# shellcheck disable=SC2016 # the dollars are for the fake's own sh
+printf '%s\n' '#!/bin/sh' 'case "$*" in "build -o "*" ./tools/pkgsets" | "env GOMOD") exec "'"$REAL_GO"'" "$@" ;; esac' 'echo "go $*" >>"$FAKE_LOG"' 'exit 97' >"$FAKES/go"
 
 git clone -q "$ROOT" "$CLONE"
 cp "$SRC" "$CLONE/scripts/check-gates-selftest.sh"
@@ -37,6 +44,11 @@ cp "$SRC" "$CLONE/scripts/check-gates-selftest.sh"
 mkdir -p "$CLONE/scripts/lib"
 cp "$ROOT/scripts/lib/snapshot.sh" "$CLONE/scripts/lib/snapshot.sh"
 cp "$ROOT/scripts/verify-linux.sh" "$CLONE/scripts/verify-linux.sh"
+# the planner the script builds, as it is in the working tree (the clone is of HEAD)
+mkdir -p "$CLONE/tools/pkgsets"
+for f in "$ROOT"/tools/pkgsets/*.go; do
+  case "$f" in *_test.go) ;; *) cp "$f" "$CLONE/tools/pkgsets/" ;; esac
+done
 if [ -n "$(git -C "$CLONE" status --porcelain)" ]; then
   git -C "$CLONE" add -A
   git -C "$CLONE" -c user.name=selftest -c user.email=selftest@localhost -c commit.gpgsign=false commit -qm script
@@ -209,7 +221,7 @@ case_end only-runs-one
 NT=$TMP/bin-notest
 mkdir -p "$NT"
 # shellcheck disable=SC2016 # the dollar is for the fake's own sh
-printf '%s\n' '#!/bin/sh' 'case "$1" in test) echo "ok  	example.com/pkg	0.01s [no tests to run]"; exit 0;; *) exit 97;; esac' >"$NT/go"
+printf '%s\n' '#!/bin/sh' 'case "$*" in "build -o "*" ./tools/pkgsets" | "env GOMOD") exec "'"$REAL_GO"'" "$@" ;; esac' 'case "$1" in test) echo "ok  	example.com/pkg	0.01s [no tests to run]"; exit 0;; *) exit 97;; esac' >"$NT/go"
 chmod +x "$NT/go"
 RC=0
 (cd "$CLONE" && env FAKE_LOG="$FAKELOG" CHECK_GATES_SELFTEST_IN_PLACE=1 PATH="$NT:$FAKES:$PATH" bash scripts/check-gates-selftest.sh --only acl-check-removed) >"$OUT" 2>"$ERR" || RC=$?
@@ -447,6 +459,102 @@ want_rc 2
 grep -qF 'find in' "$ERR" || problems="$problems; standard error lacks the find message: $(head -c 200 "$ERR")"
 git -C "$CLONE" reset -q --hard HEAD~1
 case_end snapshot-tree-names
+
+# ---- the selection of blocks (Task 7.2 of plan 3)
+NBLOCKS=$(rg -c '^	"[a-z0-9-]+ block_' "$CLONE/scripts/check-gates-selftest.sh")
+commit_all() { git -C "$CLONE" add -A && git -C "$CLONE" -c user.name=selftest -c user.email=selftest@localhost -c commit.gpgsign=false commit -q -m "$1"; }
+
+# select-by-base: a change under internal/gen selects gen-stray-file alone; every other block is reported skipped
+echo probe >"$CLONE/internal/gen/probe.txt"
+commit_all gen-probe
+run_snap --base HEAD~1
+want_rc 0
+want_text 'selftest: ok gen-stray-file'
+want_text 'selftest: skipped acl-check-removed: not applicable'
+[ "$(last)" = "check-gates-selftest: OK (1 of $NBLOCKS blocks; $((NBLOCKS - 1)) skipped: not applicable)" ] || problems="$problems; last line is '$(last)'"
+[ "$(grep -c '^selftest: skipped ' "$OUT")" = "$((NBLOCKS - 1))" ] || problems="$problems; $(grep -c '^selftest: skipped ' "$OUT") skipped lines, want $((NBLOCKS - 1))"
+no_leftovers
+# AGENTMESH_GATE_BASE is the base when --base is not given
+RC=0
+: >"$SNAPLOG"
+(cd "$CLONE" && env FAKE_LOG="$FAKELOG" SNAP_LOG="$SNAPLOG" CLONE="$CLONE" TMPDIR="$SNAPTMP" CHECK_GATES_SELFTEST_IN_PLACE=1 AGENTMESH_GATE_BASE=HEAD~1 \
+  PATH="$SNAPFAKES:$FAKES:$PATH" bash scripts/check-gates-selftest.sh) >"$OUT" 2>"$ERR" || RC=$?
+want_rc 0
+[ "$(last)" = "check-gates-selftest: OK (1 of $NBLOCKS blocks; $((NBLOCKS - 1)) skipped: not applicable)" ] || problems="$problems; with AGENTMESH_GATE_BASE the last line is '$(last)'"
+git -C "$CLONE" reset -q --hard HEAD~1
+case_end select-by-base
+
+# select-full: --full hands the container run no --only, and the last line has no counts
+cat >"$CLONE/scripts/verify-linux.sh" <<'FAKE'
+#!/usr/bin/env bash
+echo "$*" >>"$VL_LOG"
+exit 0
+FAKE
+: >"$VLLOG"
+(cd "$CLONE" && env VL_LOG="$VLLOG" FAKE_LOG="$FAKELOG" TMPDIR="$SNAPTMP" CHECK_GATES_SELFTEST_OS=Darwin PATH="$SNAPFAKES:$FAKES:$PATH" bash scripts/check-gates-selftest.sh --full --server) >"$OUT" 2>"$ERR" && RC=0 || RC=$?
+want_rc 0
+grep -q -- ' bash scripts/check-gates-selftest.sh --server$' "$VLLOG" || problems="$problems; the container run was not handed every block: $(cat "$VLLOG" | cut -c 1-300)"
+[ "$(last)" = 'check-gates-selftest: OK' ] || problems="$problems; last line is '$(last)'"
+! grep -q 'selftest: skipped' "$OUT" || problems="$problems; --full skipped a block"
+no_leftovers
+case_end select-full
+
+# select-no-merge-base: no origin/main and no base named is exit 2, naming --base and --full
+git -C "$CLONE" update-ref -d refs/remotes/origin/main
+run_snap
+want_rc 2
+want_text '--base'
+want_text '--full'
+[ ! -s "$SNAPLOG" ] || problems="$problems; a block ran"
+no_leftovers
+git -C "$CLONE" update-ref refs/remotes/origin/main "$(git -C "$CLONE" rev-parse HEAD)"
+case_end select-no-merge-base
+
+# selection flags exclude one another
+run_snap --base HEAD --full
+want_rc 2
+want_text 'exclude one another'
+run_snap --only gen-stray-file --base HEAD
+want_rc 2
+case_end selection-flags-exclusive
+
+# labels-differ-from-table: a label in the BLOCKS table without a block row, and a row without a table line, are exit 2 naming it
+sed -i.bak 's/^\t"gen-stray-file block_gen_stray /\t"gen-stray-file-renamed block_gen_stray /' "$CLONE/scripts/check-gates-selftest.sh"
+rm -f "$CLONE/scripts/check-gates-selftest.sh.bak"
+run_snap --full
+want_rc 2
+want_text 'gen-stray-file-renamed'
+want_text 'no block row'
+run_mode --anchors-only
+want_rc 2
+want_text 'gen-stray-file-renamed'
+restore
+sed -i.bak '/^\t"gen-stray-file block_gen_stray /d' "$CLONE/scripts/check-gates-selftest.sh"
+rm -f "$CLONE/scripts/check-gates-selftest.sh.bak"
+run_snap --full
+want_rc 2
+want_text 'block row gen-stray-file'
+case_end labels-differ-from-table
+
+# anchor-file-not-in-row: a block that mutates a file its row does not declare fails the anchors mode, naming both
+sed -i.bak 's|"internal/core/delivery/receive.go", confBus|"internal/core/delivery/receive-gone.go", confBus|' "$CLONE/tools/pkgsets/gates.go"
+rm -f "$CLONE/tools/pkgsets/gates.go.bak"
+run_mode --anchors-only
+want_rc 1
+want_text "selftest: FAIL acl-check-removed: internal/core/delivery/receive.go is not in the block's row (tools/pkgsets/gates.go)"
+want_failed_line
+case_end anchor-file-not-in-row
+
+# only-overrides-selection: --only runs exactly the named block, with no plan and no skipped lines, whatever the change touches
+echo probe >"$CLONE/internal/gen/probe.txt"
+echo '// note' >>"$CLONE/internal/core/delivery/receive.go"
+commit_all gen-and-receive-probe
+run_snap --only gen-stray-file
+want_rc 0
+[ "$(last)" = "check-gates-selftest: OK (1 of $NBLOCKS blocks)" ] || problems="$problems; last line is '$(last)'"
+! grep -q 'selftest: skipped' "$OUT" || problems="$problems; --only reported a skipped block"
+git -C "$CLONE" reset -q --hard HEAD~1
+case_end only-overrides-selection
 
 echo "cases: $((PASSED + FAILED)) passed: $PASSED failed: $FAILED"
 if [ "$FAILED" -ne 0 ]; then

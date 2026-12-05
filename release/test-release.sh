@@ -562,7 +562,7 @@ pf() { # pf <state-dir> <fail-step|-> <body>
         run_preflight_step() { echo \"\$1\" >>'$1/steps.log'; [[ \"\$1\" != '$2' ]]; }
         $3"
 }
-pf_names="verify verify-linux windows-test release-check release-lint release-install-check tagged-tests pen-check docker-smoke m9-exit-checks"
+pf_names="verify verify-linux check-gates-selftest windows-test release-check release-lint release-install-check tagged-tests pen-check docker-smoke m9-exit-checks"
 pfsha="$(git -C "$WORK/repo" rev-parse HEAD)"
 mkdir -p "$WORK/pf1" "$WORK/pf2" "$WORK/pf3"
 check release-preflight-all-pass 0 "" -- pf "$WORK/pf1" - preflight
@@ -571,9 +571,9 @@ check release-preflight-all-pass-records 0 "" -- test -f "$WORK/pf1/passes/relea
 check release-preflight-recorded-skips 0 "already passed for $pfsha" -- pf "$WORK/pf1" - "preflight; : >'$WORK/pf1/steps.log'; preflight"
 mkdir -p "$WORK/pf4"
 check release-preflight-recorded-runs-nothing 0 "" -- pf "$WORK/pf4" - "preflight >/dev/null; : >'$WORK/pf4/steps.log'; preflight >/dev/null; [[ ! -s '$WORK/pf4/steps.log' ]]"
-check release-preflight-step3-fails 1 "error: preflight: make -C $WORK/repo windows-test COMMIT=$pfsha failed; log $WORK/pf2/logs/release-preflight/$pfsha/windows-test.log" -- pf "$WORK/pf2" windows-test preflight
-check release-preflight-step3-stops 0 "" -- bash -c "[[ \"\$(tr '\n' ' ' <'$WORK/pf2/steps.log')\" == 'verify verify-linux windows-test ' ]]"
-check release-preflight-step3-no-record 0 "" -- test ! -e "$WORK/pf2/passes/release-preflight/$pfsha"
+check release-preflight-step4-fails 1 "error: preflight: make -C $WORK/repo windows-test COMMIT=$pfsha failed; log $WORK/pf2/logs/release-preflight/$pfsha/windows-test.log" -- pf "$WORK/pf2" windows-test preflight
+check release-preflight-step4-stops 0 "" -- bash -c "[[ \"\$(tr '\n' ' ' <'$WORK/pf2/steps.log')\" == 'verify verify-linux check-gates-selftest windows-test ' ]]"
+check release-preflight-step4-no-record 0 "" -- test ! -e "$WORK/pf2/passes/release-preflight/$pfsha"
 check release-preflight-failure-log-exists 0 "" -- test -f "$WORK/pf2/logs/release-preflight/$pfsha/windows-test.log"
 check release-preflight-rerun-after-fail-runs-again 1 "" -- pf "$WORK/pf2" verify preflight
 

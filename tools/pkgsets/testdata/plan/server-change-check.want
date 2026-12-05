@@ -18,7 +18,7 @@ run m4	bash scripts/m4-exit-checks.sh --deps-only
 run m7	bash scripts/m7-exit-checks.sh --deps-only
 run m8	bash scripts/m8-exit-checks.sh --deps-only
 run platform-check	make platform-check
-run anchors-check	make anchors-check
+skip anchors-check	not applicable
 skip spec-lint	not applicable
 skip gate-selftest	not applicable
 run tests	tests

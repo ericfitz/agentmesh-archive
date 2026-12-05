@@ -1,0 +1,45 @@
+exit 0
+skip skip-in-wiring	not applicable
+skip unit-set-leaks-conformance	not applicable
+skip gen-hand-edited	not applicable
+skip gen-stray-file	not applicable
+skip gen-spec-hand-edited	not applicable
+skip ci-gate-negative-fires	not applicable
+skip ci-sim-fails-and-cleans-up	not applicable
+skip search-postgres-phrase	not applicable
+skip search-sqlite-prefix	not applicable
+run acl-check-removed
+run pending-batch-wakes
+run inproc-crosses-the-wire
+skip deps-rule-fires	not applicable
+run transport-check-fires
+run bearer-signature-ignored
+run admin-flag-ignored
+skip m5-deps-rule-fires	not applicable
+skip m7-deps-rule-fires	not applicable
+run notify-append-removed
+run advisory-lock-ignored
+run sqlite-lease-ignored
+run assertion-replay-ignored
+skip m6-exit-script-fires	not applicable
+skip replaced-exit-code-ignored	not applicable
+skip m8-exit-script-fires	not applicable
+skip tui-hint-mutation	not applicable
+run slackbridge-overlap-row
+run slackbridge-catchup-before-drain
+skip access-rule-sites-fires	not applicable
+run postgres-budget-physical-measure
+run eviction-message-floor-removed
+run agent-status-rules-fire
+skip m10-deps-rule-fires	not applicable
+skip wire-roundtrip-fires	not applicable
+skip tool-coverage-fires	not applicable
+run error-responses-fire
+run spec-bounds-fire
+skip spec-validation-fires	not applicable
+skip spec-examples-fire	not applicable
+skip cats-gates-fire	not applicable
+run trust-gates-fire
+skip provenance-gates-fire	not applicable
+skip m11-deps-rule-fires	not applicable
+skip platform-selection-fires	not applicable

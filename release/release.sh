@@ -684,6 +684,7 @@ preflight() {
     PREFLIGHT_LOGDIR="$(devstate_logdir release-preflight "$commit")" || fail "preflight: cannot create the log directory"
     preflight_step verify make -C "$SRC" verify FULL=1
     preflight_step verify-linux make -C "$SRC" verify-linux COMMIT="$commit"
+    preflight_step check-gates-selftest make -C "$SRC" check-gates-selftest FULL=1
     preflight_step windows-test make -C "$SRC" windows-test COMMIT="$commit"
     preflight_step release-check make -C "$SRC" release-check
     preflight_step release-lint make -C "$SRC" release-lint

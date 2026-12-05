@@ -19,7 +19,7 @@ skip m4	not applicable
 skip m7	not applicable
 skip m8	not applicable
 skip platform-check	not applicable
-skip anchors-check	not applicable
+run anchors-check	make anchors-check
 skip spec-lint	not applicable
 skip gate-selftest	not applicable
 skip tests	not applicable

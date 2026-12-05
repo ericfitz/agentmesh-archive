@@ -1,0 +1,1 @@
+-gate selftest -old-script testdata/plan/selftest-script-one-block-changed.old.sh -new-script testdata/plan/selftest-script-one-block-changed.new.sh

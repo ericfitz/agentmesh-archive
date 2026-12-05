@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# A recording docker for scripts/cats-harness-selftest.sh: it appends one line per
+# call (the arguments, joined by spaces) to CATS_FAKE_DOCKER_LOG, then runs the real
+# docker (CATS_FAKE_DOCKER_REAL, default docker) with the same arguments, so the
+# harness is judged by the calls it makes and the real containers still run.
+set -euo pipefail
+
+: "${CATS_FAKE_DOCKER_LOG:?CATS_FAKE_DOCKER_LOG is required}"
+echo "$*" >>"$CATS_FAKE_DOCKER_LOG"
+
+# Test hook (the real docker ignores it):
+#   CATS_FAKE_DOCKER_FAIL_SERVER=1  the call that starts the server (a `run` with a
+#                                   -listen argument) exits 1 at once, writing nothing:
+#                                   a server that never listens.
+if [ "${CATS_FAKE_DOCKER_FAIL_SERVER:-0}" = 1 ] && [ "${1:-}" = run ]; then
+  for a in "$@"; do
+    if [ "$a" = -listen ]; then exit 1; fi
+  done
+fi
+
+exec "${CATS_FAKE_DOCKER_REAL:-docker}" "$@"

@@ -33,4 +33,5 @@ skip check-gates-signal-selftest	not applicable
 run check-gates-anchors-selftest	make check-gates-anchors-selftest
 skip verify-linux-selftest	not applicable
 skip windows-test-selftest	not applicable
+skip cats-selftest	not applicable
 native github.com/ericfitz/agentmesh/internal/gen inputs

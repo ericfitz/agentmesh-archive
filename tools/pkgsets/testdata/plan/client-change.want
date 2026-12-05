@@ -33,6 +33,7 @@ skip check-gates-signal-selftest	not applicable
 skip check-gates-anchors-selftest	not applicable
 skip verify-linux-selftest	not applicable
 skip windows-test-selftest	not applicable
+skip cats-selftest	not applicable
 native github.com/ericfitz/agentmesh code
 native github.com/ericfitz/agentmesh/cmd/agentmesh-mcponly code
 native github.com/ericfitz/agentmesh/internal/client code

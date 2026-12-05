@@ -1,0 +1,5 @@
+.githooks/pre-commit
+scripts/cats-harness.sh
+scripts/cats-precommit-selftest.sh
+scripts/testdata/cats-fake/docker
+api/cats-false-positives.yaml

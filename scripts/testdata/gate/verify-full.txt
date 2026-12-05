@@ -45,7 +45,8 @@ verify: check-gates-signal-selftest ok (N s)
 verify: check-gates-anchors-selftest ok (N s)
 verify: verify-linux-selftest ok (N s)
 verify: windows-test-selftest ok (N s)
-verify: 34 steps ran, 0 skipped: not applicable (every tracked path, 15 paths; tests: 2 native, 2 linux packages, 2 suite packages)
+verify: cats-selftest ok (N s)
+verify: 35 steps ran, 0 skipped: not applicable (every tracked path, 15 paths; tests: 2 native, 2 linux packages, 2 suite packages)
 verify: OK
 --- calls
 go run ./tools/pkgsets plan -gate verify -full
@@ -90,4 +91,5 @@ make check-gates-signal-selftest
 make check-gates-anchors-selftest
 make verify-linux-selftest
 make windows-test-selftest
+make cats-selftest
 --- log directory: absent

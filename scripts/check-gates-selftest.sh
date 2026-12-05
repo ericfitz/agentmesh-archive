@@ -1934,10 +1934,11 @@ block_spec_examples_fire() {
 # issue #30 (ADR 0018): the CATS campaign's gates. tools/catscheck holds the normalizer (what a
 # documentation-only diff is), the $ref widener (which paths a change reaches) and the rule
 # classifier (which findings block a commit); scripts/cats-precommit.sh is the hook body and
-# scripts/cats-harness.sh the harness. Docker-free and Java-free: the two selftests set CATS_BIN to
-# the fake (scripts/testdata/cats-fake/cats) themselves. The baseline (ruling 28) runs both
-# selftests once unmutated in the worktree, so the fake, the harness and the hook are exercised
-# even when no mutation fires (about 1 min each: each builds the server). Mutations 1 to 5 run
+# scripts/cats-harness.sh the harness. Java-free, but not Docker-free (ADR 0030 plan 3, Eric's
+# decision 6: the harness runs the server on a Postgres container): the two selftests set CATS_BIN
+# to the fake (scripts/testdata/cats-fake/cats) themselves and need Docker. The baseline (ruling 28)
+# runs both selftests once unmutated in the worktree, so the fake, the harness and the hook are
+# exercised even when no mutation fires (minutes each: each builds the server and starts containers). Mutations 1 to 5 run
 # tools/catscheck's unit tests; 6 and 7 mutate the hook and run its selftest (the selftest copies
 # $wt's mutated script into its own nested worktree, ruling 27, so the mutation is what runs); 8
 # removes the no-500 guard of internal/respcheck (Eric 2026-11-08, ADR 0001), whose failure text

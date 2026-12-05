@@ -54,17 +54,21 @@ if [ -z "$(git diff --cached --name-only -- api/openapi.yaml)" ]; then
   exit 0
 fi
 
-if git diff --cached --name-status -- api/openapi.yaml | grep -q -E '^D'; then
+if [[ "$(git diff --cached --name-status -- api/openapi.yaml)" =~ ^D ]]; then
   echo "cats-precommit: api/openapi.yaml is staged for deletion; the API spec cannot be deleted by a commit (git commit --no-verify bypasses this hook)" >&2
   exit 1
 fi
 
 CATS_BIN=${CATS_BIN:-cats}
 export CATS_BIN
-for tool in "$CATS_BIN" jq go curl; do
+# The harness runs the server against a Postgres container (ADR 0030 plan 3, Eric's decision 6),
+# on every host: the docker binary is AGENTMESH_DOCKER, else docker.
+DOCKER_BIN=${AGENTMESH_DOCKER:-docker}
+for tool in "$CATS_BIN" jq go curl "$DOCKER_BIN"; do
   if ! command -v "$tool" >/dev/null 2>&1; then
     case "${tool##*/}" in
       jq | go | curl) install_hint="brew install ${tool##*/}" ;;
+      "${DOCKER_BIN##*/}") install_hint="install Docker and start it" ;;
       *) install_hint="brew install endava/tap/cats" ;; # the CATS binary, whatever CATS_BIN names it
     esac
     echo "cats-precommit: ${tool##*/} is not installed ($install_hint); commit with --no-verify to bypass" >&2

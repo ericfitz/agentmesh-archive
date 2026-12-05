@@ -348,6 +348,22 @@ case_missing_curl_or_bash_guard() {
   contains curl 'curl is not installed (brew install curl)'
 }
 
+# The harness needs Docker for its Postgres container on every host (ADR 0030 plan 3,
+# Eric's decision 6): a missing docker fails closed like a missing curl.
+case_missing_docker() {
+  local bin=$TMP/nodocker t
+  mkdir -p "$bin"
+  for t in git bash go jq curl perl make awk grep sed cp rm mkdir mktemp cat cmp diff dirname basename date tail head tr pwd; do
+    ln -sf "$(command -v "$t")" "$bin/$t" 2>/dev/null || true
+  done
+  stage_with edit_subject
+  RC=0
+  (cd "$WT" && env -u AGENTMESH_DOCKER PATH="$bin" CATS_BIN="$WT/scripts/testdata/cats-fake/cats" TMPDIR="$HOOKTMP" bash scripts/cats-precommit.sh) >"$TMP/cap/dockermiss.out" 2>&1 || RC=$?
+  expect_rc 1 dockermiss
+  contains dockermiss 'docker is not installed (install Docker and start it)'
+  fake_not_run
+}
+
 # A refused commit keeps its reports, and only the newest 5 stamps stay (final
 # review, Finding 12).
 case_prunes_kept_reports() {
@@ -476,6 +492,7 @@ run_case classify-exit-2 case_classify_exit_2
 run_case harness-nonzero case_harness_nonzero
 run_case spec-deleted case_spec_deleted
 run_case missing-curl case_missing_curl_or_bash_guard
+run_case missing-docker case_missing_docker
 run_case prunes-kept-reports case_prunes_kept_reports
 run_case real-git-commit case_real_git_commit
 run_case sigterm-cleans-up case_sigterm_cleans_up

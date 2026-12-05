@@ -550,7 +550,7 @@ func TestRowsDeclareCoverage(t *testing.T) {
 }
 
 // TestStepRowsEqualVerify: the 32 lines of the verify recipe of c8ae82f, each mapped to its row, cover every commit and
-// push row except the two that are new (vet-tagged and gate-selftest), so no step is lost in the move.
+// push row except the three that are new (vet-tagged, gate-selftest and cats-selftest), so no step is lost in the move.
 func TestStepRowsEqualVerify(t *testing.T) {
 	recipe := map[string][]string{
 		"$(MAKE) hooks-check":                         {"hooks-check"},
@@ -599,7 +599,7 @@ func TestStepRowsEqualVerify(t *testing.T) {
 		}
 	}
 	for _, g := range gates {
-		if (g.Tier == "commit" || g.Tier == "push") && !covered[g.Name] && g.Name != "vet-tagged" && g.Name != "gate-selftest" {
+		if (g.Tier == "commit" || g.Tier == "push") && !covered[g.Name] && g.Name != "vet-tagged" && g.Name != "gate-selftest" && g.Name != "cats-selftest" {
 			t.Errorf("row %s is in no line of the verify recipe", g.Name)
 		}
 	}

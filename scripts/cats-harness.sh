@@ -1,14 +1,24 @@
 #!/usr/bin/env bash
 # cats-harness.sh: the CATS fuzzing campaign harness (issue #30).
 #
-# Builds the agentmesh, agentmesh-server and agentmesh-deploy binaries, starts a throwaway native server on loopback over
-# a temporary SQLite file, seeds identities and fixtures, mints bearers and runs
-# the `cats` CLI against api/openapi.yaml. Everything lives in one harness
-# directory (mode 0700, marker file .agentmesh-cats): the binary, the SQLite
-# file, the server log, the pid and url files, the config and data dirs (so the
-# bearer caches) and the headers file. `down` removes it whole. Eric's own
-# config and server are never touched: AGENTMESH_CONFIG_DIR and
-# AGENTMESH_DATA_DIR point into the harness directory.
+# Builds agentmesh and agentmesh-deploy for the host and agentmesh-server for Linux
+# (GOOS=linux, ADR 0030 Decisions 9 and 13), starts a Postgres container (the image of
+# internal/dbtest) and the server on a private Docker network named agentmesh-cats-<pid>,
+# seeds identities and fixtures, mints bearers and runs the `cats` CLI against
+# api/openapi.yaml. On a host that is not Linux the server runs in a container of the
+# pinned Go image (the binary and the trust directory mounted read-only, published on
+# 127.0.0.1:PORT); on Linux it runs natively with the DSN in AGENTMESH_SERVER_POSTGRES.
+# `admin` calls run the same way. The docker binary is AGENTMESH_DOCKER, else docker.
+# Every container and the network carry the label agentmesh.cats.dir=DIR, so `down` and a
+# later `up` find the leftovers of a killed run. The DSN and the Postgres password never
+# appear in an argument of a docker call: they go through env files in the harness
+# directory (mode 0600), removed by `down`. Everything else lives in one harness
+# directory (mode 0700, marker file .agentmesh-cats): the binaries, the trust directory
+# (the root certificate, the intermediate key and certificate), the server log, the pid
+# and url files, the config and data dirs (so the bearer caches) and the headers file.
+# `down` removes the containers, the network and the directory. Eric's own config and
+# server are never touched: AGENTMESH_CONFIG_DIR and AGENTMESH_DATA_DIR point into the
+# harness directory.
 #
 # Rulings: 7 (one directory), 8 (up refuses a live pid; run always downs first),
 # 10 and 13 (tuned server settings, the two identities, the skip list and the
@@ -33,7 +43,7 @@
 # Definition of Done D (state):
 #   second `up`            exit 3 while the recorded server is alive.
 #   `up` over a dead pid
-#     or a stale directory cleaned and restarted.
+#     or a stale directory cleaned and restarted: its labeled containers and network are removed first.
 #   `run` twice            each run tears down what the previous left.
 #   two overlapping `run`s (or `up`s) on one directory: the second refuses,
 #                          exit 3, while the first holds the lock "$DIR.lock"
@@ -46,9 +56,10 @@
 #                          under a fresh key with a new id, and a removed channel
 #                          is re-created; the live ids go into the refData.
 #   `down` twice           the second is a no-op.
+#   `down` with no docker  exit 3, the directory kept (the containers cannot be found).
 #
 # Exit codes: 0 ok; 1 a check failed (a bearer in a log, a dead fixture);
-# 2 usage or a missing tool (cats, jq, go) or a refused directory; 3 the server
+# 2 usage or a missing tool (cats, jq, go, curl, docker) or a refused directory; 3 the server
 # did not start, a live server is recorded (up), or the seed failed; 4 CATS
 # exited with a code other than 0 or 1 or wrote no cats-summary-report.json.
 set -euo pipefail
@@ -67,6 +78,15 @@ SERVER_SETS=(-set send_messages_per_second=10000 -set send_kib_per_second=65536
 # The server's CA (ADR 0019 section 7): the root tool's directory, the
 # intermediate key and the installation's name, all under the campaign directory.
 INSTALLATION=cats-installation
+# The images (the Go image is the Dockerfile's build image, the Postgres image is
+# internal/dbtest.PostgresImage; the selftest case images-pinned compares both) and the
+# database (ADR 0030 plan 3 ruling 19: the harness goes straight to Postgres).
+GO_IMAGE=cgr.dev/chainguard/go:latest@sha256:c81d42afe2d9f5728a63998d93340553b46b0a8f149888527f1ab9deb3dfa9ef
+PG_IMAGE=cgr.dev/chainguard/postgres:latest@sha256:0926ac7262a2c1963179eb939cd5d610e1be3ecca90b4b5cad8db8df16fab87e
+DB_NAME=agentmesh
+DB_USER=agentmesh
+SERVER_PORT=8420 # inside the server container
+DOCKER_BIN=${AGENTMESH_DOCKER:-docker}
 SKIP_PATHS=(/v1/admin/reset
   '/v1/admin/identities/{identity}/reset-credential'
   /v1/admin/bridges '/v1/admin/bridges/{channel}')
@@ -102,12 +122,15 @@ scripts/cats-harness.sh skip-paths
 
 Environment: CATS_BIN (the cats executable, default cats), CATS_HARNESS_DIR
 (default --dir), CATS_IDENTITY (default seed --identity), CATS_SMOKE=1 (run
-`cats smoke` before the campaign in run; off by default).
+`cats smoke` before the campaign in run; off by default), AGENTMESH_DOCKER (the
+docker binary, default docker; up, run and down need Docker for the Postgres
+container), CATS_HARNESS_SERVER=native|container (where the server runs; default
+native on Linux, container elsewhere: the seam of the selftest).
 
 Exit codes: 0 ok; 1 a check failed (a bearer in a log, a dead fixture);
-2 usage, a missing tool (cats, jq, go) or a refused directory; 3 the server did
-not start, a live server is recorded (up), or the seed failed; 4 CATS exited
-with a code other than 0 or 1 or wrote no cats-summary-report.json.
+2 usage, a missing tool (cats, jq, go, curl, docker) or a refused directory; 3 the
+server did not start, a live server is recorded (up), or the seed failed; 4 CATS
+exited with a code other than 0 or 1 or wrote no cats-summary-report.json.
 EOF
 }
 
@@ -118,8 +141,8 @@ die() { # die CODE MESSAGE...
   exit "$code"
 }
 
-need_tool() {
-  command -v "$1" >/dev/null 2>&1 || die 2 "missing tool: $1"
+need_tool() { # need_tool COMMAND [NAME]: NAME is what the message calls it when COMMAND is another path
+  command -v "$1" >/dev/null 2>&1 || die 2 "missing tool: ${2:-$1}$([ -z "${2:-}" ] || [ "$1" = "$2" ] || echo " ($1)")"
 }
 
 # Lock (finding 3): "$DIR.lock" is an atomic mkdir holding the owner pid, so two
@@ -194,23 +217,52 @@ check_dir() {
   fi
 }
 
+# dk runs the docker binary (AGENTMESH_DOCKER, else docker).
+dk() { "$DOCKER_BIN" "$@"; }
+LABEL_KEY=agentmesh.cats.dir
+
 # server_alive prints nothing; returns 0 when server.pid names a live process
-# whose command line contains "$DIR/agentmesh-server ".
+# whose command line contains "$DIR/agentmesh-server " (a native server) or
+# " --name NAME " with the NAME in server.container (the docker client of a
+# container server).
 server_alive() {
-  local pid cmd
+  local pid cmd name
   [ -f "$DIR/server.pid" ] || return 1
   pid=$(cat "$DIR/server.pid" 2>/dev/null || true)
   case "$pid" in '' | *[!0-9]*) return 1 ;; esac
   kill -0 "$pid" 2>/dev/null || return 1
   cmd=$(ps -o command= -p "$pid" 2>/dev/null || true)
+  if [ -f "$DIR/server.container" ]; then
+    name=$(cat "$DIR/server.container" 2>/dev/null || true)
+    [ -n "$name" ] || return 1
+    case "$cmd" in *" --name $name "*) return 0 ;; esac
+    return 1
+  fi
   case "$cmd" in *"$DIR/agentmesh-server "*) return 0 ;; esac
   return 1
+}
+
+# docker_cleanup removes every container and network labeled for $DIR (the run's own,
+# and the leftovers of a killed one). A directory that never touched docker has none.
+docker_cleanup() {
+  [ -f "$DIR/docker.used" ] || return 0
+  local id ids=() nets=()
+  while IFS= read -r id; do [ -n "$id" ] && ids+=("$id"); done \
+    < <(dk ps -aq --filter "label=$LABEL_KEY=$DIR") || return 1
+  if [ "${#ids[@]}" -gt 0 ]; then dk rm -f -v "${ids[@]}" >/dev/null || return 1; fi
+  while IFS= read -r id; do [ -n "$id" ] && nets+=("$id"); done \
+    < <(dk network ls -q --filter "label=$LABEL_KEY=$DIR") || return 1
+  if [ "${#nets[@]}" -gt 0 ]; then dk network rm "${nets[@]}" >/dev/null || return 1; fi
+  return 0
 }
 
 kill_server() {
   local pid i
   server_alive || return 0
   pid=$(cat "$DIR/server.pid")
+  if [ -f "$DIR/server.container" ]; then
+    dk rm -f -v "$(cat "$DIR/server.container")" >/dev/null 2>&1 || true
+  fi
   kill -TERM "$pid" 2>/dev/null || true
   for ((i = 0; i < 25; i++)); do
     kill -0 "$pid" 2>/dev/null || return 0
@@ -229,6 +281,8 @@ do_down() {
       echo "cleaned leftovers (pid $(cat "$DIR/server.pid" 2>/dev/null || echo '?') dead)"
     fi
   fi
+  docker_cleanup ||
+    die 3 "cannot remove the containers and network labeled $LABEL_KEY=$DIR (is $DOCKER_BIN running?); $DIR is kept: remove them, then run down again"
   rm -rf "$DIR"
 }
 
@@ -240,8 +294,36 @@ set_env() {
 
 # am runs the client binary, ams the server binary, amd the deploy tool, with the harness environment.
 am() { "$DIR/agentmesh" "$@"; }
-ams() { "$DIR/agentmesh-server" "$@"; }
 amd() { "$DIR/agentmesh-deploy" "$@"; }
+
+# The container side (set by do_up): MODE native|container, NET, PG and SRV the names,
+# DSN the native server's connection string, TRUST_IN the trust directory as the server
+# sees it, TRUST_MOUNT ro|rw for admin calls in a container.
+MODE=
+NET=
+PG=
+SRV=
+DSN=
+TRUST_IN=
+TRUST_MOUNT=ro
+UIDGID=$(id -u):$(id -g)
+
+# srv_container prints, one per line, the docker run options an admin call and the server share.
+srv_container() {
+  printf '%s\n' --network "$NET" --label "$LABEL_KEY=$DIR" --user "$UIDGID" --env-file "$DIR/server.env" \
+    -v "$DIR/trust:/trust:$TRUST_MOUNT" -v "$DIR/agentmesh-server:/agentmesh-server:ro" --entrypoint /agentmesh-server
+}
+
+# ams runs `agentmesh-server admin ARGS` against the harness database.
+ams() {
+  if [ "$MODE" = native ]; then
+    AGENTMESH_SERVER_POSTGRES=$DSN "$DIR/agentmesh-server" admin "$@"
+  else
+    local opts=() o
+    while IFS= read -r o; do opts+=("$o"); done < <(srv_container)
+    dk run --rm "${opts[@]}" "$GO_IMAGE" admin "$@"
+  fi
+}
 
 # collect_secrets appends the campaign's secret values to "$DIR/leak.secrets"
 # (0600; one value per line, nothing shorter than 16 characters, so no empty or
@@ -255,7 +337,7 @@ collect_secrets() {
     for f in "$DIR"/data/tokens/*/*.json; do
       [ -f "$f" ] && jq -r '.access_token // empty' "$f"
     done
-    for f in "$DIR"/config/credentials/*/* "$DIR"/ca/root.key "$DIR"/intermediate.key; do
+    for f in "$DIR"/config/credentials/*/* "$DIR"/ca/root.key "$DIR"/trust/intermediate.key; do
       [ -f "$f" ] && grep -v -e '^-----' "$f"
     done
   } 2>/dev/null | awk 'length($0) >= 16' >>"$file" || true
@@ -269,69 +351,95 @@ require_live() {
 
 # ---------------------------------------------------------------- up
 
-# bootstrap_ca gives the server a CA: the root (ca init), the intermediate
-# request (admin ca csr), the signed certificate (ca sign) and its installation
-# (admin ca install), all through the built binary, in "$DIR/ca" and "$DIR".
-# It sets CA_SETS to the server's three trust settings. `up` always starts from
-# an empty directory, so every `up` makes a fresh CA (a new root, key and
-# certificate); `down` removes the directory, CA included.
+# bootstrap_ca gives the server a CA: the root (ca init, on the host), the
+# intermediate request (admin ca csr), the signed certificate (ca sign, on the host) and
+# its installation (admin ca install), all through the built binaries, in "$DIR/ca" and
+# "$DIR/trust" (the directory the server sees as /trust in a container). It sets CA_SETS
+# to the server's three trust settings. `up` always starts from an empty directory, so
+# every `up` makes a fresh CA (a new root, key and certificate); `down` removes the
+# directory, CA included.
 CA_SETS=()
 bootstrap_ca() {
-  local db=$1 root=$DIR/ca
-  local csr=$DIR/intermediate.csr cert=$DIR/intermediate.pem
-  CA_SETS=(-set "root_certificate_file=$root/root.pem"
-    -set "intermediate_key_file=$DIR/intermediate.key"
+  local root=$DIR/ca trust=$DIR/trust
+  CA_SETS=(-set "root_certificate_file=$TRUST_IN/root.pem"
+    -set "intermediate_key_file=$TRUST_IN/intermediate.key"
     -set "installation_name=$INSTALLATION")
   amd ca init -dir "$root" >>"$DIR/harness.log" 2>&1 ||
     die 3 "ca init failed (see $DIR/harness.log)"
-  ams admin -sqlite "$db" "${CA_SETS[@]}" ca csr -out "$csr" >>"$DIR/harness.log" 2>&1 ||
+  cp "$root/root.pem" "$trust/root.pem"
+  # The csr step creates the intermediate key in the trust directory: read-write for it alone.
+  TRUST_MOUNT=rw
+  ams "${CA_SETS[@]}" ca csr -out "$TRUST_IN/intermediate.csr" >>"$DIR/harness.log" 2>&1 ||
     die 3 "ca csr failed (see $DIR/harness.log)"
-  amd ca sign -dir "$root" "$csr" >"$cert" 2>>"$DIR/harness.log" ||
-    { rm -f "$cert"; die 3 "ca sign failed (see $DIR/harness.log)"; }
-  ams admin -sqlite "$db" "${CA_SETS[@]}" ca install "$cert" >>"$DIR/harness.log" 2>&1 ||
+  TRUST_MOUNT=ro
+  amd ca sign -dir "$root" "$trust/intermediate.csr" >"$trust/intermediate.pem" 2>>"$DIR/harness.log" ||
+    { rm -f "$trust/intermediate.pem"; die 3 "ca sign failed (see $DIR/harness.log)"; }
+  ams "${CA_SETS[@]}" ca install "$TRUST_IN/intermediate.pem" >>"$DIR/harness.log" 2>&1 ||
     die 3 "ca install failed (see $DIR/harness.log)"
 }
 
-do_up() {
-  need_tool go
-  need_tool jq
-  check_dir
-  [ "$LOCK_HELD" -eq 1 ] || acquire_lock
-  if server_alive; then
-    die 3 "a harness server is alive (pid $(cat "$DIR/server.pid")); run: scripts/cats-harness.sh down"
+# start_postgres creates the private network and the Postgres container and waits until it
+# accepts TCP connections (the init server of the image listens on its socket only). The
+# password goes through postgres.env, never an argument.
+start_postgres() { # start_postgres PASSWORD
+  local pub=() i
+  NET=agentmesh-cats-$$
+  PG=$NET-postgres
+  SRV=$NET-server
+  touch "$DIR/docker.used"
+  {
+    echo "POSTGRES_DB=$DB_NAME"
+    echo "POSTGRES_USER=$DB_USER"
+    echo "POSTGRES_PASSWORD=$1"
+  } >"$DIR/postgres.env"
+  chmod 600 "$DIR/postgres.env"
+  [ "$MODE" = native ] && pub=(-p 127.0.0.1::5432)
+  dk network create --label "$LABEL_KEY=$DIR" "$NET" >>"$DIR/harness.log" 2>&1 ||
+    die 3 "docker network create failed (see $DIR/harness.log)"
+  echo "$PG" >"$DIR/postgres.container"
+  dk run -d --name "$PG" --network "$NET" --label "$LABEL_KEY=$DIR" "${pub[@]}" \
+    --env-file "$DIR/postgres.env" --entrypoint /usr/bin/docker-entrypoint.sh \
+    "$PG_IMAGE" postgres -c fsync=off >>"$DIR/harness.log" 2>&1 ||
+    die 3 "starting the Postgres container failed (see $DIR/harness.log)"
+  for ((i = 0; i < 300; i++)); do
+    dk exec "$PG" pg_isready -h 127.0.0.1 -U "$DB_USER" -d "$DB_NAME" >/dev/null 2>&1 && break
+    sleep 0.2
+  done
+  [ "$i" -lt 300 ] || die 3 "the Postgres container $PG did not accept connections (see $DIR/harness.log)"
+  if [ "$MODE" = native ]; then
+    local hp
+    hp=$(dk port "$PG" 5432/tcp | head -n 1) || hp=
+    [ -n "$hp" ] || die 3 "no published port for $PG"
+    DSN="postgres://$DB_USER:$1@127.0.0.1:${hp##*:}/$DB_NAME?sslmode=disable"
+  else
+    DSN="postgres://$DB_USER:$1@$PG:5432/$DB_NAME?sslmode=disable"
+    echo "AGENTMESH_SERVER_POSTGRES=$DSN" >"$DIR/server.env"
+    chmod 600 "$DIR/server.env"
   fi
-  rm -rf "$DIR"
-  mkdir -m 700 "$DIR"
-  touch "$DIR/$MARKER"
-  set_env
-  : >"$DIR/harness.log"
+}
 
-  (cd "$REPO" && CGO_ENABLED=0 go build -trimpath -o "$DIR/agentmesh" .) >>"$DIR/harness.log" 2>&1 ||
-    { tail -n 20 "$DIR/harness.log" >&2; die 3 "go build failed"; }
-  (cd "$REPO" && CGO_ENABLED=0 go build -trimpath -o "$DIR/agentmesh-server" ./cmd/agentmesh-server) >>"$DIR/harness.log" 2>&1 ||
-    { tail -n 20 "$DIR/harness.log" >&2; die 3 "go build failed"; }
-  (cd "$REPO" && CGO_ENABLED=0 go build -trimpath -o "$DIR/agentmesh-deploy" ./cmd/agentmesh-deploy) >>"$DIR/harness.log" 2>&1 ||
-    { tail -n 20 "$DIR/harness.log" >&2; die 3 "go build failed"; }
-
-  local db=$DIR/server.sqlite tok
-  bootstrap_ca "$db"
-  ams admin -sqlite "$db" create-identity "$ADMIN" >>"$DIR/harness.log" 2>&1 ||
-    die 3 "create-identity $ADMIN failed (see $DIR/harness.log)"
-  ams admin -sqlite "$db" admins add -identity "$ADMIN" >>"$DIR/harness.log" 2>&1 ||
-    die 3 "admins add failed (see $DIR/harness.log)"
-  tok=$(ams admin -sqlite "$db" enrollment create -identity "$ADMIN" -expires 24h -uses 1 2>>"$DIR/harness.log" |
-    sed -nE "s/$TOKEN_RE/\\1/p") || true
-  [ -n "$tok" ] || die 3 "enrollment create returned no token (see $DIR/harness.log)"
-  collect_secrets "$tok"
-
-  "$DIR/agentmesh-server" -listen "127.0.0.1:$PORT" -sqlite "$db" "${SERVER_SETS[@]}" "${CA_SETS[@]}" \
-    >"$DIR/server.log" 2>&1 </dev/null &
-  local pid=$!
+# start_server starts the server over the harness database and sets URL.
+start_server() {
+  local pid i addr="" hp="" pub
+  if [ "$MODE" = native ]; then
+    AGENTMESH_SERVER_POSTGRES=$DSN "$DIR/agentmesh-server" -listen "127.0.0.1:$PORT" "${SERVER_SETS[@]}" "${CA_SETS[@]}" \
+      >"$DIR/server.log" 2>&1 </dev/null &
+  else
+    pub=127.0.0.1::$SERVER_PORT
+    [ "$PORT" -eq 0 ] || pub=127.0.0.1:$PORT:$SERVER_PORT
+    local opts=() o
+    while IFS= read -r o; do opts+=("$o"); done < <(srv_container)
+    echo "$SRV" >"$DIR/server.container"
+    # Registration is open: the loopback publication is the access control.
+    # The docker binary itself, not dk: $! must be its pid (a function would run in a subshell).
+    "$DOCKER_BIN" run --name "$SRV" -p "$pub" "${opts[@]}" "$GO_IMAGE" -listen "0.0.0.0:$SERVER_PORT" -registration open \
+      "${SERVER_SETS[@]}" "${CA_SETS[@]}" >"$DIR/server.log" 2>&1 </dev/null &
+  fi
+  pid=$!
   echo "$pid" >"$DIR/server.pid"
   disown "$pid" 2>/dev/null || true
 
-  local i addr=
-  for ((i = 0; i < 150; i++)); do
+  for ((i = 0; i < 300; i++)); do
     # The listening line is a JSON log record (msg "agentmesh server listening on ...", attribute address).
     addr=$(jq -Rr 'fromjson? | select(type == "object" and (.msg // "" | startswith("agentmesh server listening on "))) | .address' "$DIR/server.log" 2>/dev/null | head -n 1) || addr=
     if [ -n "$addr" ]; then
@@ -345,8 +453,59 @@ do_up() {
     kill_server
     die 3 "the server did not start"
   fi
+  if [ "$MODE" = container ]; then
+    hp=$(dk port "$SRV" "$SERVER_PORT/tcp" 2>/dev/null | head -n 1) || hp=
+    [ -n "$hp" ] || { kill_server; die 3 "no published port for $SRV"; }
+    addr=127.0.0.1:${hp##*:}
+  fi
   URL=http://$addr
   echo "$URL" >"$DIR/server.url"
+}
+
+do_up() {
+  need_tool go
+  need_tool jq
+  need_tool "$DOCKER_BIN" docker
+  check_dir
+  [ "$LOCK_HELD" -eq 1 ] || acquire_lock
+  if server_alive; then
+    die 3 "a harness server is alive (pid $(cat "$DIR/server.pid")); run: scripts/cats-harness.sh down"
+  fi
+  # The leftovers of a killed run: its containers and network, found by label.
+  docker_cleanup ||
+    die 3 "cannot remove the leftover containers labeled $LABEL_KEY=$DIR (is $DOCKER_BIN running?)"
+  rm -rf "$DIR"
+  mkdir -m 700 "$DIR" "$DIR/trust"
+  touch "$DIR/$MARKER"
+  set_env
+  : >"$DIR/harness.log"
+  MODE=$SERVER_MODE
+  TRUST_IN=$DIR/trust
+  [ "$MODE" = native ] || TRUST_IN=/trust
+
+  (cd "$REPO" && CGO_ENABLED=0 go build -trimpath -o "$DIR/agentmesh" .) >>"$DIR/harness.log" 2>&1 ||
+    { tail -n 20 "$DIR/harness.log" >&2; die 3 "go build failed"; }
+  (cd "$REPO" && CGO_ENABLED=0 GOOS=linux GOARCH="$(go env GOARCH)" go build -trimpath -o "$DIR/agentmesh-server" ./cmd/agentmesh-server) >>"$DIR/harness.log" 2>&1 ||
+    { tail -n 20 "$DIR/harness.log" >&2; die 3 "go build failed"; }
+  (cd "$REPO" && CGO_ENABLED=0 go build -trimpath -o "$DIR/agentmesh-deploy" ./cmd/agentmesh-deploy) >>"$DIR/harness.log" 2>&1 ||
+    { tail -n 20 "$DIR/harness.log" >&2; die 3 "go build failed"; }
+
+  local tok pw
+  # 128 random bits, hex: safe in a URL and above the leak scan's 16-character floor.
+  pw=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+  start_postgres "$pw"
+  bootstrap_ca
+  ams create-identity "$ADMIN" >>"$DIR/harness.log" 2>&1 ||
+    die 3 "create-identity $ADMIN failed (see $DIR/harness.log)"
+  ams admins add -identity "$ADMIN" >>"$DIR/harness.log" 2>&1 ||
+    die 3 "admins add failed (see $DIR/harness.log)"
+  tok=$(ams enrollment create -identity "$ADMIN" -expires 24h -uses 1 2>>"$DIR/harness.log" |
+    sed -nE "s/$TOKEN_RE/\\1/p") || true
+  [ -n "$tok" ] || die 3 "enrollment create returned no token (see $DIR/harness.log)"
+  collect_secrets "$tok" "$pw"
+  pw=
+
+  start_server
 
   local step_fail=0
   am register -profile "$PROFILE" -identity "$ADMIN" -server "$URL" -enrollment-token "$tok" \
@@ -647,6 +806,11 @@ do_status() {
   else
     echo "pid=none"
   fi
+  if [ -d "$DIR" ] && [ ! -L "$DIR" ] && [ -f "$DIR/postgres.container" ]; then
+    echo "postgres=$(cat "$DIR/postgres.container")"
+  else
+    echo "postgres=none"
+  fi
 }
 
 # ---------------------------------------------------------------- run
@@ -679,6 +843,7 @@ do_run() {
   need_tool jq
   need_tool go
   need_tool curl
+  need_tool "$DOCKER_BIN" docker
   check_dir
   if [ -z "$OUT" ]; then
     OUT=$ROOT/.local/cats/results/run-$(date -u +%Y%m%dT%H%M%SZ)
@@ -868,6 +1033,19 @@ case "$CMD" in
     [ -d "$REPO" ] || die 2 "--repo $REPO: not a directory"
     REPO=$(cd "$REPO" && pwd -P)
     [ -f "$REPO/api/openapi.yaml" ] || die 2 "--repo $REPO: no api/openapi.yaml"
+    ;;
+esac
+case "$CMD" in
+  up | run)
+    # Where the server runs: natively on Linux, in a container elsewhere (the selftest forces one).
+    SERVER_MODE=${CATS_HARNESS_SERVER:-}
+    if [ -z "$SERVER_MODE" ]; then
+      if [ "$(uname -s)" = Linux ]; then SERVER_MODE=native; else SERVER_MODE=container; fi
+    fi
+    case "$SERVER_MODE" in
+      native | container) ;;
+      *) die 2 "CATS_HARNESS_SERVER: want native or container, got $SERVER_MODE" ;;
+    esac
     ;;
 esac
 case "$CMD" in

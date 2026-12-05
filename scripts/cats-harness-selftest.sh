@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 # cats-harness-selftest.sh: tests scripts/cats-harness.sh against recorded output
-# (issue #30, Definition of Done C). It runs the real server with a fake `cats`
-# (scripts/testdata/cats-fake/cats) in its own temporary --dir, never the
-# default directory. Every case runs; the exit code is 1 when any failed.
+# (issue #30, Definition of Done C). It runs the real server (on a Postgres
+# container: it needs Docker) with a fake `cats` (scripts/testdata/cats-fake/cats)
+# in its own temporary --dir, never the default directory. Cases that judge the
+# docker calls use a recording docker (scripts/testdata/cats-fake/docker) as
+# AGENTMESH_DOCKER, which then runs the real one. Every case runs; the exit code
+# is 1 when any failed.
 #
 #   scripts/cats-harness-selftest.sh [--real] [--record]
 #
@@ -21,6 +24,7 @@ ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 . "$ROOT/scripts/lib/devstate.sh"
 HARNESS=$ROOT/scripts/cats-harness.sh
 FAKE=$ROOT/scripts/testdata/cats-fake/cats
+FAKE_DOCKER=$ROOT/scripts/testdata/cats-fake/docker
 EXPECT=$ROOT/scripts/testdata/cats-harness
 RECORD=0
 REAL=0
@@ -36,7 +40,7 @@ if [ -n "${CATS_HARNESS_RECORD:-}" ]; then
 fi
 
 unset CATS_HARNESS_DIR CATS_SMOKE CATS_IDENTITY CATS_FAKE_SLEEP CATS_FAKE_PLANT CATS_FAKE_WATCH \
-  AGENTMESH_PROFILE AGENTMESH_IDENTITY AGENTMESH_SERVER AGENTMESH_CREDENTIAL \
+  CATS_HARNESS_SERVER CATS_FAKE_DOCKER_FAIL_SERVER CATS_FAKE_DOCKER_REAL AGENTMESH_DOCKER AGENTMESH_PROFILE AGENTMESH_IDENTITY AGENTMESH_SERVER AGENTMESH_CREDENTIAL \
   AGENTMESH_CONFIG_DIR AGENTMESH_DATA_DIR
 
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/cats-selftest.XXXXXX")
@@ -118,6 +122,11 @@ expect_rc() { # expect_rc WANT WHAT
 contains() { # contains NAME FILE-SUFFIX NEEDLE (fixed string)
   grep -q -F -e "$3" "$TMP/cap/$1.$2" || fail "$1.$2 lacks '$3'"
 }
+# no_containers DIR: no container and no network labeled for the harness directory remains.
+no_containers() {
+  [ -z "$(docker ps -aq --filter "label=agentmesh.cats.dir=$1" 2>/dev/null)" ] &&
+    [ -z "$(docker network ls -q --filter "label=agentmesh.cats.dir=$1" 2>/dev/null)" ]
+}
 log_has_line() { grep -q -x -F -e "$1" "$CATS_FAKE_LOG" 2>/dev/null; }
 alive() { kill -0 "$1" 2>/dev/null; }
 
@@ -161,6 +170,7 @@ case_run_completes() {
   cp "$CATS_FAKE_LOG" "$TMP/argv-run1.txt"
   # The server is dead after run (not merely its directory gone).
   if pgrep -f "$D/agentmesh-server " >/dev/null 2>&1; then fail "a server of $D still runs after run"; fi
+  no_containers "$D" || fail "a container or network of $D remains after run"
 }
 
 case_argv_recorded() {
@@ -364,20 +374,33 @@ case_second_up_refused() {
 }
 
 case_server_argv() {
-  local cmd pair
-  cmd=$(ps -o command= -p "$(cat "$D/server.pid")")
-  case "$cmd" in "$D/agentmesh-server -listen "*) ;; *) fail "the server is not $D/agentmesh-server: $cmd" ;; esac
+  local cmd pair trust listen
+  if [ -f "$D/server.container" ]; then
+    # A container server: the binary and its arguments are the container's, the trust directory is /trust.
+    cmd=$(docker inspect -f '{{.Path}} {{join .Args " "}}' "$(cat "$D/server.container")")
+    case "$cmd" in "/agentmesh-server -listen 0.0.0.0:8420 -registration open "*) ;; *) fail "the container server's command is not /agentmesh-server -listen 0.0.0.0:8420 -registration open ...: $cmd" ;; esac
+    trust=/trust
+    listen='-listen 0.0.0.0:8420'
+  else
+    cmd=$(ps -o command= -p "$(cat "$D/server.pid")")
+    case "$cmd" in "$D/agentmesh-server -listen "*) ;; *) fail "the server is not $D/agentmesh-server: $cmd" ;; esac
+    trust=$D/trust
+    listen='-listen 127.0.0.1:'
+  fi
   for pair in 'send_messages_per_second=10000' 'send_kib_per_second=65536' \
     'token_lifetime_seconds=86400' 'session_lease_seconds=86400' \
     'watch_max_seconds=1' 'maintenance_interval_seconds=3600'; do
     case "$cmd" in *"-set $pair"*) ;; *) fail "server argv lacks '-set $pair'" ;; esac
   done
-  case "$cmd" in *'-listen 127.0.0.1:'*) ;; *) fail "server argv lacks '-listen 127.0.0.1:'" ;; esac
+  case "$cmd" in *"$listen"*) ;; *) fail "server argv lacks '$listen'" ;; esac
+  # Postgres only, and no secret in the arguments (ADR 0030 plan 3 ruling 19).
+  case "$cmd" in *-sqlite* | *-postgres* | *postgres://*) fail "server argv names a database: $cmd" ;; esac
   # The server's CA (ADR 0019 section 7): up made the root and the signed intermediate, and the server got the settings.
   [ -s "$D/ca/root.pem" ] || fail "up made no $D/ca/root.pem"
-  [ -s "$D/intermediate.pem" ] || fail "up made no $D/intermediate.pem"
-  case "$cmd" in *"-set root_certificate_file=$D/ca/root.pem"*) ;; *) fail "server argv lacks '-set root_certificate_file=$D/ca/root.pem'" ;; esac
-  case "$cmd" in *"-set intermediate_key_file=$D/intermediate.key"*) ;; *) fail "server argv lacks '-set intermediate_key_file=$D/intermediate.key'" ;; esac
+  [ -s "$D/trust/root.pem" ] || fail "up made no $D/trust/root.pem"
+  [ -s "$D/trust/intermediate.pem" ] || fail "up made no $D/trust/intermediate.pem"
+  case "$cmd" in *"-set root_certificate_file=$trust/root.pem"*) ;; *) fail "server argv lacks '-set root_certificate_file=$trust/root.pem'" ;; esac
+  case "$cmd" in *"-set intermediate_key_file=$trust/intermediate.key"*) ;; *) fail "server argv lacks '-set intermediate_key_file=$trust/intermediate.key'" ;; esac
   case "$cmd" in *'-set installation_name='?*) ;; *) fail "server argv lacks '-set installation_name=NAME'" ;; esac
 }
 
@@ -393,6 +416,7 @@ case_leftovers_cleaned() {
   contains run2 out "cleaned leftovers (pid $old dead)"
   cp "$CATS_FAKE_LOG" "$TMP/argv-run2.txt"
   [ ! -e "$D" ] || fail "$D exists after run"
+  no_containers "$D" || fail "the killed server's container or network of $D remains after run"
 }
 
 case_down_removes_dir() {
@@ -407,6 +431,7 @@ case_down_removes_dir() {
   expect_rc 0 "down" dn1
   wait_for 10 sh -c "! kill -0 $pid 2>/dev/null" || fail "the server (pid $pid) is alive after down"
   [ ! -e "$d" ] || fail "$d exists after down (the CA with it)"
+  no_containers "$d" || fail "a container or network of $d remains after down"
   h dn2 down --dir "$d"
   expect_rc 0 "second down" dn2
 }
@@ -465,7 +490,7 @@ case_shellcheck() {
     echo "cats-harness-selftest: (shellcheck absent)"
     return 0
   fi
-  shellcheck -x "$ROOT/scripts/cats-harness.sh" "$ROOT/scripts/cats-harness-selftest.sh" "$FAKE" >"$TMP/sc.txt" 2>&1 ||
+  shellcheck -x "$ROOT/scripts/cats-harness.sh" "$ROOT/scripts/cats-harness-selftest.sh" "$FAKE" "$FAKE_DOCKER" >"$TMP/sc.txt" 2>&1 ||
     fail "shellcheck: $(head -n 8 "$TMP/sc.txt" | tr '\n' '|')"
 }
 
@@ -674,6 +699,139 @@ case_fake_rejects_bad_headers() {
   if [ "$rc" -ne 0 ] || ! grep -q '^Summary: fake$' "$TMP/cap/fk.out"; then fail "smoke: exit $rc or no summary"; fi
 }
 
+# The docker cases share one `up` on a recording docker, forced to the container
+# server so the calls are the same on every host: starts-postgres-then-server
+# judges their order, no-secret-in-arguments the arguments and the env files,
+# down-removes-network the removal.
+DK=$TMP/dk
+DKLOG=$TMP/docker.log
+dk_env() { # dk_env NAME ARGS...: the harness on the recording docker
+  local name=$1
+  shift
+  AGENTMESH_DOCKER=$FAKE_DOCKER CATS_FAKE_DOCKER_LOG=$DKLOG CATS_HARNESS_SERVER=container h "$name" "$@"
+}
+first_line() { # first_line PATTERN: the number of the first recorded docker call matching the ERE
+  grep -n -E -e "$1" "$DKLOG" | head -n 1 | cut -d: -f1
+}
+
+case_up_starts_postgres_then_server() {
+  : >"$DKLOG"
+  dk_env dk1 up --dir "$DK"
+  expect_rc 0 "up on the recording docker" dk1
+  [ "$CASE_FAIL" -eq 0 ] || return 0
+  local prev=0 n want srvline netname
+  local wants=('network create:^network create '
+    'the Postgres start:^run -d --name agentmesh-cats-[0-9]+-postgres '
+    'ca csr:^run --rm .* admin .*ca csr '
+    'ca install:^run --rm .* admin .*ca install '
+    'the server start:^run --name agentmesh-cats-[0-9]+-server .* -listen ')
+  local pg csr
+  for want in "${wants[@]}"; do
+    n=$(first_line "${want#*:}")
+    if [ -z "$n" ]; then fail "no recorded docker call for ${want%%:*}"; return 0; fi
+    [ "$n" -gt "$prev" ] || fail "the ${want%%:*} call (line $n) is not after the one before it (line $prev)"
+    case "${want%%:*}" in "the Postgres start") pg=$n ;; "ca csr") csr=$n ;; esac
+    prev=$n
+  done
+  # The wait for Postgres sits between its start and the first admin call.
+  n=$(first_line '^exec agentmesh-cats-[0-9]+-postgres pg_isready ')
+  { [ -n "$n" ] && [ "$n" -gt "$pg" ] && [ "$n" -lt "$csr" ]; } || fail "pg_isready (line ${n:-none}) is not between the Postgres start ($pg) and ca csr ($csr)"
+  [ "$(grep -c -E -e ' -listen ' "$DKLOG")" -eq 1 ] || fail "the server was started other than once"
+  # The binary and the trust directory are mounted read-only on the server; the network is private.
+  srvline=$(grep -E -e '^run --name .* -listen ' "$DKLOG")
+  netname=$(sed -n 's/^network create .* //p' "$DKLOG" | head -n 1)
+  case "$srvline" in *':/agentmesh-server:ro'*) ;; *) fail "the server binary is not mounted read-only" ;; esac
+  case "$srvline" in *':/trust:ro'*) ;; *) fail "the trust directory is not mounted read-only on the server" ;; esac
+  case "$srvline" in *'-p 127.0.0.1::8420'*) ;; *) fail "the server is not published on 127.0.0.1" ;; esac
+  case "$srvline" in *"--network $netname "*) ;; *) fail "the server is not on the private network $netname" ;; esac
+}
+
+case_no_secret_in_arguments() {
+  [ -f "$DK/postgres.env" ] || { fail "no $DK/postgres.env (case up-starts-postgres-then-server failed?)"; return 0; }
+  local pw f mode
+  pw=$(sed -n 's/^POSTGRES_PASSWORD=//p' "$DK/postgres.env")
+  [ "${#pw}" -ge 16 ] || { fail "the Postgres password is shorter than 16 characters"; return 0; }
+  if grep -q -F -e "$pw" "$DKLOG"; then fail "the Postgres password is in a docker argument"; fi
+  if grep -q -F -e 'postgres://' "$DKLOG"; then fail "a DSN is in a docker argument"; fi
+  grep -q -F -e "$pw" "$DK/server.env" || fail "the DSN with the password is not in server.env"
+  for f in "$DK/postgres.env" "$DK/server.env"; do
+    mode=$(perl -e 'printf "%o", (stat shift)[2] & 07777' "$f")
+    [ "$mode" = 600 ] || fail "$f has mode $mode, want 600"
+  done
+  # The leak scan looks for the password too.
+  grep -q -F -e "$pw" "$DK/leak.secrets" || fail "the password is not in leak.secrets"
+}
+
+case_down_removes_network() {
+  [ -d "$DK" ] || { fail "$DK is gone (case up-starts-postgres-then-server failed?)"; return 0; }
+  local net
+  net=$(sed -n 's/^network create .* //p' "$DKLOG" | head -n 1)
+  [ -n "$net" ] || { fail "no network create call recorded"; return 0; }
+  docker network inspect "$net" >/dev/null 2>&1 || fail "the network $net does not exist before down"
+  dk_env dk2 down --dir "$DK"
+  expect_rc 0 "down" dk2
+  grep -q -E -e "^network rm " "$DKLOG" || fail "down made no network rm call"
+  docker network inspect "$net" >/dev/null 2>&1 && fail "the network $net remains after down"
+  no_containers "$DK" || fail "a container or network of $DK remains after down"
+  [ ! -e "$DK" ] || fail "$DK remains after down (the env files with it)"
+}
+
+case_up_after_killed_run() {
+  local d=$TMP/kr old_srv old_pg old_pid
+  h kr1 up --dir "$d"
+  expect_rc 0 "first up" kr1
+  [ "$CASE_FAIL" -eq 0 ] || return 0
+  old_srv=$(cat "$d/server.container" 2>/dev/null || true)
+  old_pg=$(cat "$d/postgres.container")
+  old_pid=$(cat "$d/server.pid")
+  # A killed run: the harness's server process dies and nothing removes its containers.
+  kill -9 "$old_pid" 2>/dev/null || true
+  wait_for 10 sh -c "! kill -0 $old_pid 2>/dev/null" || fail "could not kill $old_pid"
+  docker inspect "$old_pg" >/dev/null 2>&1 || fail "the leftover Postgres container $old_pg is already gone (the case proves nothing)"
+  h kr2 up --dir "$d"
+  expect_rc 0 "up over the leftovers" kr2
+  docker inspect "$old_pg" >/dev/null 2>&1 && fail "the leftover Postgres container $old_pg survived the second up"
+  if [ -n "$old_srv" ]; then
+    docker inspect "$old_srv" >/dev/null 2>&1 && fail "the leftover server container $old_srv survived the second up"
+  fi
+  [ "$(cat "$d/postgres.container")" != "$old_pg" ] || fail "the second up reused the old Postgres container"
+  h kr3 down --dir "$d"
+  expect_rc 0 "down" kr3
+  no_containers "$d" || fail "a container or network of $d remains after down"
+}
+
+case_docker_missing() {
+  local d=$TMP/dm
+  AGENTMESH_DOCKER=/nonexistent/docker h dm1 up --dir "$d"
+  expect_rc 2 "up without docker" dm1
+  contains dm1 err 'missing tool: docker'
+  AGENTMESH_DOCKER=/nonexistent/docker h dm2 run --dir "$d" --out "$TMP/out-dm"
+  expect_rc 2 "run without docker" dm2
+  contains dm2 err 'missing tool: docker'
+  [ ! -e "$d" ] || fail "a directory appeared before the docker check"
+}
+
+case_server_does_not_listen() {
+  local d=$TMP/nl
+  : >"$DKLOG"
+  CATS_FAKE_DOCKER_FAIL_SERVER=1 dk_env nl1 up --dir "$d"
+  expect_rc 3 "up with a server that never listens" nl1
+  contains nl1 err 'the server did not start'
+  h nl2 down --dir "$d"
+  expect_rc 0 "down after the failed up" nl2
+  no_containers "$d" || fail "a container or network of $d remains after down"
+  [ ! -e "$d" ] || fail "$d remains after down"
+}
+
+# The images the harness pins are the ones the repository pins elsewhere.
+case_images_pinned() {
+  local pg go
+  pg=$(sed -n 's/^PG_IMAGE=//p' "$HARNESS")
+  go=$(sed -n 's/^GO_IMAGE=//p' "$HARNESS")
+  grep -q -F -e "PostgresImage  = \"$pg\"" "$ROOT/internal/dbtest/dbtest.go" || fail "PG_IMAGE differs from internal/dbtest.PostgresImage"
+  [ "$(sed -n 's/^FROM \([^ ]*\) AS build$/\1/p' "$ROOT/Dockerfile")" = "$go" ] || fail "GO_IMAGE differs from the Dockerfile's build image"
+}
+
 case_real_campaign() {
   local d=$TMP/real n
   CATS_BIN=cats h real1 run --dir "$d" --out "$TMP/out-real" --paths /v1/discover,/v1/channels
@@ -710,6 +868,13 @@ run_case leak-scan-detects case_leak_scan_detects
 run_case leak-scan-ignores-spec-examples case_leak_scan_ignores_spec_examples
 run_case smoke-runs case_smoke_runs
 run_case fake-rejects-bad-headers case_fake_rejects_bad_headers
+run_case up-starts-postgres-then-server case_up_starts_postgres_then_server
+run_case no-secret-in-arguments case_no_secret_in_arguments
+run_case down-removes-network case_down_removes_network
+run_case up-after-killed-run case_up_after_killed_run
+run_case docker-missing case_docker_missing
+run_case server-does-not-listen case_server_does_not_listen
+run_case images-pinned case_images_pinned
 if [ "$REAL" -eq 1 ]; then
   run_case real-campaign case_real_campaign
 fi

@@ -90,7 +90,7 @@ release-check: ## Not part of verify (a dispatch-only ci.yml job). Release tooli
 release-lint: ## actionlint over the workflows and shellcheck over release/, scripts/ and install.sh (not part of verify; a dispatch-only ci.yml job)
 	@for t in actionlint shellcheck; do command -v $$t >/dev/null || { echo "release-lint: $$t is not installed"; exit 1; }; done
 	actionlint .github/workflows/*.yml
-	shellcheck -x release/*.sh scripts/*.sh scripts/lib/*.sh scripts/testdata/cats-fake/cats scripts/testdata/windows-test/vmrun scripts/testdata/windows-test/security scripts/testdata/verify-linux/docker .githooks/pre-commit .githooks/pre-push
+	shellcheck -x release/*.sh scripts/*.sh scripts/lib/*.sh scripts/testdata/cats-fake/cats scripts/testdata/cats-fake/docker scripts/testdata/windows-test/vmrun scripts/testdata/windows-test/security scripts/testdata/verify-linux/docker .githooks/pre-commit .githooks/pre-push
 	shellcheck -s sh install.sh
 release-install-check: ## The installer matrix in Docker (RELEASE_INSTALL_ARGS=--quick for one image; not part of verify; a dispatch-only ci.yml job)
 	bash release/test-install.sh $(RELEASE_INSTALL_ARGS)
@@ -99,7 +99,7 @@ verify:      ## The push gate: the commit rows then the push rows of tools/pkgse
 
 cats-run:    ## One CATS campaign against a throwaway server (needs cats and Java; not part of verify)
 	bash scripts/cats-harness.sh run
-cats-selftest: ## The harness selftest with the fake cats (no Java; block 40 of check-gates-selftest runs it once unmutated and under mutation)
+cats-selftest: ## The harness and hook selftests with the fake cats (no Java; they need Docker for the Postgres container; a push-tier row of the gate for the CATS paths; block 40 of check-gates-selftest runs it once unmutated and under mutation)
 	bash scripts/cats-harness-selftest.sh
 	bash scripts/cats-precommit-selftest.sh
 platform-check: ## No package a client links has Windows or macOS tests that link server-only code (tools/pkgsets; ADR 0030 addendum 2026-12-04; part of verify)

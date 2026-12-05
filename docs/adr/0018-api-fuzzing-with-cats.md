@@ -2,6 +2,8 @@
 
 Status: Accepted (Eric, 2026-11-06; decisions 1 to 3). The no-500 enforcement is Eric's decision of 2026-11-08.
 
+Amendment (Eric's plan 3 decision on CATS, ADR 0030 Decisions 9 and 13, human-made): Decision 1's target is amended. `agentmesh-server` is Linux only and network only, so the target is a Linux `agentmesh-server` running against a Postgres container (in a container of the pinned Go image on a host that is not Linux, natively on Linux), not a native SQLite server; "no Docker" no longer holds, and Docker joins the tool list of the harness and the hook. Decisions 2 and 3 stand: CATS stays local and conditional on its paths (the hook fuzzes only a staged, non-documentation change of `api/openapi.yaml`).
+
 ## Context
 
 The server validates every request against the embedded `api/openapi.yaml` and every answer is a declared status (ADR 0001 addenda). Tests prove what the authors thought of. Issue #30 adds a repeatable fuzzing campaign with CATS (Endava's REST API fuzzer, version 15.4.0), so that for every operation: no 5xx other than the documented 503, every error is `application/problem+json` with `code` and `retryable` (the token endpoint's RFC 6749 body excepted), no answer contradicts the documented responses, and no secret, token or stack trace appears in any answer. The page for the developer who runs it is `docs/cats.md`.

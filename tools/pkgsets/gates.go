@@ -83,6 +83,12 @@ var gates = []gate{
 		"scripts/verify-linux.sh", "scripts/verify-linux-selftest.sh", "scripts/testdata/verify-linux/**", "scripts/lib/devstate.sh"}},
 	{Name: "windows-test-selftest", Tier: "push", Run: "make windows-test-selftest", Paths: []string{
 		"scripts/windows-test.sh", "scripts/windows-test/**", "scripts/windows-test-selftest.sh", "scripts/testdata/windows-test/**", "scripts/lib/devstate.sh"}},
+	// The CATS harness and hook selftests (Eric's Proposal 4 of plan 3: they run only when a CATS path changed). They need Docker,
+	// not Java; block 40 of check-gates-selftest runs them again under mutation.
+	{Name: "cats-selftest", Tier: "push", Run: "make cats-selftest", Paths: []string{
+		".githooks/pre-commit", "scripts/cats-harness.sh", "scripts/cats-harness-selftest.sh", "scripts/cats-precommit.sh",
+		"scripts/cats-precommit-selftest.sh", "scripts/testdata/cats-fake/**", "scripts/testdata/cats-harness/**",
+		"tools/catscheck/**", "api/cats-false-positives.yaml", "scripts/lib/devstate.sh"}},
 
 	// Paths no step of either tier tests (plan ruling 32): what tests them instead is in Why.
 	{Name: "none-docs", Tier: "none", Paths: []string{"docs/**", "*.md"},
@@ -91,11 +97,6 @@ var gates = []gate{
 		Why: "no code reads them"},
 	{Name: "none-release", Tier: "none", Paths: []string{"release/**", "install.sh", "install.ps1", ".github/**"},
 		Why: "the release preflight's release-check, release-lint and release-install-check"},
-	// Task 5 replaces this row with the push-tier cats-selftest row (Eric approved it).
-	{Name: "none-cats", Tier: "none", Paths: []string{
-		".githooks/pre-commit", "scripts/cats-harness.sh", "scripts/cats-harness-selftest.sh", "scripts/cats-precommit.sh",
-		"scripts/cats-precommit-selftest.sh", "scripts/testdata/cats-fake/**", "scripts/testdata/cats-harness/**"},
-		Why: "the pre-commit hook, selftest block 40 and make cats-selftest by hand"},
 	{Name: "none-docker-smoke", Tier: "none", Paths: []string{"scripts/docker-smoke.sh"}, Why: "the release preflight"},
 	{Name: "none-m3-exit-counts", Tier: "none", Paths: []string{"scripts/m3-exit-counts.sh"},
 		Why: "a hand run over the log of the Bus suite (m4-exit-checks.sh with logs calls it)"},

@@ -37,7 +37,8 @@ verify: check-gates-signal-selftest skipped: not applicable
 verify: check-gates-anchors-selftest skipped: not applicable
 verify: verify-linux-selftest skipped: not applicable
 verify: windows-test-selftest skipped: not applicable
-verify: 2 steps ran, 32 skipped: not applicable (base <base>, 1 changed paths; tests: 0 native, 1 linux packages, 1 suite packages)
+verify: cats-selftest skipped: not applicable
+verify: 2 steps ran, 33 skipped: not applicable (base <base>, 1 changed paths; tests: 0 native, 1 linux packages, 1 suite packages)
 verify: OK
 --- calls
 go run ./tools/pkgsets plan -gate verify -old-makefile <old-makefile>

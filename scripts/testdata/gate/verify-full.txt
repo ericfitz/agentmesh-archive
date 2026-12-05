@@ -31,11 +31,9 @@ ok  	github.com/ericfitz/agentmesh	0.01s
 ok  	github.com/ericfitz/agentmesh/internal/client	0.01s
 ok  	github.com/ericfitz/agentmesh/internal/core/access	0.01s
 ok  	github.com/ericfitz/agentmesh/internal/server	0.01s
-verify: tests ok (N s)
 ok  	github.com/ericfitz/agentmesh/internal/conformance/store	0.01s
 ok  	github.com/ericfitz/agentmesh/internal/conformance/bus	0.01s
 ok  	github.com/ericfitz/agentmesh/internal/conformance/bus	0.01s
-verify: suites ok (N s)
 verify: tests ok (N s)
 verify: suites ok (N s)
 verify: check-gates ok (N s)

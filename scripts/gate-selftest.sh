@@ -554,7 +554,21 @@ case_verify-linux-host() {
 	printf '%s\n%s\n%s\n%s\n%s\n' "$NATIVE_A" "$LINUX_A" "$LINUX_B" "$SUITE_A" "$SUITE_B" >"$TESTPKGS"
 }
 
-CASES="nothing-changed docs-only docs-ops-only client-change server-change both-lists linux-host-union untracked-go-file staged-only base-override base-not-a-commit no-merge-base uncovered-path plan-fails tests-selected-but-empty tests-ran-nothing tests-fail-native tests-fail-container tests-missing-ok-container tests-go-list-fails plan-empty plan-unknown-kind base-starts-with-dash docker-missing-for-linux-list step-fails-fast skipped-step-format old-makefile-reaches-plan list-runs-nothing stream-copies-output tag-not-in-table verify-docs-only verify-client-change verify-server-change verify-dockerfile verify-one-harness verify-full verify-full-no-origin verify-nothing-changed verify-no-merge-base suites-ran-nothing verify-ok-last-line tests-mode-in-container push-tier-runs-client-package-on-linux full-streams-step-output verify-linux-host"
+# Under --stream the container's own "verify: tests ok" and "verify: suites ok" lines stay in its log: each step's line is printed once.
+case_stream-container-lines-once() {
+	GMODE=verify
+	ARGS=(--stream)
+	echo '// x' >>internal/core/access/decide.go
+	vplan "$PLAN" tests suites
+	printf 'linux %s code\nsuite %s code\n' "$LINUX_A" "$SUITE_B" >>"$PLAN"
+	printf '%s\n%s\n' "$LINUX_A" "$SUITE_B" >"$TESTPKGS"
+}
+post_stream-container-lines-once() {
+	printf 'lines "verify: tests ok": %s\n' "$(grep -c '^verify: tests ok' "$W/out-$name")"
+	printf 'lines "verify: suites ok": %s\n' "$(grep -c '^verify: suites ok' "$W/out-$name")"
+}
+
+CASES="nothing-changed docs-only docs-ops-only client-change server-change both-lists linux-host-union untracked-go-file staged-only base-override base-not-a-commit no-merge-base uncovered-path plan-fails tests-selected-but-empty tests-ran-nothing tests-fail-native tests-fail-container tests-missing-ok-container tests-go-list-fails plan-empty plan-unknown-kind base-starts-with-dash docker-missing-for-linux-list step-fails-fast skipped-step-format old-makefile-reaches-plan list-runs-nothing stream-copies-output tag-not-in-table verify-docs-only verify-client-change verify-server-change verify-dockerfile verify-one-harness verify-full verify-full-no-origin verify-nothing-changed verify-no-merge-base suites-ran-nothing verify-ok-last-line tests-mode-in-container push-tier-runs-client-package-on-linux full-streams-step-output verify-linux-host stream-container-lines-once"
 
 # ---- the runner
 

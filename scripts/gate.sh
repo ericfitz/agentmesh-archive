@@ -406,7 +406,9 @@ ensure_container() {
 		return 0
 	fi
 	if [ "$STREAM" = 1 ]; then
-		bash scripts/verify-linux.sh --tree -- bash scripts/gate.sh tests "${cargs[@]}" 2>&1 | tee -a "$clog"
+		# the container's own step lines stay in the log only: the walk prints each step's line once
+		bash scripts/verify-linux.sh --tree -- bash scripts/gate.sh tests "${cargs[@]}" 2>&1 | tee -a "$clog" |
+			awk '!/^verify: (tests|suites) (ok|FAILED)/ && !/^verify: FAILED (tests|suites)$/ { print; fflush() }'
 		rc=${PIPESTATUS[0]}
 	else
 		bash scripts/verify-linux.sh --tree -- bash scripts/gate.sh tests "${cargs[@]}" >>"$clog" 2>&1 || rc=$?

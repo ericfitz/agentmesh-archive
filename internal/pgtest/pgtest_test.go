@@ -2,7 +2,9 @@ package pgtest
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -104,19 +106,29 @@ func TestSchemaDroppedAtCleanup(t *testing.T) {
 	}
 }
 
+func randHex(t testing.TB) string {
+	t.Helper()
+	var b [4]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		t.Fatal(err)
+	}
+	return hex.EncodeToString(b[:])
+}
+
 func TestSweepLeavesYoungSchemas(t *testing.T) {
 	db := adminDB(t)
 	ctx := context.Background()
 	now := time.Now()
-	old := fmt.Sprintf("p_%d_%s", now.Add(-3*time.Hour).Unix(), "0badc0de")
-	young := fmt.Sprintf("p_%d_%s", now.Add(-5*time.Minute).Unix(), "0badc0df")
-	other := fmt.Sprintf("b_%d_%s", now.Add(-3*time.Hour).Unix(), "0badc0d0") // another suite's prefix, old
+	old := fmt.Sprintf("p_%d_%s", now.Add(-3*time.Hour).Unix(), randHex(t))
+	young := fmt.Sprintf("p_%d_%s", now.Add(-5*time.Minute).Unix(), randHex(t))
+	other := fmt.Sprintf("b_%d_%s", now.Add(-3*time.Hour).Unix(), randHex(t)) // another suite's prefix, old
 	for _, s := range []string{old, young, other} {
 		if _, err := db.ExecContext(ctx, "CREATE SCHEMA "+s); err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _, _ = db.ExecContext(context.Background(), "DROP SCHEMA IF EXISTS "+s+" CASCADE") })
 	}
+	// Another process's sweep may have dropped schemas of ours first (old ones); the sweep itself must not fail on it.
 	if _, err := sweepStale(ctx, db, now); err != nil {
 		t.Fatal(err)
 	}
@@ -176,6 +188,8 @@ func TestSubscribeRawAndScopedAdminRaw(t *testing.T) {
 	}
 }
 
+// TestParallelStores needs a Postgres with max_connections of at least 400 (an external server named by
+// AGENTMESH_TEST_POSTGRES_DSN: start it with -c max_connections=400; ci.yml and scripts/ci-sim.sh do).
 func TestParallelStores(t *testing.T) {
 	const n = 64
 	var wg sync.WaitGroup
@@ -216,7 +230,7 @@ func TestParallelStores(t *testing.T) {
 	close(errs)
 	for err := range errs {
 		if strings.Contains(err.Error(), "too many clients") {
-			t.Errorf("%v", err)
+			t.Errorf("the test Postgres needs max_connections of at least 400 (dbtest's container and verify-linux's sibling set it; start an external server named by AGENTMESH_TEST_POSTGRES_DSN with -c max_connections=400): %v", err)
 		} else {
 			t.Errorf("unexpected: %v", err)
 		}

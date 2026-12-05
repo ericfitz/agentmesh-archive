@@ -6,7 +6,7 @@ NAME="${CI_SIM_NAME:-agentmesh-ci-sim}"
 PORT="${CI_SIM_PORT:-5433}"
 trap 'docker rm -f "$NAME" >/dev/null 2>&1 || true' EXIT
 docker rm -f "$NAME" >/dev/null 2>&1 || true
-docker run -d --name "$NAME" -e POSTGRES_USER=agentmesh -e POSTGRES_PASSWORD=agentmesh -e POSTGRES_DB=agentmesh -p "$PORT:5432" cgr.dev/chainguard/postgres:latest@sha256:0926ac7262a2c1963179eb939cd5d610e1be3ecca90b4b5cad8db8df16fab87e >/dev/null
+docker run -d --name "$NAME" -e POSTGRES_USER=agentmesh -e POSTGRES_PASSWORD=agentmesh -e POSTGRES_DB=agentmesh -p "$PORT:5432" cgr.dev/chainguard/postgres:latest@sha256:0926ac7262a2c1963179eb939cd5d610e1be3ecca90b4b5cad8db8df16fab87e -c max_connections=400 >/dev/null
 # The image restarts postgres once during first-boot init, so pg_isready can answer before the final start: require two consecutive answers.
 ready=0
 for _ in $(seq 1 60); do

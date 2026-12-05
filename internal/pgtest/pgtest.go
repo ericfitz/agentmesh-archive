@@ -10,6 +10,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"regexp"
@@ -35,6 +36,25 @@ const adminTimeout = 30 * time.Second
 
 var sweepOnce sync.Once
 
+// The one administrative handle of the process (schema creation, drops and the sweep), opened on first use and
+// never closed: it ends with the test binary. A failed first use is kept and fails every later call.
+var (
+	adminOnce sync.Once
+	adminDSN  string
+	sharedDB  *sql.DB
+	adminErr  error
+)
+
+func admin() (string, *sql.DB, error) {
+	adminOnce.Do(func() {
+		adminDSN, sharedDB, adminErr = dbtest.PostgresDB()
+		if adminErr == nil {
+			sharedDB.SetMaxOpenConns(8)
+		}
+	})
+	return adminDSN, sharedDB, adminErr
+}
+
 // Run is for TestMain: dbtest.Run, which stops the container if one started.
 func Run(m *testing.M) int { return dbtest.Run(m) }
 
@@ -43,34 +63,33 @@ func Run(m *testing.M) int { return dbtest.Run(m) }
 // AGENTMESH_TEST_POSTGRES_DSN is set it first sweeps (once per process) the
 // p_ schemas older than one hour that a killed run left.
 func Schema() (dsn string, drop func(), err error) {
-	base, db, err := dbtest.PostgresDB()
+	base, db, err := admin()
 	if err != nil {
 		return "", nil, err
 	}
-	db.SetMaxOpenConns(1)
 	ctx, cancel := context.WithTimeout(context.Background(), adminTimeout)
 	defer cancel()
 	if os.Getenv(dbtest.PostgresDSNEnv) != "" {
-		sweepOnce.Do(func() { _, _ = sweepStale(ctx, db, time.Now()) })
+		sweepOnce.Do(func() {
+			if _, err := sweepStale(ctx, db, time.Now()); err != nil {
+				fmt.Fprintf(os.Stderr, "pgtest: sweeping stale schemas: %v\n", err)
+			}
+		})
 	}
 	var rnd [4]byte
 	if _, err := rand.Read(rnd[:]); err != nil {
-		_ = db.Close()
 		return "", nil, err
 	}
 	name := fmt.Sprintf("p_%d_%s", time.Now().Unix(), hex.EncodeToString(rnd[:]))
 	if !schemaRE.MatchString(name) {
-		_ = db.Close()
 		return "", nil, fmt.Errorf("pgtest: generated schema name %q does not match %s", name, schemaRE)
 	}
 	if _, err := db.ExecContext(ctx, "CREATE SCHEMA "+name); err != nil {
-		_ = db.Close()
 		return "", nil, fmt.Errorf("pgtest: create schema: %w", err)
 	}
 	dsn, err = postgres.WithSearchPath(base, name)
 	if err != nil {
-		_, _ = db.ExecContext(ctx, "DROP SCHEMA "+name+" CASCADE")
-		_ = db.Close()
+		_, _ = db.ExecContext(ctx, "DROP SCHEMA IF EXISTS "+name+" CASCADE")
 		return "", nil, err
 	}
 	var once sync.Once
@@ -78,10 +97,9 @@ func Schema() (dsn string, drop func(), err error) {
 		once.Do(func() {
 			dctx, dcancel := context.WithTimeout(context.Background(), adminTimeout)
 			defer dcancel()
-			if _, err := db.ExecContext(dctx, "DROP SCHEMA "+name+" CASCADE"); err != nil {
+			if _, err := db.ExecContext(dctx, "DROP SCHEMA IF EXISTS "+name+" CASCADE"); err != nil {
 				fmt.Fprintf(os.Stderr, "pgtest: drop schema %s: %v\n", name, err)
 			}
-			_ = db.Close()
 		})
 	}
 	return dsn, drop, nil
@@ -151,11 +169,14 @@ func sweepStale(ctx context.Context, db *sql.DB, now time.Time) (int, error) {
 	}
 	_ = rows.Close()
 	dropped := 0
+	var errs []error
 	for _, name := range stale {
-		if _, err := db.ExecContext(ctx, "DROP SCHEMA "+name+" CASCADE"); err != nil {
-			return dropped, err
+		// IF EXISTS: an overlapping run's sweep may drop it first. A failed drop does not stop the rest.
+		if _, err := db.ExecContext(ctx, "DROP SCHEMA IF EXISTS "+name+" CASCADE"); err != nil {
+			errs = append(errs, fmt.Errorf("drop %s: %w", name, err))
+			continue
 		}
 		dropped++
 	}
-	return dropped, nil
+	return dropped, errors.Join(errs...)
 }

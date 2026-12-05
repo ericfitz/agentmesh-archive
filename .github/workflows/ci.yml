@@ -8,23 +8,25 @@ env:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: cgr.dev/chainguard/postgres:latest@sha256:0926ac7262a2c1963179eb939cd5d610e1be3ecca90b4b5cad8db8df16fab87e # Postgres 18
-        env:
-          POSTGRES_USER: agentmesh
-          POSTGRES_PASSWORD: agentmesh
-          POSTGRES_DB: agentmesh
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U agentmesh" --health-interval 5s
-          --health-timeout 5s --health-retries 10
     env:
       AGENTMESH_TEST_POSTGRES_DSN: postgres://agentmesh:agentmesh@127.0.0.1:5432/agentmesh?sslmode=disable
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # A step, not a service container: internal/pgtest's TestParallelStores needs max_connections above the
+      # default 100, and a service cannot pass arguments to the server.
+      - name: Start Postgres (max_connections=400)
+        run: |
+          docker run -d --name pg -e POSTGRES_USER=agentmesh -e POSTGRES_PASSWORD=agentmesh -e POSTGRES_DB=agentmesh -p 5432:5432 cgr.dev/chainguard/postgres:latest@sha256:0926ac7262a2c1963179eb939cd5d610e1be3ecca90b4b5cad8db8df16fab87e -c max_connections=400 # Postgres 18
+          # The image restarts postgres once during first-boot init: require two consecutive answers.
+          ready=0
+          for _ in $(seq 1 60); do
+            if docker exec pg pg_isready -U agentmesh >/dev/null 2>&1; then ready=$((ready + 1)); else ready=0; fi
+            [ "$ready" -ge 2 ] && break
+            sleep 1
+          done
+          [ "$ready" -ge 2 ] || { echo "postgres not ready within 60 s"; exit 1; }
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with: { go-version-file: go.mod }
       - name: Install vacuum (the minimum make spec-lint accepts)

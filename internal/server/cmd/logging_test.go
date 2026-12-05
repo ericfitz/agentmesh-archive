@@ -12,6 +12,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/ericfitz/agentmesh/internal/pgtest"
 )
 
 // logRun runs the server through run with a stub serve function, logs one
@@ -24,7 +26,7 @@ func logRun(t *testing.T, environ []string, extra ...string) (code int, out, err
 		c.Logger.Warn("lease trouble", "attempt", 3)
 		return nil
 	}
-	args := append([]string{"-listen", "127.0.0.1:0", "-sqlite", filepath.Join(t.TempDir(), "ab.db")}, extra...)
+	args := append([]string{"-listen", "127.0.0.1:0", "-postgres", pgtest.DSN(t)}, extra...)
 	code = run(context.Background(), withTrust(t, environ, args), environ, &o, &e, serve)
 	return code, o.String(), e.String()
 }
@@ -196,7 +198,7 @@ func TestStartupRecordsAreJSONAndReachLogFile(t *testing.T) {
 		c.Ready(&net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 4242})
 		return nil
 	}
-	args := []string{"-listen", "0.0.0.0:0", "-sqlite", filepath.Join(t.TempDir(), "ab.db"),
+	args := []string{"-listen", "0.0.0.0:0", "-postgres", pgtest.DSN(t),
 		"-log-file", path, "-set", "log_level=error"}
 	code := run(context.Background(), withTrust(t, nil, args), nil, &o, &e, serve)
 	if code != 0 || o.Len() != 0 || e.Len() != 0 {
@@ -221,7 +223,7 @@ func TestStartupRecordsAreJSONAndReachLogFile(t *testing.T) {
 		t.Fatalf("issuer notice record: %v in %q", notice, b)
 	}
 	if listening == nil || listening["level"] != "INFO" || listening["address"] != "127.0.0.1:4242" ||
-		listening["engine"] != "sqlite" || listening["registration"] != "enrollment" ||
+		listening["engine"] != "postgres" || listening["registration"] != "enrollment" ||
 		listening["leaf"] == "" || listening["leaf_not_after"] == "" {
 		t.Fatalf("listening record: %v in %q", listening, b)
 	}

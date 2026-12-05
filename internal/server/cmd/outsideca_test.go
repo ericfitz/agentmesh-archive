@@ -121,13 +121,13 @@ func TestOutsideCAProfileAccepted(t *testing.T) {
 		t.Fatalf("%d intermediate rows after the install, want 1", n)
 	}
 
-	args := []string{"-listen", "127.0.0.1:0", "-sqlite", e.file, "-set", "issuer=http://agentmesh.local"}
+	args := []string{"-listen", "127.0.0.1:0", "-postgres", e.dsn, "-set", "issuer=http://agentmesh.local"}
 	for _, s := range settings {
 		args = append(args, "-set", s)
 	}
 	srv := launch(t, nil, args...).waitReady()
 	defer srv.stop()
-	if n := leafRows(t, e.file); n != 1 {
+	if n := leafRows(t, e.dsn); n != 1 {
 		t.Fatalf("leaf rows = %d, want 1", n)
 	}
 	_, tok := registerAndMint(t, srv, "pat")

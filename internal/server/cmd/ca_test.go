@@ -712,13 +712,12 @@ func TestCAFailuresAreExit1(t *testing.T) {
 	})
 	t.Run("store-failure", func(t *testing.T) {
 		e := newCAEnv(t)
-		dir := t.TempDir() // a directory is not a database file
 		for _, verb := range []string{"status", "install", "install-crl"} {
 			args := append(e.settings("intermediate_key_file="+e.f.KeyFile), "ca", verb)
 			if verb != "status" {
 				args = append(args, e.f.CertFile)
 			}
-			code, _, errOut := e.runEnv(nil, append([]string{"-sqlite", dir}, args...)...)
+			code, _, errOut := e.runEnv(nil, append([]string{"-postgres", unreachableDSN}, args...)...)
 			wantExit(t, code, 1, errOut)
 		}
 	})

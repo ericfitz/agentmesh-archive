@@ -25,7 +25,7 @@ func runBroken(args ...string) (int, string) {
 // and how to recover (issue #44).
 func TestEnrollmentCreateStdoutFailure(t *testing.T) {
 	e := newAdminEnv(t)
-	code, errOut := runBroken("-sqlite", e.file, "enrollment", "create")
+	code, errOut := runBroken("-postgres", e.dsn, "enrollment", "create")
 	if code != 1 || !strings.Contains(errOut, "broken pipe") || !strings.Contains(errOut, "WAS created") || !strings.Contains(errOut, "enrollment revoke") {
 		t.Fatalf("exit %d, stderr %q", code, errOut)
 	}
@@ -38,7 +38,7 @@ func TestEnrollmentCreateStdoutFailure(t *testing.T) {
 func TestCACsrStdoutFailure(t *testing.T) {
 	e := newCAEnv(t)
 	key := filepath.Join(t.TempDir(), "new.key")
-	args := append([]string{"-sqlite", e.file}, e.settings("intermediate_key_file="+key)...)
+	args := append([]string{"-postgres", e.dsn}, e.settings("intermediate_key_file="+key)...)
 	code, errOut := runBroken(append(args, "ca", "csr")...)
 	if code != 1 || !strings.Contains(errOut, "broken pipe") || !strings.Contains(errOut, "run the same command again") {
 		t.Fatalf("exit %d, stderr %q", code, errOut)
@@ -61,7 +61,7 @@ func TestHelpStdoutFailure(t *testing.T) {
 
 func TestHostCommandsStdoutFailure(t *testing.T) {
 	e := newCAEnv(t)
-	base := []string{"-sqlite", e.file}
+	base := []string{"-postgres", e.dsn}
 	if code, _, errs := e.run("enrollment", "create"); code != 0 { // so that list has a row
 		t.Fatal(errs)
 	}

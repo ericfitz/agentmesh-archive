@@ -23,6 +23,7 @@ import (
 	"github.com/ericfitz/agentmesh/internal/core/signingkeys"
 	"github.com/ericfitz/agentmesh/internal/keyprovider"
 	"github.com/ericfitz/agentmesh/internal/keyprovider/kmsfake"
+	"github.com/ericfitz/agentmesh/internal/pgtest"
 	"github.com/ericfitz/agentmesh/internal/pki"
 	"github.com/ericfitz/agentmesh/internal/pki/rootca"
 	"github.com/ericfitz/agentmesh/internal/server/config"
@@ -30,7 +31,7 @@ import (
 	"github.com/ericfitz/agentmesh/internal/trusttest"
 )
 
-// startEnv is one SQLite file with a fixture CA whose intermediate is installed
+// startEnv is one Postgres schema with a fixture CA whose intermediate is installed
 // (through `ca install`), for tests that start the server over it.
 type startEnv struct{ *caEnv }
 
@@ -45,7 +46,7 @@ func newStartEnv(t *testing.T) *startEnv {
 
 // args is the start's arguments with the settings in sets ("name=value" each).
 func (e *startEnv) args(sets ...string) []string {
-	a := []string{"-listen", "127.0.0.1:0", "-sqlite", e.file}
+	a := []string{"-listen", "127.0.0.1:0", "-postgres", e.dsn}
 	for _, s := range sets {
 		a = append(a, "-set", s)
 	}
@@ -82,7 +83,7 @@ func start(args []string) (code int, stdout, stderr string) {
 func startWithKeyURI(t *testing.T, uri string) (code int, stdout, stderr string) {
 	t.Helper()
 	f := trusttest.New(t, time.Time{})
-	return start([]string{"-listen", "127.0.0.1:0", "-sqlite", filepath.Join(t.TempDir(), "ab2.db"),
+	return start([]string{"-listen", "127.0.0.1:0", "-postgres", pgtest.DSN(t),
 		"-set", "root_certificate_file=" + f.RootFile, "-set", "installation_name=" + f.Installation, "-set", uri})
 }
 
@@ -319,12 +320,12 @@ func TestStartupStates(t *testing.T) {
 	})
 	t.Run("the store does not answer", func(t *testing.T) {
 		e := newStartEnv(t)
-		a := []string{"-listen", "127.0.0.1:0", "-sqlite", t.TempDir()} // a directory is not a database
+		a := []string{"-listen", "127.0.0.1:0", "-postgres", unreachableDSN}
 		for _, s := range e.trustSets() {
 			a = append(a, "-set", s)
 		}
 		code, _, errs := start(a)
-		check(t, code, errs, 1, "sqlite")
+		check(t, code, errs, 1, "postgres")
 	})
 }
 
@@ -401,12 +402,12 @@ func TestSecondStartIssuesAnotherLeaf(t *testing.T) {
 	if got := first.stop(); got != 0 {
 		t.Fatalf("exit %d", got)
 	}
-	if n := leafRows(t, e.file); n != 1 {
+	if n := leafRows(t, e.dsn); n != 1 {
 		t.Fatalf("leaf rows after one start = %d, want 1", n)
 	}
 	second := launch(t, nil, args...).waitReady()
 	defer second.stop()
-	if n := leafRows(t, e.file); n != 2 {
+	if n := leafRows(t, e.dsn); n != 2 {
 		t.Fatalf("leaf rows after two starts = %d, want 2", n)
 	}
 	if second.leaf == first.leaf {
@@ -418,18 +419,21 @@ func TestSecondStartIssuesAnotherLeaf(t *testing.T) {
 }
 
 // TestStartRefusedBeforeTheStoreLeavesNothing: a start that fails the root,
-// key file or settings checks opens no Store, so the database file does not
-// appear.
+// key file or settings checks opens no Store, so the schema stays empty.
 func TestStartRefusedBeforeTheStoreLeavesNothing(t *testing.T) {
 	f := trusttest.New(t, time.Time{})
-	db := filepath.Join(t.TempDir(), "never.db")
-	code, _, errs := start([]string{"-listen", "127.0.0.1:0", "-sqlite", db, "-set", "root_certificate_file=" + f.RootFile,
+	dsn := pgtest.DSN(t)
+	code, _, errs := start([]string{"-listen", "127.0.0.1:0", "-postgres", dsn, "-set", "root_certificate_file=" + f.RootFile,
 		"-set", "installation_name=" + f.Installation, "-set", "intermediate_key_file=" + filepath.Join(t.TempDir(), "none.key")})
 	if code != 2 {
 		t.Fatalf("exit %d: %s", code, errs)
 	}
-	if _, err := os.Stat(db); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("the database file exists after a refused start: %v", err)
+	var tables int
+	if err := rawDB(t, dsn).QueryRow("SELECT count(*) FROM information_schema.tables WHERE table_schema = current_schema()").Scan(&tables); err != nil {
+		t.Fatal(err)
+	}
+	if tables != 0 {
+		t.Fatalf("the schema holds %d tables after a refused start", tables)
 	}
 }
 

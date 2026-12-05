@@ -32,7 +32,6 @@ import (
 	"github.com/ericfitz/agentmesh/internal/pki/rootca"
 	"github.com/ericfitz/agentmesh/internal/store"
 	"github.com/ericfitz/agentmesh/internal/store/postgres"
-	"github.com/ericfitz/agentmesh/internal/store/sqlite"
 )
 
 const (
@@ -269,44 +268,6 @@ func (f *Fixture) InstallStore(t testing.TB, st store.Store) {
 		t.Fatalf("trusttest: core: %v", err)
 	}
 	f.Install(t, c)
-}
-
-var (
-	sqliteMu   sync.Mutex
-	sqliteSets = map[string]*Fixture{}
-)
-
-// SQLiteSets makes a fixture on the real clock, installs its intermediate into
-// the SQLite database at path (opened and closed again before it returns) and
-// returns the three settings as arguments, for a test that starts a server over
-// that file. A second call for the same path returns the first call's
-// settings, so a restart over one file keeps one root. Paths are per test
-// (under t.TempDir), so the cache never outlives the fixture it names.
-func SQLiteSets(t testing.TB, path string) []string {
-	t.Helper()
-	return SQLiteFixture(t, path).Sets()
-}
-
-// SQLiteFixture is the fixture SQLiteSets made for path (made and installed by
-// the first call), for a test that also signs bearers with a leaf of it.
-func SQLiteFixture(t testing.TB, path string) *Fixture {
-	t.Helper()
-	sqliteMu.Lock()
-	defer sqliteMu.Unlock()
-	if f, ok := sqliteSets[path]; ok {
-		return f
-	}
-	f := New(t, time.Time{})
-	st, err := sqlite.Open(context.Background(), path, sqlite.Options{})
-	if err != nil {
-		t.Fatalf("trusttest: open %s: %v", path, err)
-	}
-	f.InstallStore(t, st)
-	if err := st.Close(); err != nil {
-		t.Fatalf("trusttest: close: %v", err)
-	}
-	sqliteSets[path] = f
-	return f
 }
 
 var (

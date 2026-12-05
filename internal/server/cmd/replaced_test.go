@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -20,9 +19,10 @@ import (
 	"github.com/ericfitz/agentmesh/internal/core/messaging"
 	"github.com/ericfitz/agentmesh/internal/core/notify"
 	"github.com/ericfitz/agentmesh/internal/gen"
+	"github.com/ericfitz/agentmesh/internal/pgtest"
 	"github.com/ericfitz/agentmesh/internal/server"
 	"github.com/ericfitz/agentmesh/internal/store"
-	"github.com/ericfitz/agentmesh/internal/store/sqlite"
+	"github.com/ericfitz/agentmesh/internal/store/postgres"
 )
 
 const identityHeader = "X-Agentmesh-Test-Identity"
@@ -36,15 +36,15 @@ func (headerAuth) Authenticate(r *http.Request) (server.Authenticated, error) {
 }
 
 // TestHelperProcess is the re-exec target of startHelper: a server over the
-// SQLite file named by AGENTMESH_HELPER_SQLITE with the polling notifier. In a
+// Postgres schema named by AGENTMESH_HELPER_DSN with the polling notifier. In a
 // process without AGENTMESH_HELPER_SERVER=1 it returns at once.
 func TestHelperProcess(t *testing.T) {
 	if os.Getenv("AGENTMESH_HELPER_SERVER") != "1" {
 		return
 	}
-	s, err := sqlite.Open(context.Background(), os.Getenv("AGENTMESH_HELPER_SQLITE"), sqlite.Options{})
+	s, err := postgres.Open(context.Background(), os.Getenv("AGENTMESH_HELPER_DSN"), postgres.Options{})
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "helper: sqlite.Open:", err)
+		fmt.Fprintln(os.Stderr, "helper: postgres.Open:", err)
 		os.Exit(2)
 	}
 	cfg := core.Defaults()
@@ -71,13 +71,13 @@ func TestHelperProcess(t *testing.T) {
 	os.Exit(0)
 }
 
-// startHelper re-executes the test binary as a server over dbPath and returns
+// startHelper re-executes the test binary as a server over the schema dsn names and returns
 // its address. The cleanup closes its stdin, waits 5 s and kills it, so no
-// server outlives the test holding the file.
-func startHelper(t *testing.T, dbPath string) string {
+// server outlives the test holding the schema.
+func startHelper(t *testing.T, dsn string) string {
 	t.Helper()
 	cmd := exec.Command(os.Args[0], "-test.run=^TestHelperProcess$")
-	cmd.Env = append(os.Environ(), "AGENTMESH_HELPER_SERVER=1", "AGENTMESH_HELPER_SQLITE="+dbPath)
+	cmd.Env = append(os.Environ(), "AGENTMESH_HELPER_SERVER=1", "AGENTMESH_HELPER_DSN="+dsn)
 	cmd.Stderr = os.Stderr
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -136,10 +136,11 @@ func identityClient(t *testing.T, addr, identity string, opts ...gen.ClientOptio
 	return c
 }
 
-// seedIdentities creates identities in a SQLite file before any server opens it.
-func seedIdentities(t *testing.T, path string, names ...string) {
+// seedIdentities creates identities in the Postgres schema dsn names before any
+// server opens it.
+func seedIdentities(t *testing.T, dsn string, names ...string) {
 	t.Helper()
-	s, err := sqlite.Open(context.Background(), path, sqlite.Options{})
+	s, err := postgres.Open(context.Background(), dsn, postgres.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -197,9 +198,9 @@ func waitOutcome(t *testing.T, ch <-chan watchOutcome, d time.Duration, what str
 }
 
 // Issue ericfitz/agentbus#39, Decision 68: a watch armed through process B
-// replaces the one armed through process A, over one SQLite file.
+// replaces the one armed through process A, over one Postgres schema.
 func TestWatchReplacedAcrossProcesses(t *testing.T) {
-	db := filepath.Join(t.TempDir(), "bus.sqlite")
+	db := pgtest.DSN(t)
 	seedIdentities(t, db, "pat")
 	a, b := startHelper(t, db), startHelper(t, db)
 	ca, cb := identityClient(t, a, "pat"), identityClient(t, b, "pat")
@@ -229,7 +230,7 @@ func TestWatchReplacedAcrossProcesses(t *testing.T) {
 // A send from another process (here the test process, with a memory notifier
 // whose hints cannot reach the helper) wakes a polling watcher.
 func TestWatchWakesAcrossProcesses(t *testing.T) {
-	db := filepath.Join(t.TempDir(), "bus.sqlite")
+	db := pgtest.DSN(t)
 	seedIdentities(t, db, "pat", "sam")
 	a := startHelper(t, db)
 	ca := identityClient(t, a, "pat")
@@ -245,11 +246,7 @@ func TestWatchWakesAcrossProcesses(t *testing.T) {
 	w := watchAsync(ca, session, 5)
 	time.Sleep(300 * time.Millisecond)
 
-	s, err := sqlite.Open(ctx, db, sqlite.Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = s.Close() }()
+	s := pgStore(t, db)
 	cr, err := core.New(s, core.Defaults(), core.Options{Notifier: notify.NewMemory()})
 	if err != nil {
 		t.Fatal(err)

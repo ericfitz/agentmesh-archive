@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"syscall"
@@ -41,7 +40,8 @@ func TestRunServesWithoutACommand(t *testing.T) {
 }
 
 func TestRunReadsTheEnvironmentWithoutArguments(t *testing.T) {
-	env := []string{"AGENTMESH_SERVER_SQLITE=" + filepath.Join(t.TempDir(), "x.db")}
+	// The start stops at the missing listen setting, before it dials the store.
+	env := []string{"AGENTMESH_SERVER_POSTGRES=postgres://nobody@127.0.0.1:1/none"}
 	code, _, errs := runCapture(nil, env)
 	if code != 2 || !strings.Contains(errs, "listen is required") {
 		t.Fatalf("code %d stderr %q", code, errs)

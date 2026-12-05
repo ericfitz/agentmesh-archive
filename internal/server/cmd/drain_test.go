@@ -2,21 +2,21 @@ package cmd
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
-	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/ericfitz/agentmesh/internal/core/identities"
 	"github.com/ericfitz/agentmesh/internal/core/maintenance"
 	"github.com/ericfitz/agentmesh/internal/gen"
+	"github.com/ericfitz/agentmesh/internal/pgtest"
 	"github.com/ericfitz/agentmesh/internal/slackapi"
 	"github.com/ericfitz/agentmesh/internal/slackapi/slackfake"
 	"github.com/ericfitz/agentmesh/internal/slackbridge"
+	"github.com/ericfitz/agentmesh/internal/store"
 )
 
 // drainServer is a Serve under test whose first signal (cancel) and second
@@ -109,24 +109,14 @@ func canDial(addr string) bool {
 	return true
 }
 
-func drainDB(t *testing.T, path string) *sql.DB {
-	t.Helper()
-	db, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	return db
-}
-
 // During the delay health answers 503 "shutting down" (retryable, code
 // unavailable) while discover and an authenticated request still succeed and
 // the listener still accepts; after the delay the listener closes and Serve
 // returns nil (issue #36, decisions 1 and 2).
 func TestDrainReadinessDropsBeforeListenerCloses(t *testing.T) {
-	db := filepath.Join(t.TempDir(), "bus.sqlite")
-	seedIdentities(t, db, "pat")
-	d := startDrain(t, Config{Store: openSQLite(t, db), Auth: headerAuth{}, ShutdownDelay: 1500 * time.Millisecond})
+	dsn := pgtest.DSN(t)
+	seedIdentities(t, dsn, "pat")
+	d := startDrain(t, Config{Store: pgStore(t, dsn), Auth: headerAuth{}, ShutdownDelay: 1500 * time.Millisecond})
 	if code, _ := health(t, d.addr); code != http.StatusOK {
 		t.Fatalf("health before the signal = %d, want 200", code)
 	}
@@ -173,7 +163,7 @@ func TestDrainReadinessDropsBeforeListenerCloses(t *testing.T) {
 
 // A delay of 0 turns the step off: the listener closes at once.
 func TestDrainDelayZeroIsOff(t *testing.T) {
-	d := startDrain(t, Config{Store: openSQLite(t, filepath.Join(t.TempDir(), "b.db")), Auth: headerAuth{}})
+	d := startDrain(t, Config{Store: pgStore(t, pgtest.DSN(t)), Auth: headerAuth{}})
 	start := time.Now()
 	d.cancel()
 	if err := d.waitReturn(t, 5*time.Second); err != nil {
@@ -188,10 +178,10 @@ func TestDrainDelayZeroIsOff(t *testing.T) {
 // delay, ends with 204 once the drain starts, and Serve returns inside the
 // drain timeout (decisions 1 and 3).
 func TestDrainEndsOpenWatch(t *testing.T) {
-	db := filepath.Join(t.TempDir(), "bus.sqlite")
-	seedIdentities(t, db, "pat")
+	dsn := pgtest.DSN(t)
+	seedIdentities(t, dsn, "pat")
 	const delay, timeout = 800 * time.Millisecond, 5 * time.Second
-	d := startDrain(t, Config{Store: openSQLite(t, db), Auth: headerAuth{}, ShutdownDelay: delay, ShutdownTimeout: timeout})
+	d := startDrain(t, Config{Store: pgStore(t, dsn), Auth: headerAuth{}, ShutdownDelay: delay, ShutdownTimeout: timeout})
 	c := identityClient(t, d.addr, "pat")
 	session := openSessionID(t, c)
 
@@ -241,7 +231,7 @@ func stuckConn(t *testing.T, addr string) net.Conn {
 // ShutdownTimeout replaces the old 60 s constant: a drain held by a stuck
 // request ends at the timeout with the Shutdown error.
 func TestDrainTimeoutBoundsTheDrain(t *testing.T) {
-	d := startDrain(t, Config{Store: openSQLite(t, filepath.Join(t.TempDir(), "b.db")), Auth: headerAuth{}, ShutdownTimeout: time.Second})
+	d := startDrain(t, Config{Store: pgStore(t, pgtest.DSN(t)), Auth: headerAuth{}, ShutdownTimeout: time.Second})
 	stuck := stuckConn(t, d.addr)
 	defer func() { _ = stuck.Close() }()
 	start := time.Now()
@@ -259,11 +249,11 @@ func TestDrainTimeoutBoundsTheDrain(t *testing.T) {
 // ErrForcedShutdown at once and the maintenance and Slack bridge locks are
 // released (decision 4).
 func TestDrainSecondSignalDuringDelay(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "s.db")
+	dsn := pgtest.DSN(t)
 	f := slackfake.New(slackapi.Self{UserID: "UBOT"})
 	ticked := make(chan struct{}, 1)
 	d := startDrain(t, Config{
-		Store: openSQLite(t, path), Cfg: oneSecond(), Slack: f,
+		Store: pgStore(t, dsn), Cfg: oneSecond(), Slack: f,
 		SlackCfg:      slackbridge.Config{ArchiveAfterDone: time.Hour, MaxMessageChars: 3000, LockRenew: 5 * time.Millisecond},
 		ShutdownDelay: time.Minute, ShutdownTimeout: time.Minute,
 		OnTick: func(ran bool, _ []maintenance.JobResult) {
@@ -275,8 +265,8 @@ func TestDrainSecondSignalDuringDelay(t *testing.T) {
 			}
 		},
 	})
-	db := drainDB(t, path)
-	waitLocksHeld(t, db, ticked)
+	probe := pgStore(t, dsn)
+	waitLocksHeld(t, probe, ticked)
 
 	d.cancel()
 	time.Sleep(200 * time.Millisecond)
@@ -293,18 +283,18 @@ func TestDrainSecondSignalDuringDelay(t *testing.T) {
 	if el := time.Since(start); el > ForceBound {
 		t.Fatalf("the forced exit took %v, want at most %v", el, ForceBound)
 	}
-	assertLocksReleased(t, db)
+	assertLocksReleased(t, probe)
 }
 
 // The second signal during a drain held open by a stuck request ends it at
 // once; and before any second signal the locks are already released as the
 // drain starts, so another replica does not wait for the lease.
 func TestDrainSecondSignalDuringDrainAndLocksReleasedAtDrainStart(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "s.db")
+	dsn := pgtest.DSN(t)
 	f := slackfake.New(slackapi.Self{UserID: "UBOT"})
 	ticked := make(chan struct{}, 1)
 	d := startDrain(t, Config{
-		Store: openSQLite(t, path), Cfg: oneSecond(), Slack: f, Auth: headerAuth{},
+		Store: pgStore(t, dsn), Cfg: oneSecond(), Slack: f, Auth: headerAuth{},
 		SlackCfg:        slackbridge.Config{ArchiveAfterDone: time.Hour, MaxMessageChars: 3000, LockRenew: 5 * time.Millisecond},
 		ShutdownTimeout: time.Minute,
 		OnTick: func(ran bool, _ []maintenance.JobResult) {
@@ -316,14 +306,14 @@ func TestDrainSecondSignalDuringDrainAndLocksReleasedAtDrainStart(t *testing.T) 
 			}
 		},
 	})
-	db := drainDB(t, path)
-	waitLocksHeld(t, db, ticked)
+	probe := pgStore(t, dsn)
+	waitLocksHeld(t, probe, ticked)
 	stuck := stuckConn(t, d.addr)
 	defer func() { _ = stuck.Close() }()
 
 	d.cancel()
 	deadline := time.Now().Add(ForceBound)
-	for !locksReleased(t, db) {
+	for !locksReleased(t, probe) {
 		if time.Now().After(deadline) {
 			t.Fatal("the locks were not released while the drain was still waiting")
 		}
@@ -344,7 +334,7 @@ func TestDrainSecondSignalDuringDrainAndLocksReleasedAtDrainStart(t *testing.T) 
 	}
 }
 
-func waitLocksHeld(t *testing.T, db *sql.DB, ticked <-chan struct{}) {
+func waitLocksHeld(t *testing.T, probe store.Store, ticked <-chan struct{}) {
 	t.Helper()
 	select {
 	case <-ticked:
@@ -352,10 +342,7 @@ func waitLocksHeld(t *testing.T, db *sql.DB, ticked <-chan struct{}) {
 		t.Fatal("no maintenance tick ran")
 	}
 	deadline := time.Now().Add(10 * time.Second)
-	for {
-		if exp, ok := leaseExpiry(t, db, slackbridge.LockName); ok && exp > 0 {
-			return
-		}
+	for lockFree(t, probe, slackbridge.LockName) {
 		if time.Now().After(deadline) {
 			t.Fatal("the Slack runner never took its lock")
 		}
@@ -363,34 +350,19 @@ func waitLocksHeld(t *testing.T, db *sql.DB, ticked <-chan struct{}) {
 	}
 }
 
-func leaseExpiry(t *testing.T, db *sql.DB, name string) (int64, bool) {
-	t.Helper()
-	var exp int64
-	err := db.QueryRow("SELECT expires_at FROM leases WHERE name = ?", name).Scan(&exp)
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, false
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	return exp, true
-}
-
-func locksReleased(t *testing.T, db *sql.DB) bool {
+func locksReleased(t *testing.T, probe store.Store) bool {
 	t.Helper()
 	for _, n := range []string{"maintenance", slackbridge.LockName} {
-		if exp, ok := leaseExpiry(t, db, n); !ok || exp != 0 {
+		if !lockFree(t, probe, n) {
 			return false
 		}
 	}
 	return true
 }
 
-func assertLocksReleased(t *testing.T, db *sql.DB) {
+func assertLocksReleased(t *testing.T, probe store.Store) {
 	t.Helper()
-	if !locksReleased(t, db) {
-		m, _ := leaseExpiry(t, db, "maintenance")
-		s, _ := leaseExpiry(t, db, slackbridge.LockName)
-		t.Fatalf("locks not released: maintenance expires_at %d, %s expires_at %d", m, slackbridge.LockName, s)
+	if !locksReleased(t, probe) {
+		t.Fatalf("locks not released: maintenance free %v, %s free %v", lockFree(t, probe, "maintenance"), slackbridge.LockName, lockFree(t, probe, slackbridge.LockName))
 	}
 }

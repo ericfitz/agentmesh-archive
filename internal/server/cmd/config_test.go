@@ -24,15 +24,16 @@ import (
 	"github.com/ericfitz/agentmesh/internal/bus"
 	"github.com/ericfitz/agentmesh/internal/bus/remote"
 	"github.com/ericfitz/agentmesh/internal/gen"
+	"github.com/ericfitz/agentmesh/internal/pgtest"
 	"github.com/ericfitz/agentmesh/internal/store"
-	"github.com/ericfitz/agentmesh/internal/store/sqlite"
 )
 
-// adminOnce runs RunAdmin against a SQLite file with a nil environment.
-func adminOnce(t *testing.T, file string, args ...string) {
+// adminOnce runs RunAdmin against the Postgres schema dsn names with a nil
+// environment.
+func adminOnce(t *testing.T, dsn string, args ...string) {
 	t.Helper()
 	var o, e testkit.LockedBuffer
-	if code := RunAdmin(context.Background(), append([]string{"-sqlite", file}, args...), nil, &o, &e); code != 0 {
+	if code := RunAdmin(context.Background(), append([]string{"-postgres", dsn}, args...), nil, &o, &e); code != 0 {
 		t.Fatalf("RunAdmin %v: exit %d, stderr %q", args, code, e.String())
 	}
 }
@@ -41,7 +42,7 @@ func TestRunLoadsConfigFileEnvAndFlags(t *testing.T) {
 	dir := t.TempDir()
 	cfgPath := filepath.Join(dir, "server.json")
 	file, _ := json.Marshal(map[string]any{
-		"listen": "127.0.0.1:0", "sqlite": filepath.Join(dir, "ab2.db"),
+		"listen": "127.0.0.1:0", "postgres": pgtest.DSN(t),
 		"token_lifetime_seconds": 7200, "registration": "enrollment",
 	})
 	if err := os.WriteFile(cfgPath, file, 0o600); err != nil {
@@ -79,7 +80,8 @@ func TestRunLoadsConfigFileEnvAndFlags(t *testing.T) {
 
 func TestRunRejectsConfigErrors(t *testing.T) {
 	dir := t.TempDir()
-	db := filepath.Join(dir, "ab2.db")
+	db := filepath.Join(dir, "ab2.db") // only the "both stores" case names a SQLite file; Task 30 removes it
+	dsn := pgtest.DSN(t)
 	bad := filepath.Join(dir, "bad.json")
 	if err := os.WriteFile(bad, []byte(`{"colour": 1}`), 0o600); err != nil {
 		t.Fatal(err)
@@ -92,18 +94,18 @@ func TestRunRejectsConfigErrors(t *testing.T) {
 		args    []string
 		want    []string
 	}{
-		{"unknown key in file", nil, []string{"-config", bad, "-listen", "127.0.0.1:0", "-sqlite", db}, []string{"colour"}},
-		{"unknown -set", nil, []string{"-listen", "127.0.0.1:0", "-sqlite", db, "-set", "colour=1"}, []string{"colour"}},
-		{"unknown env", []string{"AGENTMESH_SERVER_COLOUR=1"}, []string{"-listen", "127.0.0.1:0", "-sqlite", db}, []string{"colour"}},
+		{"unknown key in file", nil, []string{"-config", bad, "-listen", "127.0.0.1:0", "-postgres", dsn}, []string{"colour"}},
+		{"unknown -set", nil, []string{"-listen", "127.0.0.1:0", "-postgres", dsn, "-set", "colour=1"}, []string{"colour"}},
+		{"unknown env", []string{"AGENTMESH_SERVER_COLOUR=1"}, []string{"-listen", "127.0.0.1:0", "-postgres", dsn}, []string{"colour"}},
 		{"both stores", nil, []string{"-listen", "127.0.0.1:0", "-sqlite", db, "-postgres", "postgres://x"}, []string{"exactly one"}},
-		{"missing config", nil, []string{"-config", missing, "-listen", "127.0.0.1:0", "-sqlite", db}, []string{"missing.json"}},
-		{"no listen", nil, []string{"-sqlite", db}, []string{"listen is required"}},
-		{"unix without issuer", nil, []string{"-listen", sock, "-sqlite", db}, []string{"issuer is required when listen is a unix socket", "listen", "issuer"}},
-		{"unknown mode flag", nil, []string{"-listen", "127.0.0.1:0", "-sqlite", db, "-registration", "tofu"}, []string{"registration", "tofu"}},
-		{"unknown mode env", []string{"AGENTMESH_SERVER_REGISTRATION=tofu"}, []string{"-listen", "127.0.0.1:0", "-sqlite", db}, []string{"registration", "tofu"}},
+		{"missing config", nil, []string{"-config", missing, "-listen", "127.0.0.1:0", "-postgres", dsn}, []string{"missing.json"}},
+		{"no listen", nil, []string{"-postgres", dsn}, []string{"listen is required"}},
+		{"unix without issuer", nil, []string{"-listen", sock, "-postgres", dsn}, []string{"issuer is required when listen is a unix socket", "listen", "issuer"}},
+		{"unknown mode flag", nil, []string{"-listen", "127.0.0.1:0", "-postgres", dsn, "-registration", "tofu"}, []string{"registration", "tofu"}},
+		{"unknown mode env", []string{"AGENTMESH_SERVER_REGISTRATION=tofu"}, []string{"-listen", "127.0.0.1:0", "-postgres", dsn}, []string{"registration", "tofu"}},
 		{"unknown mode file", nil, nil, []string{"registration", "tofu"}},
-		{"jwks refresh below bound", nil, []string{"-listen", "127.0.0.1:0", "-sqlite", db, "-set", "jwks_refresh_seconds=5"}, []string{"jwks_refresh_seconds"}},
-		{"embedding key file and env", nil, []string{"-listen", "127.0.0.1:0", "-sqlite", db,
+		{"jwks refresh below bound", nil, []string{"-listen", "127.0.0.1:0", "-postgres", dsn, "-set", "jwks_refresh_seconds=5"}, []string{"jwks_refresh_seconds"}},
+		{"embedding key file and env", nil, []string{"-listen", "127.0.0.1:0", "-postgres", dsn,
 			"-set", "embedding_endpoint=http://x/v1", "-set", "embedding_model=m",
 			"-set", "embedding_api_key_file=/x", "-set", "embedding_api_key_env=Y"}, []string{"embedding_api_key"}},
 	}
@@ -114,7 +116,7 @@ func TestRunRejectsConfigErrors(t *testing.T) {
 			if err := os.WriteFile(p, []byte(`{"registration":"tofu"}`), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			args = []string{"-config", p, "-listen", "127.0.0.1:0", "-sqlite", db}
+			args = []string{"-config", p, "-listen", "127.0.0.1:0", "-postgres", dsn}
 		}
 		code, out, errs := runOnce(tc.environ, args...)
 		if code != 2 {
@@ -190,15 +192,11 @@ func (p *extIDP) issuersJSON() string {
 	return `[{"name":"corp","issuer":"` + p.URL + `","jwks_uri":"` + p.URL + `/jwks","audience":"agentmesh","algorithms":["ES256"]}]`
 }
 
-func identityRow(t *testing.T, file, name string) (store.Identity, bool) {
+func identityRow(t *testing.T, dsn, name string) (store.Identity, bool) {
 	t.Helper()
-	st, err := sqlite.Open(context.Background(), file, sqlite.Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = st.Close() }()
+	st := pgStore(t, dsn)
 	var row store.Identity
-	err = st.Read(context.Background(), func(ctx context.Context, tx store.Tx) error {
+	err := st.Read(context.Background(), func(ctx context.Context, tx store.Tx) error {
 		var err error
 		row, err = tx.Identity(ctx, name)
 		return err
@@ -213,9 +211,9 @@ func TestRunWiresExternalIssuers(t *testing.T) {
 	for _, via := range []string{"flag", "environment"} {
 		t.Run("open/"+via, func(t *testing.T) {
 			idp := newExtIDP(t)
-			db := filepath.Join(t.TempDir(), "ab2.db")
+			db := pgtest.DSN(t)
 			adminOnce(t, db, "create-identity", "pat")
-			args := []string{"-listen", "127.0.0.1:0", "-sqlite", db}
+			args := []string{"-listen", "127.0.0.1:0", "-postgres", db}
 			var environ []string
 			if via == "flag" {
 				args = append(args, "-set", "issuers="+idp.issuersJSON())
@@ -255,8 +253,8 @@ func TestRunWiresExternalIssuers(t *testing.T) {
 
 	t.Run("enrollment", func(t *testing.T) {
 		idp := newExtIDP(t)
-		db := filepath.Join(t.TempDir(), "ab2.db")
-		r := startRun(t, nil, "-listen", "127.0.0.1:0", "-registration", "enrollment", "-sqlite", db, "-set", "issuers="+idp.issuersJSON())
+		db := pgtest.DSN(t)
+		r := startRun(t, nil, "-listen", "127.0.0.1:0", "-registration", "enrollment", "-postgres", db, "-set", "issuers="+idp.issuersJSON())
 		tok := idp.token(t, idp.es, "agentmesh", "sub-2")
 		code, body := httpDo(t, nil, "GET", r.base()+"/v1/channels", tok)
 		if code != 401 || problemCode(t, body) != "unauthenticated" {
@@ -270,10 +268,10 @@ func TestRunWiresExternalIssuers(t *testing.T) {
 	})
 
 	t.Run("jwks_refresh_seconds bound", func(t *testing.T) {
-		db := filepath.Join(t.TempDir(), "ab2.db")
-		r := startRun(t, nil, "-listen", "127.0.0.1:0", "-sqlite", db, "-set", "jwks_refresh_seconds=10")
+		db := pgtest.DSN(t)
+		r := startRun(t, nil, "-listen", "127.0.0.1:0", "-postgres", db, "-set", "jwks_refresh_seconds=10")
 		r.stop()
-		code, _, errs := runOnce(nil, "-listen", "127.0.0.1:0", "-sqlite", db, "-set", "jwks_refresh_seconds=5")
+		code, _, errs := runOnce(nil, "-listen", "127.0.0.1:0", "-postgres", db, "-set", "jwks_refresh_seconds=5")
 		if code != 2 || !strings.Contains(errs, "jwks_refresh_seconds") {
 			t.Fatalf("exit %d, stderr %q", code, errs)
 		}
@@ -289,8 +287,8 @@ func TestRunChannelCreationSwitch(t *testing.T) {
 	}
 
 	t.Run("admins", func(t *testing.T) {
-		db := filepath.Join(t.TempDir(), "ab2.db")
-		r := startRun(t, nil, "-listen", "127.0.0.1:0", "-sqlite", db, "-set", "channel_creation=admins")
+		db := pgtest.DSN(t)
+		r := startRun(t, nil, "-listen", "127.0.0.1:0", "-postgres", db, "-set", "channel_creation=admins")
 		_, tok := registerAndMint(t, r, "pat")
 		wantBusCode(t, create(t, r, tok.Token), bus.CodeForbidden)
 		// The flag is read per request: promoting pat takes effect at once.
@@ -300,7 +298,7 @@ func TestRunChannelCreationSwitch(t *testing.T) {
 		}
 	})
 	t.Run("open", func(t *testing.T) {
-		r := startRun(t, nil, "-listen", "127.0.0.1:0", "-sqlite", filepath.Join(t.TempDir(), "ab2.db"), "-set", "channel_creation=open")
+		r := startRun(t, nil, "-listen", "127.0.0.1:0", "-postgres", pgtest.DSN(t), "-set", "channel_creation=open")
 		_, tok := registerAndMint(t, r, "pat")
 		if err := create(t, r, tok.Token); err != nil {
 			t.Fatalf("open create: %v", err)
@@ -315,10 +313,10 @@ func genBearer(token string) gen.ClientOption {
 // TestRunWarnsOnPlainHTTPJWKS: a plain-http jwks_uri on a non-loopback host
 // starts the server with a warning record on stdout naming the entry and the URL's scheme and host.
 func TestRunWarnsOnPlainHTTPJWKS(t *testing.T) {
-	db := filepath.Join(t.TempDir(), "ab2.db")
+	db := pgtest.DSN(t)
 	uri := "http://idp.example/jwks"
 	issuers := `[{"name":"corp","issuer":"https://idp.example","jwks_uri":"` + uri + `","audience":"a"}]`
-	r := runServer(t, "-listen", "127.0.0.1:0", "-sqlite", db, "-set", "issuers="+issuers)
+	r := runServer(t, "-listen", "127.0.0.1:0", "-postgres", db, "-set", "issuers="+issuers)
 	found := false
 	for _, line := range strings.Split(r.stdout.String(), "\n") {
 		var rec struct{ Level, Msg string }
@@ -339,8 +337,13 @@ func TestServerRefusesReadableSQLite(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("no Unix mode bits")
 	}
+	// Left on SQLite on purpose: the file mode refusal goes with the SQLite
+	// code (Task 30).
 	db := filepath.Join(t.TempDir(), "ab2.db")
-	adminOnce(t, db, "create-identity", "pat")
+	var co, ce testkit.LockedBuffer
+	if code := RunAdmin(context.Background(), []string{"-sqlite", db, "create-identity", "pat"}, nil, &co, &ce); code != 0 {
+		t.Fatalf("RunAdmin: exit %d, stderr %q", code, ce.String())
+	}
 	if err := os.Chmod(db, 0o644); err != nil {
 		t.Fatal(err)
 	}

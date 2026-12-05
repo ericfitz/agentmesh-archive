@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -23,22 +22,20 @@ import (
 	"github.com/ericfitz/agentmesh/internal/core/maintenance"
 	"github.com/ericfitz/agentmesh/internal/core/notify"
 	"github.com/ericfitz/agentmesh/internal/core/signingkeys"
+	"github.com/ericfitz/agentmesh/internal/pgtest"
 	"github.com/ericfitz/agentmesh/internal/slackapi"
 	"github.com/ericfitz/agentmesh/internal/slackapi/slackfake"
 	"github.com/ericfitz/agentmesh/internal/slackbridge"
 	"github.com/ericfitz/agentmesh/internal/store"
-	"github.com/ericfitz/agentmesh/internal/store/sqlite"
+	"github.com/ericfitz/agentmesh/internal/store/postgres"
 	"github.com/ericfitz/agentmesh/internal/trusttest"
 )
 
-func openSQLite(t *testing.T, path string) store.Store {
+// pgStore opens a Store on the Postgres schema dsn names; the Store closes
+// with the test.
+func pgStore(t *testing.T, dsn string) store.Store {
 	t.Helper()
-	s, err := sqlite.Open(context.Background(), path, sqlite.Options{})
-	if err != nil {
-		t.Fatalf("sqlite.Open: %v", err)
-	}
-	t.Cleanup(func() { _ = s.Close() })
-	return s
+	return pgtest.OpenDSN(t, dsn, postgres.Options{})
 }
 
 // startServe runs Serve on 127.0.0.1:0 and returns once it is listening. stop
@@ -111,7 +108,7 @@ func channelNames(t *testing.T, s store.Store) []string {
 }
 
 func TestServeStartsGeneralAndMaintenance(t *testing.T) {
-	s := openSQLite(t, filepath.Join(t.TempDir(), "ab2.db"))
+	s := pgStore(t, pgtest.DSN(t))
 	err := s.Tx(context.Background(), func(ctx context.Context, tx store.Tx) error {
 		return tx.PutReceipt(ctx, store.Receipt{Identity: "pat", Key: "k", Fingerprint: "f", Result: []byte("{}"), ExpiresAt: 1})
 	})
@@ -169,20 +166,6 @@ func TestServeStartsGeneralAndMaintenance(t *testing.T) {
 	}
 }
 
-type lease struct {
-	owner     string
-	expiresAt int64
-}
-
-func readLease(t *testing.T, db *sql.DB) lease {
-	t.Helper()
-	var l lease
-	if err := db.QueryRow("SELECT owner, expires_at FROM leases WHERE name = 'maintenance'").Scan(&l.owner, &l.expiresAt); err != nil {
-		t.Fatal(err)
-	}
-	return l
-}
-
 func schemaVersion(t *testing.T, db *sql.DB) int64 {
 	t.Helper()
 	var v int64
@@ -190,6 +173,58 @@ func schemaVersion(t *testing.T, db *sql.DB) int64 {
 		t.Fatal(err)
 	}
 	return v
+}
+
+// lockFree reports whether the named Store lock is free: the probe Store (its
+// own connection, so no re-entry) takes it and gives it back. It is how a
+// test sees that a graceful stop released the lock while the stopped server's
+// own Store is still open.
+func lockFree(t *testing.T, probe store.Store, name string) bool {
+	t.Helper()
+	ctx := context.Background()
+	now := time.Now().UnixMilli()
+	held, err := probe.TryLock(ctx, name, "probe", now, now+60_000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if held {
+		if err := probe.Unlock(ctx, name, "probe"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return held
+}
+
+// crashHolder takes the named lock through its own Store, as another replica,
+// and kills that Store's backend, so the lock is left by a holder that never
+// released it (a crash). It returns once Postgres has dropped the lock.
+func crashHolder(t *testing.T, dsn, name string) {
+	t.Helper()
+	ctx := context.Background()
+	dead := pgStore(t, dsn)
+	now := time.Now().UnixMilli()
+	if held, err := dead.TryLock(ctx, name, "crashed-replica", now, now+60_000); err != nil || !held {
+		t.Fatalf("the crashing replica did not take the lock: %v, %v", held, err)
+	}
+	db := rawDB(t, dsn)
+	const holder = "FROM pg_locks l WHERE l.locktype = 'advisory' AND l.classid = hashtext(current_schema())::oid AND l.objid = hashtext($1)::oid AND l.pid <> pg_backend_pid()"
+	if _, err := db.ExecContext(ctx, "SELECT pg_terminate_backend(l.pid) "+holder, name); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var c int
+		if err := db.QueryRowContext(ctx, "SELECT count(*) "+holder, name).Scan(&c); err != nil {
+			t.Fatal(err)
+		}
+		if c == 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the advisory lock is still held after pg_terminate_backend")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 type fakeClock struct {
@@ -212,11 +247,11 @@ func (f *fakeClock) Advance(d time.Duration) {
 // Definition of Done D: a second run over the same database writes nothing
 // new (one general, the same schema version).
 func TestServeSecondRun(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "ab2.db")
+	dsn := pgtest.DSN(t)
 	clock := &fakeClock{t: time.UnixMilli(1_700_000_000_000)}
 	var version int64
 	for i := 0; i < 2; i++ {
-		s := openSQLite(t, path)
+		s := pgStore(t, dsn)
 		_, stop := startServe(t, Config{Store: s, Cfg: oneSecond(), Now: clock.Now})
 		if err := stop(); err != nil {
 			t.Fatalf("run %d: %v", i+1, err)
@@ -224,12 +259,7 @@ func TestServeSecondRun(t *testing.T) {
 		if got := channelNames(t, s); len(got) != 1 || got[0] != "general" {
 			t.Fatalf("run %d: channels %v, want [general]", i+1, got)
 		}
-		db, err := sql.Open("sqlite", path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		v := schemaVersion(t, db)
-		_ = db.Close()
+		v := schemaVersion(t, rawDB(t, dsn))
 		if i == 0 {
 			version = v
 		} else if v != version {
@@ -238,60 +268,35 @@ func TestServeSecondRun(t *testing.T) {
 	}
 }
 
-// Definition of Done D: a start after a crash. Two clocks: the maintenance
-// goroutine ticks on wall time while the lease row is judged on the injected
-// Now. The database is fresh so that the lease is the migration's seed row, not
-// a previous short run's: nothing but A may have taken it.
+// Definition of Done D: a start after a crash. A replica took the maintenance
+// lock and died without releasing it (its backend is killed, the way a crash
+// drops the connection); the next server takes the lock on its first tick and
+// the schema is as it was. The database is fresh, so nothing but the dead
+// replica ever held the lock.
 func TestServeCrashLeftovers(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "ab2.db")
-	clock := &fakeClock{t: time.UnixMilli(1_700_000_000_000)}
-
-	// A takes the lease, then is canceled. A graceful stop now releases the
-	// lease (TestServeReleasesLockOnShutdown), so this no longer leaves a
-	// crashed holder's row; the expiry takeover itself is
-	// maintenance.TestTickLockHeldAcrossTicks.
-	sA := openSQLite(t, path)
-	db, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	if seed := readLease(t, db); seed.owner != "" {
-		t.Fatalf("the lease is owned by %q before any server started; the premise of this test is gone", seed.owner)
-	}
+	dsn := pgtest.DSN(t)
+	db := rawDB(t, dsn)
+	pgStore(t, dsn) // migrates, so the schema version can be read
 	version := schemaVersion(t, db)
-	_, stopA := startServe(t, Config{Store: sA, Cfg: oneSecond(), Now: clock.Now})
-	var a lease
-	deadline := time.Now().Add(2500 * time.Millisecond)
-	for a = readLease(t, db); a.owner == ""; a = readLease(t, db) {
-		if time.Now().After(deadline) {
-			t.Fatal("server A never took the lease")
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
-	if err := stopA(); err != nil {
-		t.Fatal(err)
-	}
+	crashHolder(t, dsn, "maintenance")
 
-	// B starts after the fake clock passes twice the interval.
-	sB := openSQLite(t, path)
-	_, stopB := startServe(t, Config{Store: sB, Cfg: oneSecond(), Now: clock.Now})
-	clock.Advance(3 * time.Second) // past 2 * interval
-	deadline = time.Now().Add(2500 * time.Millisecond)
-	var b lease
-	for b = readLease(t, db); b.owner == a.owner; b = readLease(t, db) {
-		if time.Now().After(deadline) {
-			t.Fatalf("server B never took over the lease from %q", a.owner)
+	ran := make(chan struct{})
+	var once sync.Once
+	onTick := func(didRun bool, _ []maintenance.JobResult) {
+		if didRun {
+			once.Do(func() { close(ran) })
 		}
-		time.Sleep(25 * time.Millisecond)
 	}
-	if b.owner == "" || b.expiresAt <= a.expiresAt {
-		t.Fatalf("lease after take-over %+v, was %+v", b, a)
+	_, stop := startServe(t, Config{Store: pgStore(t, dsn), Cfg: oneSecond(), OnTick: onTick})
+	select {
+	case <-ran:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the server never took the lock the crashed replica left")
 	}
 	if got := schemaVersion(t, db); got != version {
 		t.Fatalf("schema version %d after the crash, was %d", got, version)
 	}
-	if err := stopB(); err != nil {
+	if err := stop(); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -330,7 +335,7 @@ func TestServeRequiresStore(t *testing.T) {
 // Serve never defaults the registration mode: "" and an unknown value are
 // refused before anything is opened.
 func TestServeRefusesMissingOrUnknownRegistration(t *testing.T) {
-	s := openSQLite(t, filepath.Join(t.TempDir(), "ab2.db"))
+	s := pgStore(t, pgtest.DSN(t))
 	for _, mode := range []identities.Mode{"", "tofu", "OPEN"} {
 		err := Serve(context.Background(), Config{Listen: "127.0.0.1:0", Store: s, Registration: mode})
 		if err == nil || !strings.Contains(err.Error(), "registration") {
@@ -344,7 +349,7 @@ func TestServeRefusesMissingOrUnknownRegistration(t *testing.T) {
 
 // Config.Listener is served as given, and Listen is not consulted.
 func TestServeUsesGivenListener(t *testing.T) {
-	s := openSQLite(t, filepath.Join(t.TempDir(), "ab2.db"))
+	s := pgStore(t, pgtest.DSN(t))
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -374,7 +379,7 @@ func TestServeUsesGivenListener(t *testing.T) {
 // A Serve that fails before serving still closes a given Listener, as the
 // Config field documents.
 func TestServeClosesGivenListenerOnEarlyError(t *testing.T) {
-	s := openSQLite(t, filepath.Join(t.TempDir(), "ab2.db"))
+	s := pgStore(t, pgtest.DSN(t))
 	for _, c := range []Config{
 		{Registration: identities.ModeOpen}, // no Store
 		{Store: s, Registration: "tofu"},    // unknown mode
@@ -400,13 +405,8 @@ func TestServeClosesGivenListenerOnEarlyError(t *testing.T) {
 // on its first tick, with no clock advance (Milestone 7 Task 5: Release after
 // the maintenance goroutine returns).
 func TestServeReleasesLockOnShutdown(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "ab2.db")
+	dsn := pgtest.DSN(t)
 	clock := &fakeClock{t: time.UnixMilli(1_700_000_000_000)}
-	db, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
 	firstRan := func() (func(bool, []maintenance.JobResult), <-chan struct{}) {
 		ch := make(chan struct{})
 		var once sync.Once
@@ -426,17 +426,22 @@ func TestServeReleasesLockOnShutdown(t *testing.T) {
 	}
 
 	onA, ranA := firstRan()
-	_, stopA := startServe(t, Config{Store: openSQLite(t, path), Cfg: oneSecond(), Now: clock.Now, OnTick: onA})
+	probe := pgStore(t, dsn)
+	sA := pgStore(t, dsn) // stays open: the lock is released by the stop, not by closing the Store
+	_, stopA := startServe(t, Config{Store: sA, Cfg: oneSecond(), Now: clock.Now, OnTick: onA})
 	wait("A", ranA)
+	if lockFree(t, probe, "maintenance") {
+		t.Fatal("the maintenance lock is free while server A runs")
+	}
 	if err := stopA(); err != nil {
 		t.Fatal(err)
 	}
-	if l := readLease(t, db); l.owner == "" || l.expiresAt != 0 {
-		t.Fatalf("lease after a graceful stop %+v, want released (expires_at 0)", l)
+	if !lockFree(t, probe, "maintenance") {
+		t.Fatal("the maintenance lock is still held after a graceful stop")
 	}
 
 	onB, ranB := firstRan()
-	_, stopB := startServe(t, Config{Store: openSQLite(t, path), Cfg: oneSecond(), Now: clock.Now, OnTick: onB})
+	_, stopB := startServe(t, Config{Store: pgStore(t, dsn), Cfg: oneSecond(), Now: clock.Now, OnTick: onB})
 	wait("B", ranB)
 	if err := stopB(); err != nil {
 		t.Fatal(err)
@@ -457,7 +462,7 @@ func TestServeSlackBridge(t *testing.T) {
 			t.Fatal(err)
 		}
 		err = Serve(context.Background(), Config{
-			Store: openSQLite(t, filepath.Join(t.TempDir(), "s.db")), Listener: ln, Registration: identities.ModeOpen,
+			Store: pgStore(t, pgtest.DSN(t)), Listener: ln, Registration: identities.ModeOpen,
 			Slack: f, SlackCfg: scfg,
 		})
 		if err == nil || !strings.Contains(err.Error(), "slack_bot_token_file") || !strings.Contains(err.Error(), "invalid_auth") {
@@ -466,29 +471,12 @@ func TestServeSlackBridge(t *testing.T) {
 	})
 
 	t.Run("a graceful stop releases the runner lock", func(t *testing.T) {
-		path := filepath.Join(t.TempDir(), "s.db")
-		db, err := sql.Open("sqlite", path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = db.Close() })
-		read := func() (owner string, expiresAt int64, found bool) {
-			err := db.QueryRow("SELECT owner, expires_at FROM leases WHERE name = ?", slackbridge.LockName).Scan(&owner, &expiresAt)
-			if errors.Is(err, sql.ErrNoRows) {
-				return "", 0, false
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			return owner, expiresAt, true
-		}
+		dsn := pgtest.DSN(t)
+		probe := pgStore(t, dsn)
 		f := slackfake.New(slackapi.Self{UserID: "UBOT"})
-		_, stop := startServe(t, Config{Store: openSQLite(t, path), Slack: f, SlackCfg: scfg})
+		_, stop := startServe(t, Config{Store: pgStore(t, dsn), Slack: f, SlackCfg: scfg})
 		deadline := time.Now().Add(10 * time.Second)
-		for {
-			if _, exp, ok := read(); ok && exp > 0 {
-				break // the runner holds the lock
-			}
+		for lockFree(t, probe, slackbridge.LockName) {
 			if time.Now().After(deadline) {
 				t.Fatal("the Slack runner never took its lock")
 			}
@@ -497,8 +485,8 @@ func TestServeSlackBridge(t *testing.T) {
 		if err := stop(); err != nil {
 			t.Fatalf("Serve: %v", err)
 		}
-		if owner, exp, ok := read(); !ok || owner == "" || exp != 0 {
-			t.Fatalf("runner lock after a graceful stop = %q, %d, %v; want released (expires_at 0)", owner, exp, ok)
+		if !lockFree(t, probe, slackbridge.LockName) {
+			t.Fatal("the runner lock is still held after a graceful stop")
 		}
 	})
 
@@ -506,7 +494,7 @@ func TestServeSlackBridge(t *testing.T) {
 		f := slackfake.New(slackapi.Self{UserID: "UBOT"})
 		f.FailNext("AuthTest", errors.New("network down"))
 		_, stop := startServe(t, Config{
-			Store: openSQLite(t, filepath.Join(t.TempDir(), "s.db")), Slack: f, SlackCfg: scfg,
+			Store: pgStore(t, pgtest.DSN(t)), Slack: f, SlackCfg: scfg,
 		})
 		deadline := time.Now().Add(10 * time.Second)
 		for f.Calls("AuthTest") < 2 {
@@ -527,9 +515,9 @@ func TestServeSlackBridge(t *testing.T) {
 func TestServeSigningKeysAdminAPI(t *testing.T) {
 	get := func(t *testing.T, c Config) (int, string) {
 		t.Helper()
-		db := filepath.Join(t.TempDir(), "ab2.db")
-		seedIdentities(t, db, "root")
-		st := openSQLite(t, db)
+		dsn := pgtest.DSN(t)
+		seedIdentities(t, dsn, "root")
+		st := pgStore(t, dsn)
 		if err := st.Tx(context.Background(), func(ctx context.Context, tx store.Tx) error { return tx.SetAdmin(ctx, "root", true) }); err != nil {
 			t.Fatal(err)
 		}
@@ -568,7 +556,7 @@ func TestServeSigningKeysAdminAPI(t *testing.T) {
 func TestServeExpiredLeafRemovalJob(t *testing.T) {
 	jobs := func(t *testing.T, withManager bool) []string {
 		t.Helper()
-		st := openSQLite(t, filepath.Join(t.TempDir(), "ab2.db"))
+		st := pgStore(t, pgtest.DSN(t))
 		c := Config{Store: st, Cfg: oneSecond()}
 		if withManager {
 			cr, err := core.New(st, core.Defaults(), core.Options{Now: time.Now})
@@ -614,7 +602,7 @@ func TestServeExpiredLeafRemovalJob(t *testing.T) {
 // trust number the way another process does (no hint).
 func serveWithManager(t *testing.T) (*signingkeys.Manager, *notify.Memory, func()) {
 	t.Helper()
-	st := openSQLite(t, filepath.Join(t.TempDir(), "ab2.db"))
+	st := pgStore(t, pgtest.DSN(t))
 	cr, err := core.New(st, core.Defaults(), core.Options{Now: time.Now})
 	if err != nil {
 		t.Fatal(err)

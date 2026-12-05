@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
@@ -31,6 +30,7 @@ import (
 	"github.com/ericfitz/agentmesh/internal/bus/remote"
 	"github.com/ericfitz/agentmesh/internal/core/notify/pgnotify"
 	"github.com/ericfitz/agentmesh/internal/gen"
+	"github.com/ericfitz/agentmesh/internal/pgtest"
 	"github.com/ericfitz/agentmesh/internal/server"
 	"github.com/ericfitz/agentmesh/internal/server/config"
 )
@@ -127,45 +127,45 @@ func startRun(t *testing.T, environ []string, args ...string) *running {
 	return launch(t, environ, withTrust(t, environ, args)...).waitReady()
 }
 
-// withTrust appends the trust settings of a fixture installed in the SQLite
-// file the arguments, the -config file or the environment name (the same fixture
-// for every start over one file). Arguments that name no SQLite file, or that
-// already set the root, are returned as they are.
+// withTrust appends the trust settings of a fixture installed in the Postgres
+// schema the arguments, the -config file or the environment name (the same
+// fixture for every start over one schema). Arguments that name no Postgres
+// store, or that already set the root, are returned as they are.
 func withTrust(t *testing.T, environ, args []string) []string {
 	t.Helper()
-	db, cfg := "", ""
+	dsn, cfg := "", ""
 	for i, a := range args {
 		if strings.Contains(a, "root_certificate_file=") {
 			return args
 		}
 		if i+1 < len(args) {
 			switch a {
-			case "-sqlite":
-				db = args[i+1]
+			case "-postgres":
+				dsn = args[i+1]
 			case "-config":
 				cfg = args[i+1]
 			}
 		}
 	}
-	if db == "" && cfg != "" {
+	if dsn == "" && cfg != "" {
 		var file struct {
-			SQLite string `json:"sqlite"`
+			Postgres string `json:"postgres"`
 		}
 		if b, err := os.ReadFile(cfg); err == nil && json.Unmarshal(b, &file) == nil {
-			db = file.SQLite
+			dsn = file.Postgres
 		}
 	}
-	if db == "" {
+	if dsn == "" {
 		for _, e := range environ {
-			if v, ok := strings.CutPrefix(e, "AGENTMESH_SERVER_SQLITE="); ok {
-				db = v
+			if v, ok := strings.CutPrefix(e, "AGENTMESH_SERVER_POSTGRES="); ok {
+				dsn = v
 			}
 		}
 	}
-	if db == "" {
-		t.Fatalf("withTrust: no SQLite file in the arguments, the -config file or the environment: %v", args)
+	if dsn == "" {
+		t.Fatalf("withTrust: no Postgres DSN in the arguments, the -config file or the environment: %v", args)
 	}
-	return append(append([]string(nil), args...), trusttest.SQLiteSets(t, db)...)
+	return append(append([]string(nil), args...), trusttest.StoreSets(t, dsn)...)
 }
 
 // runServer starts Run with a nil environment.
@@ -269,7 +269,10 @@ func wantBusCode(t *testing.T, err error, want bus.Code) {
 }
 
 func TestRunFlags(t *testing.T) {
+	// "both stores" keeps -sqlite: it tests the exactly-one rule, which goes
+	// with the SQLite code (Task 30).
 	tmp := filepath.Join(t.TempDir(), "ab2.db")
+	dsn := pgtest.DSN(t)
 	cases := []struct {
 		name string
 		args []string
@@ -278,9 +281,9 @@ func TestRunFlags(t *testing.T) {
 		{"none", nil, []string{"exactly one of sqlite or postgres is required"}},
 		{"both stores", []string{"-listen", "127.0.0.1:0", "-sqlite", tmp, "-postgres", "postgres://x"}, []string{"exactly one of sqlite or postgres is required"}},
 		{"no store", []string{"-listen", "127.0.0.1:0"}, []string{"exactly one of sqlite or postgres is required"}},
-		{"no listen", []string{"-sqlite", tmp}, []string{"listen is required, for example 127.0.0.1:0 (set listen)"}},
+		{"no listen", []string{"-postgres", dsn}, []string{"listen is required, for example 127.0.0.1:0 (set listen)"}},
 		{"unknown flag", []string{"-frob"}, []string{"flag provided but not defined: -frob"}},
-		{"stray argument", []string{"-listen", "127.0.0.1:0", "-sqlite", tmp, "extra"}, []string{`unexpected argument "extra"`}},
+		{"stray argument", []string{"-listen", "127.0.0.1:0", "-postgres", dsn, "extra"}, []string{`unexpected argument "extra"`}},
 	}
 	for _, tc := range cases {
 		code, _, errs := runOnce(nil, tc.args...)
@@ -309,8 +312,8 @@ func TestRunFlags(t *testing.T) {
 		}
 	}
 
-	r := runServer(t, "-listen", "127.0.0.1:0", "-sqlite", tmp)
-	if r.addr == "" || r.engine != "sqlite" || r.mode != "open" {
+	r := runServer(t, "-listen", "127.0.0.1:0", "-postgres", dsn)
+	if r.addr == "" || r.engine != "postgres" || r.mode != "open" {
 		t.Fatalf("stdout %q", r.stdout.String())
 	}
 	if got := r.stop(); got != 0 {
@@ -324,7 +327,7 @@ func TestRunConfiguresLogging(t *testing.T) {
 	var got Config
 	var out, errb bytes.Buffer
 	serve := func(_ context.Context, c Config) error { got = c; return nil }
-	args := withTrust(t, nil, []string{"-listen", "127.0.0.1:0", "-sqlite", filepath.Join(t.TempDir(), "ab2.db")})
+	args := withTrust(t, nil, []string{"-listen", "127.0.0.1:0", "-postgres", pgtest.DSN(t)})
 	if code := run(context.Background(), args, nil, &out, &errb, serve); code != 0 {
 		t.Fatalf("exit %d, stderr %q", code, errb.String())
 	}
@@ -341,8 +344,8 @@ func TestRunConfiguresLogging(t *testing.T) {
 	if got.Registration != "open" || got.Issuer == nil || got.Listener == nil {
 		t.Fatalf("Config %+v: want registration open, an issuer and the bound listener", got)
 	}
-	if got.Notifier != nil {
-		t.Fatalf("Notifier %T on sqlite, want nil (Serve's in-process Memory)", got.Notifier)
+	if _, ok := got.Notifier.(*pgnotify.Listener); !ok {
+		t.Fatalf("Notifier %T on postgres, want *pgnotify.Listener", got.Notifier)
 	}
 }
 
@@ -371,13 +374,12 @@ func TestStoreNotifier(t *testing.T) {
 }
 
 func TestRunRejectsUnopenableStore(t *testing.T) {
-	dir := t.TempDir() // a directory is not a database file
 	// The trust settings come first: the start checks them before it opens the Store.
-	code, _, errs := runOnce(nil, append([]string{"-listen", "127.0.0.1:0", "-sqlite", dir}, trusttest.New(t, time.Time{}).Sets()...)...)
+	code, _, errs := runOnce(nil, append([]string{"-listen", "127.0.0.1:0", "-postgres", unreachableDSN}, trusttest.New(t, time.Time{}).Sets()...)...)
 	if code != 1 {
 		t.Fatalf("exit %d, want 1 (stderr %q)", code, errs)
 	}
-	if !strings.Contains(errs, "opening the sqlite store") {
+	if !strings.Contains(errs, "opening the postgres store") {
 		t.Fatalf("stderr %q", errs)
 	}
 }
@@ -389,7 +391,7 @@ func TestRunRejectsUnopenableStore(t *testing.T) {
 // an optional bearer, but a presented invalid bearer on it is a 401 and no
 // bearer is a 200.
 func TestRunRefusesEveryProtectedOperation(t *testing.T) {
-	r := runServer(t, "-listen", "127.0.0.1:0", "-sqlite", filepath.Join(t.TempDir(), "ab2.db"))
+	r := runServer(t, append([]string{"-listen", "127.0.0.1:0"}, storeArgs(t)...)...)
 	doc := server.Spec()
 	subst := strings.NewReplacer("{channel}", "dev", "{session}", "s", "{id}", "1", "{patterns}", "deploy", "{identity}", "pat", "{scope}", "job1")
 	wantOpen := map[string]int{
@@ -501,10 +503,9 @@ func jwksKIDs(t *testing.T, base string) []string {
 // setting stays unknown.
 func TestStartReplicasIssueTheirOwnLeaves(t *testing.T) {
 	issuer := []string{"-set", "issuer=http://agentmesh.local"}
-	args := append([]string{"-listen", "127.0.0.1:0", "-sqlite", filepath.Join(t.TempDir(), "ab2.db")}, issuer...)
+	args := append([]string{"-listen", "127.0.0.1:0", "-postgres", pgtest.DSN(t)}, issuer...)
 
-	path2 := filepath.Join(t.TempDir(), "ab2.db")
-	args2 := withTrust(t, nil, append([]string{"-listen", "127.0.0.1:0", "-sqlite", path2}, issuer...))
+	args2 := withTrust(t, nil, append([]string{"-listen", "127.0.0.1:0", "-postgres", pgtest.DSN(t)}, issuer...))
 	a := launch(t, nil, args2...)
 	b := launch(t, nil, args2...)
 	a.waitReady()
@@ -526,16 +527,11 @@ func TestStartReplicasIssueTheirOwnLeaves(t *testing.T) {
 	}
 }
 
-// leafRows counts the leaf rows of the SQLite file at path.
-func leafRows(t *testing.T, path string) int {
+// leafRows counts the leaf rows of the Postgres schema dsn names.
+func leafRows(t *testing.T, dsn string) int {
 	t.Helper()
-	db, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = db.Close() }()
 	var n int
-	if err := db.QueryRow("SELECT count(*) FROM trust_material WHERE kind = 'leaf'").Scan(&n); err != nil {
+	if err := rawDB(t, dsn).QueryRow("SELECT count(*) FROM trust_material WHERE kind = 'leaf'").Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	return n
@@ -545,8 +541,8 @@ func leafRows(t *testing.T, path string) int {
 // next start issues another leaf and serves. The failure is the embedding key,
 // which Run reads after the leaf is issued.
 func TestStartFailedAfterLeafLeavesUnusedRow(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "ab2.db")
-	args := withTrust(t, nil, []string{"-listen", "127.0.0.1:0", "-sqlite", path})
+	dsn := pgtest.DSN(t)
+	args := withTrust(t, nil, []string{"-listen", "127.0.0.1:0", "-postgres", dsn})
 	missing := filepath.Join(t.TempDir(), "no-such-key")
 	code, out, errs := runOnce(nil, append(args, "-set", "embedding_endpoint=http://127.0.0.1:1/v1/embeddings",
 		"-set", "embedding_model=m", "-set", "embedding_api_key_file="+missing)...)
@@ -556,19 +552,19 @@ func TestStartFailedAfterLeafLeavesUnusedRow(t *testing.T) {
 	if strings.Contains(out, "listening") {
 		t.Fatalf("a failed start printed the listening line: %q", out)
 	}
-	if n := leafRows(t, path); n != 1 {
+	if n := leafRows(t, dsn); n != 1 {
 		t.Fatalf("leaf rows after the failed start = %d, want 1 (the unused leaf)", n)
 	}
 	r := runServer(t, args...)
 	defer r.stop()
-	if n := leafRows(t, path); n != 2 {
+	if n := leafRows(t, dsn); n != 2 {
 		t.Fatalf("leaf rows after the next start = %d, want 2", n)
 	}
 }
 
 func TestRegistrationDefaultsByListener(t *testing.T) {
 	// A non-loopback listener defaults to enrollment and warns about the issuer.
-	r := runServer(t, "-listen", "0.0.0.0:0", "-sqlite", filepath.Join(t.TempDir(), "ab2.db"))
+	r := runServer(t, "-listen", "0.0.0.0:0", "-postgres", pgtest.DSN(t))
 	_, port, _ := net.SplitHostPort(r.addr)
 	if r.mode != "enrollment" {
 		t.Fatalf("mode %q, want enrollment", r.mode)
@@ -581,7 +577,7 @@ func TestRegistrationDefaultsByListener(t *testing.T) {
 	wantBusCode(t, err, bus.CodeForbidden)
 
 	// Loopback defaults to open, no warning, and a tokenless register works.
-	o := runServer(t, "-listen", "127.0.0.1:0", "-sqlite", filepath.Join(t.TempDir(), "ab2.db"))
+	o := runServer(t, "-listen", "127.0.0.1:0", "-postgres", pgtest.DSN(t))
 	if o.mode != "open" || strings.Contains(o.stdout.String(), "issuer is unset") {
 		t.Fatalf("loopback: mode %q, stdout %q", o.mode, o.stdout.String())
 	}
@@ -591,24 +587,24 @@ func TestRegistrationDefaultsByListener(t *testing.T) {
 	}
 
 	// An explicit mode wins over the listener, both ways.
-	c := runServer(t, "-listen", "127.0.0.1:0", "-registration", "enrollment", "-sqlite", filepath.Join(t.TempDir(), "ab2.db"))
+	c := runServer(t, "-listen", "127.0.0.1:0", "-registration", "enrollment", "-postgres", pgtest.DSN(t))
 	if c.mode != "enrollment" {
 		t.Fatalf("mode %q, want enrollment", c.mode)
 	}
 	_, err = remote.Register(context.Background(), genClient(t, c.base(), nil), "pat", k.Public(), "")
 	wantBusCode(t, err, bus.CodeForbidden)
-	w := runServer(t, "-listen", "0.0.0.0:0", "-registration", "open", "-sqlite", filepath.Join(t.TempDir(), "ab2.db"))
+	w := runServer(t, "-listen", "0.0.0.0:0", "-registration", "open", "-postgres", pgtest.DSN(t))
 	if w.mode != "open" || !strings.Contains(w.stdout.String(), "registration open") {
 		t.Fatalf("-registration open on a non-loopback listener: mode %q, stdout %q", w.mode, w.stdout.String())
 	}
 
 	// The closed mode is gone: it is an unknown value like any other.
-	code, _, errs := runOnce(nil, "-listen", "127.0.0.1:0", "-registration", "closed", "-sqlite", filepath.Join(t.TempDir(), "ab2.db"))
+	code, _, errs := runOnce(nil, "-listen", "127.0.0.1:0", "-registration", "closed", "-postgres", pgtest.DSN(t))
 	if code != 2 || !strings.Contains(errs, "registration") {
 		t.Fatalf("closed: exit %d, stderr %q", code, errs)
 	}
 
-	code, _, errs = runOnce(nil, "-listen", "127.0.0.1:0", "-registration", "tofu", "-sqlite", filepath.Join(t.TempDir(), "ab2.db"))
+	code, _, errs = runOnce(nil, "-listen", "127.0.0.1:0", "-registration", "tofu", "-postgres", pgtest.DSN(t))
 	if code != 2 || !strings.Contains(errs, "registration") {
 		t.Fatalf("tofu: exit %d, stderr %q", code, errs)
 	}
@@ -619,7 +615,7 @@ func TestRunOverUnixSocket(t *testing.T) {
 	if len(sock) > 100 {
 		t.Skipf("socket path %q is too long for sun_path", sock)
 	}
-	r := runServer(t, "-listen", "unix:"+sock, "-sqlite", filepath.Join(t.TempDir(), "ab2.db"), "-set", "issuer=http://agentmesh.local")
+	r := runServer(t, "-listen", "unix:"+sock, "-postgres", pgtest.DSN(t), "-set", "issuer=http://agentmesh.local")
 	if r.addr != sock || r.mode != "open" || r.issuer != "http://agentmesh.local" {
 		t.Fatalf("listening line: addr %q mode %q issuer %q", r.addr, r.mode, r.issuer)
 	}
@@ -686,7 +682,7 @@ func TestRunSlackTokenFiles(t *testing.T) {
 	badBot := write("badbot", "xapp-SECRETWRONGBOT")
 	missing := filepath.Join(dir, "absent")
 	base := func() []string {
-		return withTrust(t, nil, []string{"-listen", "127.0.0.1:0", "-sqlite", filepath.Join(t.TempDir(), "ab2.db")})
+		return withTrust(t, nil, []string{"-listen", "127.0.0.1:0", "-postgres", pgtest.DSN(t)})
 	}
 	set := func(kv ...string) []string {
 		a := base()
@@ -759,7 +755,7 @@ func TestRunSlackTokenFiles(t *testing.T) {
 // variable, fails the start with exit 2 naming the setting (issue #5).
 func TestInspectionKeyStartFailures(t *testing.T) {
 	base := func() []string {
-		return withTrust(t, nil, []string{"-listen", "127.0.0.1:0", "-sqlite", filepath.Join(t.TempDir(), "ab2.db"),
+		return withTrust(t, nil, []string{"-listen", "127.0.0.1:0", "-postgres", pgtest.DSN(t),
 			"-set", "inspection_endpoint=http://127.0.0.1:1/inspect"})
 	}
 	missing := filepath.Join(t.TempDir(), "no-such-key")
@@ -776,13 +772,13 @@ func TestInspectionKeyStartFailures(t *testing.T) {
 		t.Fatalf("empty key variable: exit %d, stderr %q", code, errs)
 	}
 	// A key setting without the endpoint is refused at start with its marker.
-	code, _, errs = runOnce(nil, "-listen", "127.0.0.1:0", "-sqlite", filepath.Join(t.TempDir(), "ab2.db"),
+	code, _, errs = runOnce(nil, "-listen", "127.0.0.1:0", "-postgres", pgtest.DSN(t),
 		"-set", "inspection_api_key_env=X")
 	if code != 2 || !strings.Contains(errs, "inspection_api_key_file and inspection_api_key_env need inspection_endpoint") {
 		t.Fatalf("key without endpoint: exit %d, stderr %q", code, errs)
 	}
 	// An endpoint that is plain http off loopback is refused.
-	code, _, errs = runOnce(nil, "-listen", "127.0.0.1:0", "-sqlite", filepath.Join(t.TempDir(), "ab2.db"),
+	code, _, errs = runOnce(nil, "-listen", "127.0.0.1:0", "-postgres", pgtest.DSN(t),
 		"-set", "inspection_endpoint=http://inspector.example/x")
 	if code != 2 || !strings.Contains(errs, "inspection_endpoint must be https") {
 		t.Fatalf("plain http endpoint: exit %d, stderr %q", code, errs)
@@ -832,7 +828,7 @@ func TestRunWithInjectsServe(t *testing.T) {
 	var slackNil bool
 	var mode string
 	var out, errb bytes.Buffer
-	code := RunWith(context.Background(), withTrust(t, nil, []string{"-listen", "127.0.0.1:0", "-sqlite", filepath.Join(t.TempDir(), "s.sqlite")}), nil, &out, &errb,
+	code := RunWith(context.Background(), withTrust(t, nil, []string{"-listen", "127.0.0.1:0", "-postgres", pgtest.DSN(t)}), nil, &out, &errb,
 		func(_ context.Context, c Config) error {
 			calls++
 			slackNil = c.Slack == nil

@@ -17,27 +17,28 @@ import (
 	"github.com/ericfitz/agentmesh/internal/core/identities"
 	"github.com/ericfitz/agentmesh/internal/core/scopes"
 	"github.com/ericfitz/agentmesh/internal/core/signingkeys"
+	"github.com/ericfitz/agentmesh/internal/pgtest"
 	"github.com/ericfitz/agentmesh/internal/pki"
 	"github.com/ericfitz/agentmesh/internal/store"
-	"github.com/ericfitz/agentmesh/internal/store/sqlite"
+	"github.com/ericfitz/agentmesh/internal/store/postgres"
 )
 
-// adminEnv is one SQLite file per test plus a way to run RunAdmin against it.
+// adminEnv is one Postgres schema per test plus a way to run RunAdmin against it.
 type adminEnv struct {
-	t    *testing.T
-	file string
+	t   *testing.T
+	dsn string
 }
 
 func newAdminEnv(t *testing.T) *adminEnv {
 	t.Helper()
-	return &adminEnv{t: t, file: filepath.Join(t.TempDir(), "bus.db")}
+	return &adminEnv{t: t, dsn: pgtest.DSN(t)}
 }
 
-// run executes RunAdmin with -sqlite <file> and the given arguments, with a
+// run executes RunAdmin with -postgres <dsn> and the given arguments, with a
 // nil environment.
 func (e *adminEnv) run(args ...string) (code int, out, errOut string) {
 	e.t.Helper()
-	return e.runEnv(nil, append([]string{"-sqlite", e.file}, args...)...)
+	return e.runEnv(nil, append([]string{"-postgres", e.dsn}, args...)...)
 }
 
 func (e *adminEnv) runEnv(environ []string, args ...string) (code int, out, errOut string) {
@@ -47,14 +48,10 @@ func (e *adminEnv) runEnv(environ []string, args ...string) (code int, out, errO
 	return code, o.String(), er.String()
 }
 
-// service opens a second handle on the same file.
+// service opens a second handle on the same schema.
 func (e *adminEnv) service() (identities.Service, store.Store) {
 	e.t.Helper()
-	st, err := sqlite.Open(context.Background(), e.file, sqlite.Options{})
-	if err != nil {
-		e.t.Fatal(err)
-	}
-	e.t.Cleanup(func() { _ = st.Close() })
+	st := pgtest.OpenDSN(e.t, e.dsn, postgres.Options{})
 	c, err := core.New(st, core.Defaults(), core.Options{})
 	if err != nil {
 		e.t.Fatal(err)
@@ -281,7 +278,7 @@ func TestAdminEnrollmentLifecycle(t *testing.T) {
 	if _, _, errOut := e.run("nonsense"); !strings.Contains(errOut, "users and admins") {
 		t.Errorf("unknown subcommand message does not list the subcommands: %q", errOut)
 	}
-	if code, _, _ := e.runEnv(nil, "-sqlite", e.file); code != 2 {
+	if code, _, _ := e.runEnv(nil, "-postgres", e.dsn); code != 2 {
 		t.Errorf("no subcommand: code %d, want 2", code)
 	}
 }
@@ -314,7 +311,7 @@ func TestAdminWorksWithoutServer(t *testing.T) {
 	if code, _, errOut := e.run("-set", "listen=nonsense", "-set", "registration=enrollment", "create-identity", "b"); code != 0 {
 		t.Fatalf("-set listen/registration: code %d stderr %q", code, errOut)
 	}
-	if code, _, errOut := e.runEnv([]string{"AGENTMESH_SERVER_LISTEN=nonsense"}, "-sqlite", e.file, "create-identity", "c"); code != 0 {
+	if code, _, errOut := e.runEnv([]string{"AGENTMESH_SERVER_LISTEN=nonsense"}, "-postgres", e.dsn, "create-identity", "c"); code != 0 {
 		t.Fatalf("environment listen: code %d stderr %q", code, errOut)
 	}
 	// Syntax of registration is still judged, as for the server.
@@ -322,7 +319,7 @@ func TestAdminWorksWithoutServer(t *testing.T) {
 		t.Fatalf("bad registration: code %d stderr %q", code, errOut)
 	}
 	for _, fl := range [][]string{{"-listen", "127.0.0.1:0"}, {"-registration", "open"}} {
-		args := append([]string{"-sqlite", e.file}, fl...)
+		args := append([]string{"-postgres", e.dsn}, fl...)
 		args = append(args, "create-identity", "e")
 		if code, _, _ := e.runEnv(nil, args...); code != 2 {
 			t.Errorf("%v: code %d, want 2 (unknown flag)", fl, code)
@@ -343,7 +340,7 @@ func TestAdminFlagSet(t *testing.T) {
 	if code, _, _ := e.run("-config", missing, "create-identity", "a"); code != 2 {
 		t.Fatalf("missing -config: code %d, want 2", code)
 	}
-	code, _, errOut = e.runEnv(nil, "-sqlite", e.file, "-postgres", "postgres://x", "create-identity", "a")
+	code, _, errOut = e.runEnv(nil, "-sqlite", filepath.Join(t.TempDir(), "x.db"), "-postgres", "postgres://x", "create-identity", "a")
 	if code != 2 || !strings.Contains(errOut, "exactly one") {
 		t.Fatalf("both stores: code %d stderr %q", code, errOut)
 	}
@@ -351,21 +348,18 @@ func TestAdminFlagSet(t *testing.T) {
 	if code != 2 || !strings.Contains(errOut, "exactly one") {
 		t.Fatalf("no store: code %d stderr %q", code, errOut)
 	}
-	code, out, errOut := e.runEnv([]string{"AGENTMESH_SERVER_SQLITE=" + e.file}, "create-identity", "a")
+	code, out, errOut := e.runEnv([]string{"AGENTMESH_SERVER_POSTGRES=" + e.dsn}, "create-identity", "a")
 	if code != 0 || !strings.Contains(out, "a created") {
 		t.Fatalf("store from the environment: code %d out %q stderr %q", code, out, errOut)
 	}
-	code, _, errOut = e.runEnv([]string{"AGENTMESH_SERVER_SQLITE=" + e.file, "AGENTMESH_SERVER_COLOUR=1"}, "create-identity", "b")
+	code, _, errOut = e.runEnv([]string{"AGENTMESH_SERVER_POSTGRES=" + e.dsn, "AGENTMESH_SERVER_COLOUR=1"}, "create-identity", "b")
 	if code != 2 || !strings.Contains(errOut, "colour") {
 		t.Fatalf("unknown environment setting: code %d stderr %q", code, errOut)
 	}
-	// -set overrides the environment; the -sqlite flag overrides both.
-	other := filepath.Join(t.TempDir(), "other.db")
-	if code, _, errOut := e.runEnv([]string{"AGENTMESH_SERVER_SQLITE=" + e.file}, "-sqlite", other, "create-identity", "z"); code != 0 {
+	// The -postgres flag overrides the environment: the environment names a
+	// store that is not there, the flag the one that is.
+	if code, _, errOut := e.runEnv([]string{"AGENTMESH_SERVER_POSTGRES=" + unreachableDSN}, "-postgres", e.dsn, "create-identity", "z"); code != 0 {
 		t.Fatalf("flag over environment: code %d stderr %q", code, errOut)
-	}
-	if _, err := os.Stat(other); err != nil {
-		t.Fatalf("the -sqlite flag did not win: %v", err)
 	}
 	// -h prints usage naming every setting and exits 0.
 	var o, er bytes.Buffer
@@ -373,8 +367,7 @@ func TestAdminFlagSet(t *testing.T) {
 		t.Fatalf("-h: code %d out %q", code, o.String())
 	}
 	// A store that cannot open is a runtime error (1), not a flag error.
-	bad := filepath.Join(t.TempDir(), "no-such-dir", "x.db")
-	if code, _, _ := e.runEnv(nil, "-sqlite", bad, "create-identity", "a"); code != 1 {
+	if code, _, _ := e.runEnv(nil, "-postgres", unreachableDSN, "create-identity", "a"); code != 1 {
 		t.Fatalf("unopenable store: code %d, want 1", code)
 	}
 }
@@ -804,9 +797,9 @@ func TestSigningKeyUsage(t *testing.T) {
 	if code, _, errOut := e.run("signing-key"); !strings.Contains(errOut, "list | rotate | revoke -cert FILE | -serial S") {
 		t.Errorf("usage text %q (code %d)", errOut, code)
 	}
-	// A usage error never opens the store: a path that cannot be created is not touched.
+	// A usage error never opens the store: a server that cannot be reached is not dialed.
 	var o, er bytes.Buffer
-	if code := RunAdmin(context.Background(), []string{"-sqlite", "/nonexistent-dir/x.db", "signing-key", "revoke"}, nil, &o, &er); code != 2 {
+	if code := RunAdmin(context.Background(), []string{"-postgres", unreachableDSN, "signing-key", "revoke"}, nil, &o, &er); code != 2 {
 		t.Errorf("usage error with an unopenable store: code %d stderr %q", code, er.String())
 	}
 }

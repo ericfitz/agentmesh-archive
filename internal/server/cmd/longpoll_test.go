@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -13,6 +12,7 @@ import (
 	"github.com/ericfitz/agentmesh/internal/core/identities"
 	"github.com/ericfitz/agentmesh/internal/core/notify"
 	"github.com/ericfitz/agentmesh/internal/gen"
+	"github.com/ericfitz/agentmesh/internal/pgtest"
 	"github.com/ericfitz/agentmesh/internal/store"
 )
 
@@ -37,9 +37,9 @@ func (n *countingNotifier) Subscribe() (<-chan notify.Hint, func()) {
 
 func startLongPoll(t *testing.T, cfg *core.Config, readTimeout time.Duration, n notify.Notifier) (addr string, s store.Store) {
 	t.Helper()
-	db := filepath.Join(t.TempDir(), "bus.sqlite")
-	seedIdentities(t, db, "pat")
-	s = openSQLite(t, db)
+	dsn := pgtest.DSN(t)
+	seedIdentities(t, dsn, "pat")
+	s = pgStore(t, dsn)
 	addr, _ = startServe(t, Config{Registration: identities.ModeOpen, Store: s, Auth: headerAuth{}, Cfg: cfg, ReadTimeout: readTimeout, Notifier: n})
 	return addr, s
 }

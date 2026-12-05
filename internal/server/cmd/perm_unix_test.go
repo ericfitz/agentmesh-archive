@@ -3,7 +3,10 @@
 package cmd
 
 import (
+	"bytes"
+	"context"
 	"os"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
@@ -16,25 +19,31 @@ import (
 func TestAdminCreatesPrivateDatabase(t *testing.T) {
 	old := syscall.Umask(0o022)
 	t.Cleanup(func() { syscall.Umask(old) })
-	e := newAdminEnv(t)
-	if code, _, errOut := e.run("create-identity", "pat"); code != 0 {
+	// Left on SQLite on purpose: the file mode refusal goes with the SQLite code (Task 30).
+	file := filepath.Join(t.TempDir(), "bus.db")
+	run := func(args ...string) (int, string, string) {
+		var o, er bytes.Buffer
+		code := RunAdmin(context.Background(), append([]string{"-sqlite", file}, args...), nil, &o, &er)
+		return code, o.String(), er.String()
+	}
+	if code, _, errOut := run("create-identity", "pat"); code != 0 {
 		t.Fatalf("create-identity: code %d stderr %q", code, errOut)
 	}
-	fi, err := os.Stat(e.file)
+	fi, err := os.Stat(file)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := fi.Mode().Perm(); got != 0o600 {
 		t.Fatalf("database mode = %#o, want 0600", got)
 	}
-	if err := os.Chmod(e.file, 0o644); err != nil {
+	if err := os.Chmod(file, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	code, _, errOut := e.run("create-identity", "kim")
+	code, _, errOut := run("create-identity", "kim")
 	if code != 1 {
 		t.Fatalf("create-identity on a 0644 file: code %d, want 1; stderr %q", code, errOut)
 	}
-	if !strings.Contains(errOut, e.file) || !strings.Contains(errOut, "0644") || !strings.Contains(errOut, "chmod 600") {
+	if !strings.Contains(errOut, file) || !strings.Contains(errOut, "0644") || !strings.Contains(errOut, "chmod 600") {
 		t.Fatalf("stderr lacks the refusal naming file, mode and fix: %q", errOut)
 	}
 }

@@ -368,12 +368,15 @@ func TestTxNonRetryableErrorPassesThrough(t *testing.T) {
 // The core converts a store error to a bus.Error inside the transaction
 // function (core.FromStore). A serialization failure converted that way is
 // still retried (the no-500 rule: it used to surface as `internal`), and one
-// that outlasts the attempts ends as unavailable, never internal.
+// that outlasts the attempts ends as unavailable, never internal. Postgres
+// only: SQLite raises no serialization failure (a test never skips, so it
+// takes the Postgres engine directly, as TestPostgresOpenRefusesNonUTF8Ctype).
 func TestTxRetriesAFailureConvertedInsideFn(t *testing.T) {
-	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		if e.Name != "postgres" {
-			t.Skip("only Postgres retries")
-		}
+	e := dbtest.Engines()[1]
+	if e.Name != "postgres" {
+		t.Fatalf("engine %q is not postgres", e.Name)
+	}
+	{
 		s, _, _ := openStore(t, e, sqlstore.Options{TxAttempts: 3})
 		calls := 0
 		err := s.Tx(context.Background(), func(context.Context, ab2store.Tx) error {
@@ -408,7 +411,7 @@ func TestTxRetriesAFailureConvertedInsideFn(t *testing.T) {
 		if bus.CodeOf(err) != bus.CodeInternal || calls != 1 {
 			t.Fatalf("non-retryable: err = %v, calls = %d; want internal after 1 run", err, calls)
 		}
-	})
+	}
 }
 
 // An outage raised inside the function and converted by core.FromStore is a

@@ -6,18 +6,28 @@
 # snapshot_tree TREEISH DIR: `git archive` of TREEISH (in the current directory's repository) extracted into the
 # existing directory DIR, then a check that the files and symbolic links in DIR are exactly the paths of
 # `git ls-tree -r TREEISH`. An `export-ignore` attribute (or anything else that thins the archive) is therefore
-# an error naming the first difference, never a silently smaller tree.
+# an error naming the first difference; a failing find is an error too, never a silently smaller tree.
 snapshot_tree() {
-	local treeish=$1 dir=$2 want got diff
+	local treeish=$1 dir=$2 lists first
 	[ -d "$dir" ] || { echo "snapshot_tree: $dir is not a directory" >&2; return 2; }
 	git archive --format=tar "$treeish" | tar -x -C "$dir" || { echo "snapshot_tree: git archive of $treeish failed" >&2; return 2; }
-	want=$(git ls-tree -r --name-only -z "$treeish" | tr '\0' '\n' | LC_ALL=C sort) || { echo "snapshot_tree: git ls-tree of $treeish failed" >&2; return 2; }
-	got=$(cd "$dir" && find . \( -type f -o -type l \) -print0 | tr '\0' '\n' | sed 's|^\./||' | LC_ALL=C sort)
-	if [ "$want" != "$got" ]; then
-		diff=$(LC_ALL=C comm -3 <(printf '%s\n' "$want") <(printf '%s\n' "$got") | head -n 1 | sed 's/^[[:space:]]*//')
-		echo "snapshot_tree: the archive of $treeish differs from its tree (an export-ignore attribute?); first difference: $diff" >&2
+	# NUL-separated lists in files, each command's status checked on its own (a name may hold a space or a newline)
+	lists=$(mktemp -d "${TMPDIR:-/tmp}/snapshot-tree.XXXXXX") || { echo "snapshot_tree: cannot make a temporary directory" >&2; return 2; }
+	git ls-tree -r --name-only -z "$treeish" >"$lists/want0" || { rm -rf "$lists"; echo "snapshot_tree: git ls-tree of $treeish failed" >&2; return 2; }
+	(cd "$dir" && find . \( -type f -o -type l \) -print0) >"$lists/got0" || { rm -rf "$lists"; echo "snapshot_tree: find in $dir failed" >&2; return 2; }
+	# strip the leading ./ of each name, then sort both the same way
+	perl -0pe 's|^\./||' "$lists/got0" | LC_ALL=C sort -z >"$lists/got" || { rm -rf "$lists"; echo "snapshot_tree: sorting the paths of $dir failed" >&2; return 2; }
+	LC_ALL=C sort -z "$lists/want0" >"$lists/want" || { rm -rf "$lists"; echo "snapshot_tree: sorting the paths of $treeish failed" >&2; return 2; }
+	if ! cmp -s "$lists/want" "$lists/got"; then
+		# the first name that is in one list only (a path with a newline shows as its first line)
+		first=$(perl -e 'local $/ = "\0"; my %w; for my $f (@ARGV[0,1]) { open my $h, "<", $f or die; my @n = <$h>; chomp @n; $w{$f} = {map { $_ => 1 } @n}; }
+			for my $n (sort keys %{$w{$ARGV[0]}}) { print "in the commit only: $n" and exit unless $w{$ARGV[1]}{$n} }
+			for my $n (sort keys %{$w{$ARGV[1]}}) { print "in the archive only: $n" and exit unless $w{$ARGV[0]}{$n} }' "$lists/want" "$lists/got" | head -n 1)
+		rm -rf "$lists"
+		echo "snapshot_tree: the archive of $treeish differs from its tree (an export-ignore attribute?); first difference: $first" >&2
 		return 2
 	fi
+	rm -rf "$lists"
 }
 
 # snapshot_repo DIR: make DIR (a tree with no .git) a throwaway repository: one commit of everything (identity

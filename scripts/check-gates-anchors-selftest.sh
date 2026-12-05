@@ -360,6 +360,94 @@ want_rc 2
 grep -qF 'has a .git' "$ERR" || problems="$problems; standard error lacks the .git message: $(head -c 300 "$ERR")"
 case_end snapshot-in-a-repository
 
+# no-block-selected: a run (or a snapshot copy) that selects no block is exit 2 naming the group and the labels,
+# never `OK (0 of N blocks)`
+run_snap --host --only gen-stray-file
+want_rc 2
+grep -qF 'no block is selected (group host, labels gen-stray-file)' "$ERR" || problems="$problems; standard error lacks the no-block message: $(head -c 300 "$ERR")"
+! grep -q 'OK' "$OUT" || problems="$problems; the run printed OK"
+[ ! -s "$SNAPLOG" ] || problems="$problems; a block ran"
+ARCH=$TMP/arch
+rm -rf "$ARCH"
+mkdir "$ARCH"
+git -C "$CLONE" archive HEAD | tar -x -C "$ARCH"
+RC=0
+(cd "$ARCH" && env CHECK_GATES_SELFTEST_SNAPSHOT=1 CHECK_GATES_SELFTEST_INNER=1 TMPDIR="$SNAPTMP" PATH="$FAKES:$PATH" bash scripts/check-gates-selftest.sh --host --only gen-stray-file) >"$OUT" 2>"$ERR" || RC=$?
+want_rc 2
+grep -qF 'no block is selected (group host, labels gen-stray-file)' "$ERR" || problems="$problems; the snapshot copy: standard error lacks the no-block message: $(head -c 300 "$ERR")"
+no_leftovers
+case_end no-block-selected
+
+# seam-notices: an active seam prints one notice line each
+run_snap --only gen-stray-file
+want_text 'notice: CHECK_GATES_SELFTEST_IN_PLACE is set'
+case_end seam-notices
+
+# vacuum-pin-missing: the container path needs the Makefile's VACUUM_MIN_VERSION line: exit 2 naming the Makefile
+sed -i.bak '/^VACUUM_MIN_VERSION := /d' "$CLONE/Makefile"
+rm -f "$CLONE/Makefile.bak"
+git -C "$CLONE" -c user.name=selftest -c user.email=selftest@localhost -c commit.gpgsign=false commit -q -am no-vacuum-pin
+(cd "$CLONE" && env VL_LOG="$VLLOG" FAKE_LOG="$FAKELOG" TMPDIR="$SNAPTMP" CHECK_GATES_SELFTEST_OS=Darwin PATH="$SNAPFAKES:$FAKES:$PATH" bash scripts/check-gates-selftest.sh --only gen-stray-file) >"$OUT" 2>"$ERR" && RC=0 || RC=$?
+want_rc 2
+grep -qF 'VACUUM_MIN_VERSION' "$ERR" || problems="$problems; standard error does not name VACUUM_MIN_VERSION: $(head -c 300 "$ERR")"
+grep -qF 'Makefile' "$ERR" || problems="$problems; standard error does not name the Makefile"
+no_leftovers
+git -C "$CLONE" reset -q --hard HEAD~1
+case_end vacuum-pin-missing
+
+# group-exit-2-stays-2: a group that exits 2 (here the container runner refuses) is exit 2 of the run, not FAILED
+cat >"$CLONE/scripts/verify-linux.sh" <<'FAKE'
+#!/usr/bin/env bash
+exit 2
+FAKE
+(cd "$CLONE" && env FAKE_LOG="$FAKELOG" TMPDIR="$SNAPTMP" CHECK_GATES_SELFTEST_OS=Darwin PATH="$SNAPFAKES:$FAKES:$PATH" bash scripts/check-gates-selftest.sh --only gen-stray-file) >"$OUT" 2>"$ERR" && RC=0 || RC=$?
+want_rc 2
+want_text 'check-gates-selftest: REFUSED'
+no_leftovers
+case_end group-exit-2-stays-2
+
+# wt-validated: CHECK_GATES_SELFTEST_WT must be absolute and under /tmp or TMPDIR before anything is removed
+mkdir -p "$TMP/wt-victim"
+echo keep >"$TMP/wt-victim/file"
+for bad in relative/dir "$TMP/wt-victim" /tmp/../etc /tmp; do
+  RC=0
+  (cd "$ARCH" && env CHECK_GATES_SELFTEST_SNAPSHOT=1 CHECK_GATES_SELFTEST_INNER=1 CHECK_GATES_SELFTEST_WT="$bad" TMPDIR="$SNAPTMP" PATH="$FAKES:$PATH" bash scripts/check-gates-selftest.sh --server --only gen-stray-file) >"$OUT" 2>"$ERR" || RC=$?
+  [ "$RC" = 2 ] || problems="$problems; WT=$bad: exit $RC, want 2"
+  grep -qF 'CHECK_GATES_SELFTEST_WT must' "$ERR" || problems="$problems; WT=$bad: standard error lacks the message"
+done
+[ -f "$TMP/wt-victim/file" ] || problems="$problems; a directory outside /tmp and TMPDIR was removed"
+no_leftovers
+case_end wt-validated
+
+# snapshot-tree-names: snapshot_tree handles a name with a space, a symlink and a name with a newline, and a
+# find that fails is exit 2
+mkdir -p "$CLONE/odd"
+echo a >"$CLONE/odd/with space.txt"
+ln -s 'with space.txt' "$CLONE/odd/link"
+nl_name=$'odd/line\nbreak.txt'
+echo b >"$CLONE/$nl_name"
+git -C "$CLONE" add -A
+git -C "$CLONE" -c user.name=selftest -c user.email=selftest@localhost -c commit.gpgsign=false commit -q -m odd-names
+SD=$TMP/snapdir
+rm -rf "$SD"
+mkdir "$SD"
+RC=0
+(cd "$CLONE" && . "$CLONE/scripts/lib/snapshot.sh" && snapshot_tree HEAD "$SD") >"$OUT" 2>"$ERR" || RC=$?
+want_rc 0
+[ -f "$SD/odd/with space.txt" ] && [ -L "$SD/odd/link" ] && [ -f "$SD/$nl_name" ] || problems="$problems; the odd names are not all in the snapshot: $(head -c 200 "$ERR")"
+# a file removed from the extracted tree before the check cannot be simulated; a find that fails can
+mkdir -p "$TMP/bin-badfind"
+printf '#!/bin/sh\nexit 1\n' >"$TMP/bin-badfind/find"
+chmod +x "$TMP/bin-badfind/find"
+rm -rf "$SD"
+mkdir "$SD"
+RC=0
+(cd "$CLONE" && PATH="$TMP/bin-badfind:$PATH" && . "$CLONE/scripts/lib/snapshot.sh" && snapshot_tree HEAD "$SD") >"$OUT" 2>"$ERR" || RC=$?
+want_rc 2
+grep -qF 'find in' "$ERR" || problems="$problems; standard error lacks the find message: $(head -c 200 "$ERR")"
+git -C "$CLONE" reset -q --hard HEAD~1
+case_end snapshot-tree-names
+
 echo "cases: $((PASSED + FAILED)) passed: $PASSED failed: $FAILED"
 if [ "$FAILED" -ne 0 ]; then
   echo "failed:$NAMES"

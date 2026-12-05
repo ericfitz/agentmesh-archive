@@ -474,8 +474,9 @@ elapsed=$((SECONDS - t0))
 expect_rc 1
 expect_out "(exit 142)"
 expect_out "gates-selftest hit its 1 s bound"
-expect_out "rm -rf \"\${TMPDIR:-/tmp}\"/check-gates-selftest.*"
-expect_out "docker rm -f agentmesh-ci-sim-selftest"
+expect_out "rm -rf \"\${TMPDIR:-/tmp}\"/check-gates-selftest.* \"\${TMPDIR:-/tmp}\"/verify-linux.*"
+expect_out "--filter name=agentmesh-ci-sim-selftest | xargs docker rm -f"
+expect_out "docker network ls -q --filter name=agentmesh-verify-linux | xargs docker network rm"
 expect_no_pass gates-selftest "$TIPG"
 expect_no_lock
 [ "$elapsed" -lt 10 ] || fail "the case took $elapsed s, want under 10"

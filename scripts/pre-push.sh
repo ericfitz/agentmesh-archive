@@ -356,7 +356,7 @@ run_check() {
   if [ "$rc" -ne 0 ]; then
     err "FAILED: $check at $tip (exit $rc); logs: $logdir"
     if [ "$check" = gates-selftest ] && [ "$rc" -eq 142 ]; then
-      err "gates-selftest hit its $GATES_TIMEOUT s bound; a killed run leaves a temporary directory and maybe containers and a network: rm -rf \"\${TMPDIR:-/tmp}\"/check-gates-selftest.*; docker rm -f agentmesh-ci-sim-selftest (the header of scripts/check-gates-selftest.sh lists the agentmesh-verify-linux-* ones)"
+      err "gates-selftest hit its $GATES_TIMEOUT s bound; a killed run leaves temporary directories, containers and a network: rm -rf \"\${TMPDIR:-/tmp}\"/check-gates-selftest.* \"\${TMPDIR:-/tmp}\"/verify-linux.*; docker ps -aq --filter name=agentmesh-verify-linux --filter name=agentmesh-ci-sim-selftest | xargs docker rm -f; docker network ls -q --filter name=agentmesh-verify-linux | xargs docker network rm"
     fi
     return 1
   fi

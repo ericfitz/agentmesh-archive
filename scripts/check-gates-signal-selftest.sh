@@ -30,13 +30,15 @@ cp "$ROOT/scripts/lib/snapshot.sh" "$FAKE/scripts/lib/snapshot.sh"
 cat >"$FAKE/scripts/verify-linux.sh" <<'FAKEVL'
 #!/usr/bin/env bash
 echo "$$" >"$FAKE_PID"
-trap 'echo cleaned >"$FAKE_VL_CLEANED"; exit 143' TERM
+# like verify-linux.sh's cleanup: ignore further signals, then run a child of its own (here a perl sleep that
+# resets TERM to its default, so a TERM sent to it would kill it) and record that the child finished
+trap 'trap "" TERM; if perl -e '"'"'$SIG{TERM} = "DEFAULT"; sleep 2'"'"'; then echo finished >"$FAKE_VL_CHILD"; fi; echo cleaned >"$FAKE_VL_CLEANED"; exit 143' TERM
 sleep 300 &
 wait
 FAKEVL
 printf '%s\n' 'package dbtest' 'func f() { t.Fatalf("%v", err) }' >"$FAKE/internal/dbtest/dbtest.go"
 # shellcheck disable=SC2016 # the dollars are for make and sh
-printf 'check-gates:\n\techo $$$$ >"$$FAKE_PID"; exec sleep 300\n' >"$FAKE/Makefile"
+printf 'VACUUM_MIN_VERSION := 0.0.0\ncheck-gates:\n\techo $$$$ >"$$FAKE_PID"; exec sleep 300\n' >"$FAKE/Makefile"
 # shellcheck disable=SC2016 # the dollars are for the fake's own sh
 printf '%s\n' '#!/bin/sh' 'echo "$*" >>"$FAKE_DOCKER_LOG"' 'exit 0' >"$TMP/bin/docker"
 chmod +x "$TMP/bin/docker"
@@ -57,9 +59,10 @@ for sig in TERM INT HUP ALRM; do
   problems=""
   pidfile=$TMP/pid-$name
   cleaned=$TMP/cleaned-$name
+  finished=$TMP/finished-$name
   dlog=$TMP/docker-$name.log
   tdir=$TMP/tmpdir-$name
-  rm -f "$pidfile" "$cleaned"
+  rm -f "$pidfile" "$cleaned" "$finished"
   mkdir -p "$tdir"
   : >"$dlog"
   alarm=0
@@ -71,7 +74,7 @@ for sig in TERM INT HUP ALRM; do
   fi
   RC=0
   # shellcheck disable=SC2016 # perl code
-  (cd "$FAKE" && exec env FAKE_PID="$pidfile" FAKE_VL_CLEANED="$cleaned" FAKE_DOCKER_LOG="$dlog" PATH="$TMP/bin:$PATH" TMPDIR="$tdir" "${modeenv[@]}" perl -e '$SIG{INT} = "DEFAULT"; my $a = shift; alarm $a if $a; exec @ARGV' "$alarm" bash scripts/check-gates-selftest.sh HEAD) >"$TMP/out-$name" 2>&1 &
+  (cd "$FAKE" && exec env FAKE_PID="$pidfile" FAKE_VL_CLEANED="$cleaned" FAKE_VL_CHILD="$finished" FAKE_DOCKER_LOG="$dlog" PATH="$TMP/bin:$PATH" TMPDIR="$tdir" "${modeenv[@]}" perl -e '$SIG{INT} = "DEFAULT"; my $a = shift; alarm $a if $a; exec @ARGV' "$alarm" bash scripts/check-gates-selftest.sh HEAD) >"$TMP/out-$name" 2>&1 &
   runpid=$!
   n=0
   until [ -s "$pidfile" ]; do
@@ -96,6 +99,7 @@ for sig in TERM INT HUP ALRM; do
   [ -z "$(find "$tdir" -mindepth 1 -maxdepth 1 -name 'check-gates-selftest.*')" ] || problems="$problems; the temporary directory was left behind: $(find "$tdir" -mindepth 1 -maxdepth 1 | head -n 1)"
   if [ "$mode" = container ]; then
     [ -e "$cleaned" ] || problems="$problems; the container runner's cleanup did not run (it got no TERM)"
+    [ -e "$finished" ] || problems="$problems; a command of the runner's cleanup was killed before it finished (the supervisor signalled it)"
   fi
   if [ -z "$problems" ]; then
     PASSED=$((PASSED + 1))

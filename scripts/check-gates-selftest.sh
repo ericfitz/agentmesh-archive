@@ -197,8 +197,8 @@ fi
 # only after it. SIGALRM is the 5400 s bound of scripts/pre-push.sh (perl alarm), which signals this outer
 # process only. The outer process runs the real script as CHECK_GATES_SELFTEST_INNER=1 in the background
 # and, on a signal, tells the inner process to exit (its EXIT trap cleans up), terminates the inner
-# process's descendants (listed again while it waits, because the inner script may start a child between
-# the first listing and the TERM) and waits up to 30 s for the inner cleanup before killing what is left.
+# process's descendants once (not again: the cleanup starts commands of its own that must finish) and waits
+# up to 30 s for the inner cleanup before killing what is left.
 # The inner script's own INT trap never fires (a background job of a non-interactive bash starts with
 # SIGINT ignored); the outer process always sends TERM. scripts/check-gates-signal-selftest.sh proves it.
 descendants() { # descendants PID: every descendant PID, deepest first
@@ -215,9 +215,15 @@ if [ -z "${CHECK_GATES_SELFTEST_INNER:-}" ]; then
 	stop_inner() { # stop_inner EXIT_CODE
 		local p n=0
 		trap '' TERM INT ALRM HUP
+		# one TERM to the inner process and to each descendant, then wait: a descendant listed again would
+		# include what the inner cleanup starts (verify-linux.sh's `docker rm -f` and `docker network rm`), and
+		# a TERM there could abort the removal and leak a container or the network
+		# (listed before the first TERM: after it the inner cleanup may already have started such commands)
+		local desc
+		desc=$(descendants "$inner")
 		kill -TERM "$inner" 2>/dev/null || true
+		for p in $desc; do kill -TERM "$p" 2>/dev/null || true; done
 		while kill -0 "$inner" 2>/dev/null; do
-			for p in $(descendants "$inner"); do kill -TERM "$p" 2>/dev/null || true; done
 			n=$((n + 1))
 			if [ "$n" -gt 300 ]; then # 30 s: a child that ignores TERM
 				for p in $(descendants "$inner") "$inner"; do kill -KILL "$p" 2>/dev/null || true; done
@@ -242,6 +248,15 @@ fi
 SNAPSHOT_WT=${CHECK_GATES_SELFTEST_WT:-}
 IN_PLACE=${CHECK_GATES_SELFTEST_IN_PLACE:-}
 HOST_OS=${CHECK_GATES_SELFTEST_OS:-$(uname -s)}
+SEAM_OS=${CHECK_GATES_SELFTEST_OS:-}
+if [ -n "$SNAPSHOT_WT" ]; then
+	# rm -rf runs on it: absolute, no `..`, under /tmp or $TMPDIR
+	case "$SNAPSHOT_WT" in
+	*/../* | */..) echo "check-gates-selftest: CHECK_GATES_SELFTEST_WT must not contain '..': $SNAPSHOT_WT" >&2; exit 2 ;;
+	/tmp/?* | "${TMPDIR:-/tmp}"/?*) ;;
+	*) echo "check-gates-selftest: CHECK_GATES_SELFTEST_WT must be an absolute path under /tmp or \$TMPDIR: $SNAPSHOT_WT" >&2; exit 2 ;;
+	esac
+fi
 unset CHECK_GATES_SELFTEST_SNAPSHOT CHECK_GATES_SELFTEST_INNER CHECK_GATES_SELFTEST_WT CHECK_GATES_SELFTEST_IN_PLACE CHECK_GATES_SELFTEST_OS
 SIM_NAME=agentmesh-ci-sim-selftest
 SIM_PORT=5434
@@ -286,12 +301,22 @@ if [ -z "$SNAPSHOT" ] && ! anchors_only; then
 		if [ -n "$ONLY" ] && ! in_list "$blabel" "${ONLY_LABELS[@]}"; then continue; fi
 		if [ "$bgroup" = server ]; then n_server=$((n_server + 1)); else n_host=$((n_host + 1)); fi
 	done
+	selected=0
+	if [ -z "$GROUP" ] || [ "$GROUP" = server ]; then selected=$((selected + n_server)); fi
+	if [ -z "$GROUP" ] || [ "$GROUP" = host ]; then selected=$((selected + n_host)); fi
+	if [ "$selected" -eq 0 ]; then
+		echo "check-gates-selftest: no block is selected (group ${GROUP:-server and host}, labels ${ONLY:-none})" >&2
+		exit 2
+	fi
+	if [ -n "$IN_PLACE" ]; then echo "check-gates-selftest: notice: CHECK_GATES_SELFTEST_IN_PLACE is set; the server group runs on this host, not in the container"; fi
+	if [ -n "$SEAM_OS" ]; then echo "check-gates-selftest: notice: CHECK_GATES_SELFTEST_OS=$SEAM_OS is set; the host is taken to be $SEAM_OS"; fi
 	only_args=()
 	if [ -n "$ONLY" ]; then only_args=(--only "$ONLY"); fi
 	inner_env=(env CHECK_GATES_SELFTEST_INNER=1 CHECK_GATES_SELFTEST_SNAPSHOT=1)
 	snap_script="$tmp/src/scripts/check-gates-selftest.sh"
-	bad_group=0
-	# run_group NAME COMMAND...: the command in the background (so a signal reaches the trap at once), waited for
+	bad_group=0 refused=0
+	# run_group NAME COMMAND...: the command in the background (so a signal reaches the trap at once), waited for;
+	# a group that exits 2 refused a precondition: the whole run is then exit 2, not a failed block
 	run_group() {
 		local name=$1 rc=0
 		shift
@@ -302,9 +327,10 @@ if [ -z "$SNAPSHOT" ] && ! anchors_only; then
 		if [ "$rc" -ne 0 ]; then
 			echo "check-gates-selftest: the $name group exited $rc"
 			bad_group=1
+			if [ "$rc" -eq 2 ]; then refused=1; fi
 		fi
 	}
-		if { [ -z "$GROUP" ] || [ "$GROUP" = server ]; } && [ "$n_server" -gt 0 ]; then
+	if { [ -z "$GROUP" ] || [ "$GROUP" = server ]; } && [ "$n_server" -gt 0 ]; then
 		if [ "$HOST_OS" = Linux ] || [ -n "$IN_PLACE" ]; then
 			run_group server "${inner_env[@]}" bash "$snap_script" --server ${only_args[@]+"${only_args[@]}"}
 		else
@@ -312,8 +338,9 @@ if [ -z "$SNAPSHOT" ] && ! anchors_only; then
 			# build caches are named volumes): vacuum, for the blocks that run `make spec-lint`.
 			install_cmd=()
 			vacuum=$(sed -n 's/^VACUUM_MIN_VERSION := //p' "$tmp/src/Makefile" 2>/dev/null | head -n 1)
+			[ -n "$vacuum" ] || { echo "check-gates-selftest: no 'VACUUM_MIN_VERSION := ...' line in the Makefile of $sha: the container run cannot install vacuum" >&2; exit 2; }
 			# shellcheck disable=SC2016 # the dollars are for the inner bash
-			if [ -n "$vacuum" ]; then install_cmd=(bash -c 'go install "$0" && exec "$@"' "github.com/daveshanley/vacuum@v$vacuum"); fi
+			install_cmd=(bash -c 'go install "$0" && exec "$@"' "github.com/daveshanley/vacuum@v$vacuum")
 			run_group server env AGENTMESH_VERIFY_LINUX_RUN_TIMEOUT="${AGENTMESH_VERIFY_LINUX_RUN_TIMEOUT:-5400}" AGENTMESH_STOP_GRACE=10 \
 				bash "$ROOT/scripts/verify-linux.sh" --tree --commit "$sha" --log "$tmp/server.log" -- \
 				${install_cmd[@]+"${install_cmd[@]}"} "${inner_env[@]}" CHECK_GATES_SELFTEST_WT="$SERVER_WT" bash scripts/check-gates-selftest.sh --server ${only_args[@]+"${only_args[@]}"}
@@ -329,6 +356,10 @@ if [ -z "$SNAPSHOT" ] && ! anchors_only; then
 		suffix=" ($ran of ${#BLOCKS[@]} blocks)"
 	else
 		suffix=""
+	fi
+	if [ "$refused" -ne 0 ]; then
+		echo "check-gates-selftest: REFUSED$suffix"
+		exit 2
 	fi
 	if [ "$bad_group" -ne 0 ]; then
 		echo "check-gates-selftest: FAILED$suffix"
@@ -2477,6 +2508,10 @@ if anchors_only; then
 	fi
 	echo "check-gates-selftest: anchors OK ($anchor_count checked)"
 	exit 0
+fi
+if [ "$ran" -eq 0 ]; then
+	echo "check-gates-selftest: no block is selected (group $GROUP, labels ${ONLY:-none})" >&2
+	exit 2
 fi
 suffix=" ($ran of ${#BLOCKS[@]} blocks)"
 if [ "$bad" -ne 0 ]; then

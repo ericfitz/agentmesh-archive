@@ -20,7 +20,7 @@ fmt-check:   ## gofmt over this module's Go files (files, never directories: gof
 	@out=$$(gofmt -l $$(go list -f '{{range .GoFiles}}{{$$.Dir}}/{{.}} {{end}}{{range .TestGoFiles}}{{$$.Dir}}/{{.}} {{end}}{{range .XTestGoFiles}}{{$$.Dir}}/{{.}} {{end}}' ./...)); if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi
 lint:        ## golangci-lint v2 default linters over the native packages (vet-cross lints every package for Linux)
 	@$(call NATIVE,-dirs); golangci-lint run $$pk
-test:        ## Unit tests of the native packages, without internal/conformance (no Docker needed)
+test:        ## Unit tests of the native packages, without internal/conformance (on Linux a package that uses internal/pgtest needs Docker or AGENTMESH_TEST_POSTGRES_DSN)
 	@$(call NATIVE); go test $$(printf '%s\n' $$pk | grep -v '^github.com/ericfitz/agentmesh/internal/conformance')
 test-linux:  ## CMD (default: make test test-conformance) on the working tree in a Linux container with a sibling Postgres (needs Docker)
 	bash scripts/verify-linux.sh --tree $(if $(CMD),-- $(CMD))
@@ -52,7 +52,7 @@ test-conformance:  ## Store and Bus conformance suites on SQLite and Postgres; -
 	go test -count=1 -p 1 -timeout 30m ./internal/conformance/...
 	@# the bus suite runs through local.New and through the generated client over the in-process transport (spec 10, Milestone 4 exit)
 	AGENTMESH_BUS_TRANSPORT=inproc go test -count=1 -p 1 -timeout 30m ./internal/conformance/bus/
-check-gates:  ## Prove the negative halves: an unreachable Postgres fails the suites, unit tests exclude the suites, nothing skips, the generator reacts to the schema, an unknown bus transport is refused. On a host that is not Linux the three steps that run server tests run in the Linux container
+check-gates:  ## Prove the negative halves: an unreachable Postgres fails the suites, nothing skips, the generator reacts to the schema, an unknown bus transport is refused. On a host that is not Linux the two steps that run server tests run in the Linux container
 	@if [ "$$(go env GOHOSTOS)" = linux ]; then bash scripts/check-gates.sh; else rc=0; bash scripts/verify-linux.sh --tree -- bash scripts/check-gates.sh --server || rc=1; bash scripts/check-gates.sh --host || rc=1; exit $$rc; fi
 check-gates-selftest:  ## Prove the gate scripts fire: one mutation per check in a throwaway repository made from the archive of COMMIT (default HEAD; runs only the blocks the change from BASE (default the merge base with origin/main, or $AGENTMESH_GATE_BASE) touches, each block declaring its paths in tools/pkgsets/gates.go; FULL=1 runs every block; all but three blocks run in one Linux container on a host that is not Linux; minutes; ONLY=a,b runs the named blocks by hand and records nothing; run with FULL=1 by the release preflight and the dispatch-only ci.yml job, not part of verify)
 	bash scripts/check-gates-selftest.sh $(COMMIT) $(if $(BASE),--base $(BASE)) $(if $(FULL),--full) $(if $(ONLY),--only $(ONLY))

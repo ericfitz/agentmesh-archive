@@ -163,7 +163,6 @@ fi
 #   internal/conformance/bus. A block that runs a make target lists the Makefile (rows are path-only).
 BLOCKS=(
 	"skip-in-wiring block_skip_in_wiring uncovered server"
-	"unit-set-leaks-conformance block_unit_leak covered server"
 	"gen-hand-edited block_gen_edited uncovered server"
 	"gen-stray-file block_gen_stray uncovered server"
 	"gen-spec-hand-edited block_gen_spec_edited uncovered server"
@@ -308,7 +307,7 @@ unset CHECK_GATES_SELFTEST_SNAPSHOT CHECK_GATES_SELFTEST_INNER CHECK_GATES_SELFT
 SIM_NAME=agentmesh-ci-sim-selftest
 SIM_PORT=5434
 BAD_DSN='postgres://agentmesh:agentmesh@127.0.0.1:1/agentmesh?sslmode=disable&connect_timeout=2'
-CHECKS=(postgres-unreachable-fails unit-tests-exclude-conformance no-skip-in-test-wiring generator-reacts-to-schema transport-env-rejects-unknown)
+CHECKS=(postgres-unreachable-fails no-skip-in-test-wiring generator-reacts-to-schema transport-env-rejects-unknown)
 SERVER_WT=/tmp/selftest/wt # the snapshot copy's directory in the container: fixed, so the build cache volume has its best chance of hitting
 
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/check-gates-selftest.XXXXXX")"
@@ -639,25 +638,6 @@ block_skip_in_wiring() {
 	revert
 }
 
-# --- 2. unit-set-leaks-conformance -----------------------------------------------
-# The `test` recipe of the Makefile filters internal/conformance out of the package selection; with
-# the filter gone `make test` runs the suites against check 2's unreachable DSN. (On a host that is
-# not Linux check 2 runs in the Linux container, on the worktree's snapshot.)
-block_unit_leak() {
-	local label=unit-set-leaks-conformance log="$tmp/b2.log"
-	begin
-	if mutate_file "$label" Makefile " | grep -v '^github.com/ericfitz/agentmesh/internal/conformance')" ")"; then
-		run_gates "$log"
-		expect_checks "$label" "$log" unit-tests-exclude-conformance
-		# The gate line carries the failing test's own message (the line after its
-		# "--- FAIL"), not only the test's name: here the unreachable text.
-		grep -q '^FAIL unit-tests-exclude-conformance: .*is unreachable' "$log" ||
-			problem "$label" "the gate line lacks the failing test's message: $(grep '^FAIL unit-tests-exclude-conformance' "$log" | head -n 1 | cut -c 1-400)"
-	fi
-	finish "$label"
-	revert
-}
-
 # --- 3. gen-hand-edited ------------------------------------------------------------
 block_gen_edited() {
 	local label=gen-hand-edited log="$tmp/b3.log"
@@ -685,7 +665,7 @@ block_gen_stray() {
 
 # --- gen-spec-hand-edited ------------------------------------------------------------
 # make generate-check regenerates before it looks at git status, so it cannot
-# be the negative proof for a hand edit of the embedded document; check 4 can.
+# be the negative proof for a hand edit of the embedded document; check 3 can.
 block_gen_spec_edited() {
 	local label=gen-spec-hand-edited log="$tmp/b4s.log"
 	begin
@@ -878,6 +858,7 @@ block_deps_rule_fires() {
 	deps_probe "$label" cmd/agentmesh-mcponly/probe_m4.go "$m/internal/bus/local" "deps_violation=$m/cmd/agentmesh-mcponly imports $m/internal/bus/local"
 	deps_probe "$label" cmd/agentmesh-server/probe_m4.go "$m/internal/bus/local" "deps_violation=$m/cmd/agentmesh-server imports $m/internal/bus/local"
 	deps_probe "$label" cmd/agentmesh-deploy/probe_m4.go "$m/internal/trusttest" "deps_violation=$m/cmd/agentmesh-deploy imports $m/internal/trusttest"
+	deps_probe "$label" cmd/agentmesh-mcponly/probe_m4.go "$m/internal/pgtest" "deps_violation=$m/cmd/agentmesh-mcponly imports $m/internal/pgtest"
 	deps_probe "$label" cmd/agentmesh-deploy/probe_m4.go "$m/internal/bus/local" "deps_violation=$m/cmd/agentmesh-deploy imports $m/internal/bus/local"
 	if bash "$wt/scripts/m4-exit-checks.sh" --deps-only >"$log" 2>&1; then
 		grep -qF 'deps_ok=1' "$log" || problem "$label" "clean tree: exit 0 without deps_ok=1"
@@ -1096,7 +1077,7 @@ block_m7_deps_rule_fires() {
 
 # --- 13. transport-check-fires -----------------------------------------------------------
 # Without the os.Exit(2) of the transport selection an unknown
-# AGENTMESH_BUS_TRANSPORT falls through to the suite; check 5 must FAIL.
+# AGENTMESH_BUS_TRANSPORT falls through to the suite; check 4 must FAIL.
 block_transport_check_fires() {
 	local label=transport-check-fires log="$tmp/b13.log" f="$wt/internal/conformance/bus/main_test.go"
 	begin
@@ -2562,8 +2543,8 @@ block_platform_selection_fires() {
 	fi
 	revert
 	if mutate_file "$label" scripts/check-gates.sh \
-		'ALL_STEPS=(check_unreachable check_unit_excludes check_no_skip' \
-		'ALL_STEPS=(check_unreachable check_unit_excludes'; then
+		'ALL_STEPS=(check_unreachable check_no_skip' \
+		'ALL_STEPS=(check_unreachable'; then
 		rc=0
 		bash "$wt/scripts/check-gates.sh" --list >"$log" 2>&1 || rc=$?
 		[ "$rc" -eq 2 ] || problem "$label" "a step missing from ALL_STEPS: exit $rc, expected 2: $(tail -n 3 "$log" | tr '\n' ' ')"
@@ -2587,7 +2568,7 @@ block_platform_selection_fires() {
 		[ -n "$server" ] && [ -n "$host" ] || problem "$label" "a group is empty"
 		[ -z "$(comm -12 <(printf '%s\n' "$server") <(printf '%s\n' "$host"))" ] || problem "$label" "the server and host groups overlap"
 		[ "$(printf '%s\n%s\n' "$server" "$host" | sort)" = "$all" ] || problem "$label" "the two groups together are not the full list"
-		[ "$(printf '%s\n' "$all" | wc -l | tr -d ' ')" = 5 ] || problem "$label" "the full list is not five steps"
+		[ "$(printf '%s\n' "$all" | wc -l | tr -d ' ')" = 4 ] || problem "$label" "the full list is not four steps"
 	fi
 	if ! anchors_only; then
 		# platform-check: the clean tree passes, a server-importing test in a client package fails it, and the same file named *_linux_test.go does not

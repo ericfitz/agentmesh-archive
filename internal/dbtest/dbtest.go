@@ -136,3 +136,27 @@ func openDB(ctx context.Context, e Engine, dsn, from string) (*sql.DB, error) {
 	}
 	return db, nil
 }
+
+// PostgresDSN returns the DSN of the test Postgres without a testing.TB, for
+// a TestMain fixture. It resolves once per binary exactly as Engine.DSN does
+// and never skips; an unreachable engine is the returned error.
+func PostgresDSN() (string, error) {
+	dsn, _, err := defaultPostgres.resolve(context.Background())
+	return dsn, err
+}
+
+// PostgresDB is PostgresDSN that also opens and pings the server, without a
+// testing.TB; the caller closes the handle. Its errors carry the texts of
+// Engine.Open (unreachable, unset and could not start), which the CI jobs
+// gate-negative and gate-negative-no-docker expect.
+func PostgresDB() (dsn string, db *sql.DB, err error) {
+	dsn, from, err := defaultPostgres.resolve(context.Background())
+	if err != nil {
+		return "", nil, err
+	}
+	db, err = openDB(context.Background(), Engine{"postgres", "pgx"}, dsn, from)
+	if err != nil {
+		return "", nil, err
+	}
+	return dsn, db, nil
+}

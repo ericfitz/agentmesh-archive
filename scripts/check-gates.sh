@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # check-gates.sh [--server|--host] [--list]
-#   no group  all five steps
-#   --server  the three steps that run server tests (postgres-unreachable-fails,
-#             unit-tests-exclude-conformance, transport-env-rejects-unknown); on a host that is not
-#             Linux `make check-gates` runs them in the Linux container (ADR 0030 addendum of 2026-12-04)
+#   no group  all four steps
+#   --server  the two steps that run server tests (postgres-unreachable-fails,
+#             transport-env-rejects-unknown); on a host that is not Linux `make check-gates` runs them
+#             in the Linux container (ADR 0030 addendum of 2026-12-04)
 #   --host    the other two (no-skip-in-test-wiring, generator-reacts-to-schema)
 #   --list    print the selected step names and run nothing
 # Every check_* function is in exactly one group and in ALL_STEPS (exit 2 `check-gates: step <function> is in no
@@ -13,10 +13,13 @@
 # "ok  <name>" or "FAIL <name>: <why>" (scripts/check-gates-selftest.sh greps
 # these lines, so the format is a contract). Exit 1 when any check failed.
 #
-# The script never reads the ambient AGENTMESH_TEST_POSTGRES_DSN: checks 1 and
-# 2 set their own value, checks 3 and 4 touch no database. No check needs Docker
-# on the host (check 5: the bus suite exits on an unknown AGENTMESH_BUS_TRANSPORT
-# before dbtest.Run starts anything). All scratch files live in a temp dir
+# The script never reads the ambient AGENTMESH_TEST_POSTGRES_DSN: check 1 sets its
+# own value, checks 2 and 3 touch no database. No check needs Docker on the host
+# (check 4: the bus suite exits on an unknown AGENTMESH_BUS_TRANSPORT before
+# dbtest.Run starts anything). There is no step that runs `make test` against an
+# unreachable Postgres: the unit set holds packages that need one (internal/pgtest,
+# ADR 0030 Decision 9), and dbtest's two failure texts are proved by check 1 and by
+# the CI jobs gate-negative and gate-negative-no-docker. All scratch files live in a temp dir
 # removed on exit; nothing is written under the repository.
 # shellcheck disable=SC2329  # the step functions run through the group dispatch at the end
 set -euo pipefail
@@ -56,19 +59,7 @@ check_unreachable() {
 	pass "$name"
 }
 
-# --- 2. unit-tests-exclude-conformance -----------------------------------
-check_unit_excludes() {
-	local name=unit-tests-exclude-conformance log="$tmp/unit.log"
-	if AGENTMESH_TEST_POSTGRES_DSN="$BAD_DSN" make test >"$log" 2>&1; then
-		pass "$name"
-	else
-		# Each "--- FAIL" and panic line comes with the three lines after it,
-		# where go test prints the test's own message (a t.Fatalf text).
-		fail "$name" "make test failed with an unreachable Postgres (conformance leaked into the unit set?): $({ grep -E -A 3 '^\s*--- FAIL|^panic' "$log" | grep -vx -- '--' || true; grep -E '^FAIL' "$log" || true; tail -n 5 "$log"; } | tr '\n' ' ')"
-	fi
-}
-
-# --- 3. no-skip-in-test-wiring -------------------------------------------
+# --- 2. no-skip-in-test-wiring -------------------------------------------
 # Call sites only, on any receiver. Limits: /* */ comments are not stripped
 # (the two trees use none) and a // inside a string literal truncates its line.
 check_no_skip() {
@@ -86,7 +77,7 @@ check_no_skip() {
 	fi
 }
 
-# --- 4. generator-reacts-to-schema ---------------------------------------
+# --- 3. generator-reacts-to-schema ---------------------------------------
 # Plain sed to a new file, never sed -i (BSD and GNU differ).
 check_generator() {
 	local name=generator-reacts-to-schema
@@ -116,7 +107,7 @@ check_generator() {
 	pass "$name"
 }
 
-# --- 5. transport-env-rejects-unknown ------------------------------------
+# --- 4. transport-env-rejects-unknown ------------------------------------
 # Docker-free: the suite's TestMain refuses an unknown value before dbtest.Run.
 check_transport_env() {
 	local name=transport-env-rejects-unknown log="$tmp/transport.log"
@@ -130,9 +121,9 @@ check_transport_env() {
 
 # The groups: the steps that run server tests, and the rest. An entry is function=step name; ALL_STEPS is
 # the order of a run without a group.
-SERVER_STEPS=(check_unreachable=postgres-unreachable-fails check_unit_excludes=unit-tests-exclude-conformance check_transport_env=transport-env-rejects-unknown)
+SERVER_STEPS=(check_unreachable=postgres-unreachable-fails check_transport_env=transport-env-rejects-unknown)
 HOST_STEPS=(check_no_skip=no-skip-in-test-wiring check_generator=generator-reacts-to-schema)
-ALL_STEPS=(check_unreachable check_unit_excludes check_no_skip check_generator check_transport_env)
+ALL_STEPS=(check_unreachable check_no_skip check_generator check_transport_env)
 
 step_name() { # step_name FUNCTION: print the step name, or nothing
 	local e

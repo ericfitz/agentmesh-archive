@@ -95,7 +95,6 @@ var gates = []gate{
 	// `dir/*.go`, a suite as `dir/**`). A probe file the block creates is not a path: it does not exist. Rows are matched by
 	// path only; scripts/check-gates-selftest.sh itself selects blocks by comparing block functions (plan.go).
 	{Name: "skip-in-wiring", Tier: "block", Paths: []string{"internal/dbtest/**", "scripts/check-gates.sh", "Makefile"}},
-	{Name: "unit-set-leaks-conformance", Tier: "block", Paths: []string{"Makefile", "scripts/check-gates.sh"}},
 	{Name: "gen-hand-edited", Tier: "block", Paths: []string{"internal/gen/gen.go", "scripts/check-gates.sh", "Makefile", "api/openapi.yaml", "api/oapi-codegen.yaml", "api/oapi-codegen-spec.yaml"}},
 	{Name: "gen-stray-file", Tier: "block", Paths: []string{"internal/gen/**", "Makefile", "api/openapi.yaml", "api/oapi-codegen.yaml", "api/oapi-codegen-spec.yaml"}},
 	{Name: "gen-spec-hand-edited", Tier: "block", Paths: []string{"internal/gen/spec/spec.go", "scripts/check-gates.sh", "Makefile", "api/openapi.yaml", "api/oapi-codegen.yaml", "api/oapi-codegen-spec.yaml"}},

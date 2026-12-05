@@ -1,6 +1,5 @@
 exit 0
 skip skip-in-wiring	not applicable
-skip unit-set-leaks-conformance	not applicable
 skip gen-hand-edited	not applicable
 run gen-stray-file
 skip gen-spec-hand-edited	not applicable

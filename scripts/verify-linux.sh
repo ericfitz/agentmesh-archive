@@ -270,7 +270,7 @@ NET_MADE=1
 if [ "$EXTERNAL_PG" = 0 ]; then
   "$DOCKER" run -d --name "$PG" --network "$NET" \
     -e POSTGRES_USER=agentmesh -e POSTGRES_PASSWORD=agentmesh -e POSTGRES_DB=agentmesh \
-    "$PG_IMAGE" >/dev/null || die 3 "cannot start the Postgres container"
+    "$PG_IMAGE" -c max_connections=400 >/dev/null || die 3 "cannot start the Postgres container"
 
   # The image restarts postgres once during first-boot init, so pg_isready can answer
   # before the final start: require two consecutive answers (as scripts/ci-sim.sh).

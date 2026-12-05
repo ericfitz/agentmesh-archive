@@ -60,6 +60,8 @@ func startPostgresContainer(ctx context.Context) (string, func(), error) {
 		// The module's command starts with "postgres"; Chainguard's entrypoint already ends with it, so the
 		// server would get "postgres postgres -c fsync=off" and exit. The bare script takes the command as is.
 		testcontainers.WithEntrypoint("/usr/bin/docker-entrypoint.sh"),
+		// 400 connections: internal/pgtest's TestParallelStores opens 64 stores at once, each with a pool.
+		testcontainers.WithCmd("postgres", "-c", "fsync=off", "-c", "max_connections=400"),
 	)
 	if err != nil {
 		// Run can return a created container together with the error.

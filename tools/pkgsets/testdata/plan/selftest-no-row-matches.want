@@ -1,6 +1,5 @@
 exit 0
 run skip-in-wiring
-run unit-set-leaks-conformance
 run gen-hand-edited
 run gen-stray-file
 run gen-spec-hand-edited

@@ -25,7 +25,7 @@ skip gate-selftest	not applicable
 run tests	tests
 skip suites	not applicable
 skip check-gates	not applicable
-skip deploy-e2e	not applicable
+run deploy-e2e	make deploy-e2e
 skip pen-check	not applicable
 run vet-cross	make vet-cross
 skip pre-push-selftest	not applicable

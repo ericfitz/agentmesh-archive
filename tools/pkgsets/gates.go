@@ -62,11 +62,11 @@ var gates = []gate{
 	{Name: "check-gates", Tier: "push", Run: "make check-gates", Pkgs: []string{suitePkgs}, Paths: []string{
 		"scripts/check-gates.sh", "internal/dbtest/**", "internal/gen/**", "api/openapi.yaml", "api/oapi-codegen.yaml",
 		"api/oapi-codegen-spec.yaml", "go.mod", "go.sum", "scripts/verify-linux.sh", "scripts/lib/devstate.sh"}},
-	// The main package of the server is affected exactly when a package the server links is, so its entry says "a
-	// package ./cmd/agentmesh-server links". Only code counts: internal/deploy's Binaries input would also select the
-	// row for every client change (plan Task 2.4's verify-client-change case says deploy-e2e is then not applicable).
+	// The main package of a binary is affected exactly when a package the binary links is, so these entries say "a
+	// package `.`, ./cmd/agentmesh-deploy or ./cmd/agentmesh-server links": the test builds and runs the root binary
+	// (e2e_real_test.go) and the image holds the server. Only code counts, not internal/deploy's Binaries input.
 	{Name: "deploy-e2e", Tier: "push", Run: "make deploy-e2e",
-		Pkgs:  []string{"code:" + module + "/internal/deploy", "code:" + module + "/cmd/agentmesh-deploy", "code:" + module + "/cmd/agentmesh-server"},
+		Pkgs:  []string{"code:" + module, "code:" + module + "/internal/deploy", "code:" + module + "/cmd/agentmesh-deploy", "code:" + module + "/cmd/agentmesh-server"},
 		Paths: []string{"Dockerfile", ".dockerignore", "deploy/**"}},
 	{Name: "pen-check", Tier: "push", Run: "make pen-check", Paths: []string{"internal/pki/eku.go", "scripts/pen-gate.sh"}},
 	{Name: "vet-cross", Tier: "push", Run: "make vet-cross", AnyGo: true, Paths: []string{"scripts/vet-tags.sh"}},

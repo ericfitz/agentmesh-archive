@@ -306,19 +306,15 @@ func (in *installer) global() error {
 // ADR 0030 Proposal 8): when config.json defines no default profile, nothing
 // says which server to use, so the line names the two ways to get one.
 func (in *installer) sayNext() error {
-	dir, err := profile.ConfigDir(in.Environ)
-	if err != nil {
-		return err
+	// An unreadable config.json counts as no usable default: the harness steps
+	// are done and must not fail on it.
+	if dir, err := profile.ConfigDir(in.Environ); err == nil {
+		if cfg, err := profile.Load(filepath.Join(dir, "config.json")); err == nil && usableServer(cfg.Profiles["default"]) {
+			in.say("done: restart the harness, then run `agentmesh config` inside each repository")
+			return nil
+		}
 	}
-	cfg, err := profile.Load(filepath.Join(dir, "config.json"))
-	if err != nil {
-		return err
-	}
-	if _, ok := cfg.Profiles["default"]; !ok {
-		in.say("next: run `agentmesh-deploy up` to start a local server, or `agentmesh register -server URL` to use an existing one")
-		return nil
-	}
-	in.say("done: restart the harness, then run `agentmesh config` inside each repository")
+	in.say(nextNoServer)
 	return nil
 }
 

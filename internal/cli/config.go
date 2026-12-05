@@ -137,8 +137,8 @@ func (in *installer) repo(root string) error {
 		// default profile (the built-in fallback always has a server, and
 		// copying it would write a profile with no root_thumbprint).
 		d, ok := cfg.Profiles["default"]
-		if !ok || d.Mode != profile.ModeServer || d.Server == "" {
-			return &usageError{fmt.Sprintf("%s defines no default profile to copy the server from: run agentmesh-deploy up (a local server) or agentmesh register -server URL first", cfg.Path)}
+		if !ok || !usableServer(d) {
+			return &usageError{fmt.Sprintf("%s defines no default server profile to copy the server from: run agentmesh-deploy up (a local server) or agentmesh register -server URL first", cfg.Path)}
 		}
 		id := in.identity
 		if id == "" {
@@ -313,8 +313,21 @@ func (in *installer) repoFile(root string, existing *repoconfig.File, name strin
 	return nil
 }
 
+// usableServer reports whether p is a server profile with a server: the only
+// kind `config` copies from and the only kind that makes `install` stay quiet
+// about where a server comes from.
+func usableServer(p profile.Profile) bool {
+	return p.Mode == profile.ModeServer && p.Server != ""
+}
+
+const nextNoServer = "next: run `agentmesh-deploy up` to start a local server, or `agentmesh register -server URL` to use an existing one"
+
 // nextStep prints what the operator does next.
 func (in *installer) nextStep(cfgDir string, p profile.Profile) {
+	if !usableServer(p) {
+		in.say(nextNoServer)
+		return
+	}
 	cs := credential.Store{Dir: profile.CredentialDir(cfgDir, p.Name)}
 	if !cs.Exists(p.Identity) {
 		in.say("next: run `agentmesh register` to create your credential on %s", p.Server)

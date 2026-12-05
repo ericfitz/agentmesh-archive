@@ -224,7 +224,7 @@ func TestConfigRefusesWithoutDefault(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, stderr := configRefusal(t, e, false)
-	for _, w := range []string{"defines no default profile to copy the server from", "agentmesh-deploy up", "agentmesh register -server URL"} {
+	for _, w := range []string{"defines no default server profile to copy the server from", "agentmesh-deploy up", "agentmesh register -server URL"} {
 		if !strings.Contains(stderr, w) {
 			t.Fatalf("stderr %q lacks %q", stderr, w)
 		}
@@ -567,5 +567,85 @@ func TestConfigRemoveKeepsCredentials(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "agentmesh uninstall -purge") {
 		t.Fatalf("output must mention agentmesh uninstall -purge:\n%s", out.String())
+	}
+}
+
+func TestConfigRefusesLocalOrEmptyDefault(t *testing.T) {
+	for name, d := range map[string]profile.Profile{
+		"local": {Name: "default", Mode: profile.ModeLocal, Identity: "pat"},
+	} {
+		for _, dry := range []bool{false, true} {
+			t.Run(name, func(t *testing.T) {
+				e := newTestEnv(t)
+				e.writeProfile(t, d)
+				before, _ := os.ReadFile(filepath.Join(e.ConfigDir, "config.json"))
+				_, stderr := configRefusal(t, e, dry)
+				for _, w := range []string{"defines no default server profile to copy the server from", "agentmesh-deploy up", "agentmesh register -server URL"} {
+					if !strings.Contains(stderr, w) {
+						t.Fatalf("stderr %q lacks %q", stderr, w)
+					}
+				}
+				after, _ := os.ReadFile(filepath.Join(e.ConfigDir, "config.json"))
+				if !bytes.Equal(before, after) {
+					t.Fatal("a refused config changed config.json")
+				}
+			})
+		}
+	}
+}
+
+func TestConfigNoRegisterLineWithCredential(t *testing.T) {
+	e := newTestEnv(t)
+	e.writeProfile(t, profile.Profile{Name: "default", Mode: profile.ModeServer, Server: "https://h:8443"})
+	repo := filepath.Join(t.TempDir(), "lab-repo")
+	mkRepo(t, repo)
+	dir := profile.CredentialDir(e.ConfigDir, "lab-repo")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "lab-repo"), []byte("key"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := Config(ConfigOptions{Home: e.Home, Cwd: repo, Environ: e.Environ}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out.String(), "agentmesh register") || !strings.Contains(out.String(), "call the register tool") {
+		t.Fatalf("output:\n%s", out.String())
+	}
+}
+
+// The copy is a snapshot: a later change to default does not reach a profile
+// config already wrote (a second run changes nothing).
+func TestConfigCopyIsASnapshot(t *testing.T) {
+	e := newTestEnv(t)
+	e.writeProfile(t, profile.Profile{Name: "default", Mode: profile.ModeServer, Server: "https://one:8443"})
+	repo := filepath.Join(t.TempDir(), "lab-repo")
+	mkRepo(t, repo)
+	o := ConfigOptions{Home: e.Home, Cwd: repo, Environ: e.Environ}
+	if err := Config(o, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	e.writeProfile(t, profile.Profile{Name: "default", Mode: profile.ModeServer, Server: "https://two:8443"})
+	if err := Config(o, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _ := profile.Load(filepath.Join(e.ConfigDir, "config.json"))
+	if got := cfg.Profiles["lab-repo"].Server; got != "https://one:8443" {
+		t.Fatalf("repository profile server = %q, want the first copy", got)
+	}
+}
+
+func TestConfigExistingLocalRepositoryProfileNamesDeploy(t *testing.T) {
+	e := newTestEnv(t)
+	e.writeProfile(t, profile.Profile{Name: "lab-repo", Mode: profile.ModeLocal, Identity: "x"})
+	repo := filepath.Join(t.TempDir(), "lab-repo")
+	mkRepo(t, repo)
+	var out bytes.Buffer
+	if err := Config(ConfigOptions{Home: e.Home, Cwd: repo, Environ: e.Environ}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "agentmesh-deploy up") || strings.Contains(out.String(), "register` to create your credential on \n") {
+		t.Fatalf("output:\n%s", out.String())
 	}
 }

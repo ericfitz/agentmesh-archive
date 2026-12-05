@@ -678,3 +678,30 @@ func TestConfigPromptNamesRegister(t *testing.T) {
 		}
 	}
 }
+
+func TestInstallNextStepWithoutUsableDefault(t *testing.T) {
+	for name, tc := range map[string]struct{ raw string }{
+		"local default (an earlier build)": {`{"profiles":{"default":{"mode":"local"}}}`},
+		"malformed config.json":            {`{"profiles":`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newTestEnv(t)
+			path := filepath.Join(e.ConfigDir, "config.json")
+			if err := os.WriteFile(path, []byte(tc.raw), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			var out bytes.Buffer
+			if err := Install(installClaudeOpts(e), &out); err != nil {
+				t.Fatalf("Install: %v\n%s", err, out.String())
+			}
+			after, _ := os.ReadFile(path)
+			if string(after) != tc.raw {
+				t.Fatalf("config.json changed: %q", after)
+			}
+			lines := strings.Split(strings.TrimRight(out.String(), "\n"), "\n")
+			if last := lines[len(lines)-1]; last != installNextNoServer {
+				t.Fatalf("last line = %q", last)
+			}
+		})
+	}
+}

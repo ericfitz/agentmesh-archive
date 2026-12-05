@@ -5,7 +5,9 @@
 # in its own temporary --dir, never the default directory. Cases that judge the
 # docker calls use a recording docker (scripts/testdata/cats-fake/docker) as
 # AGENTMESH_DOCKER, which then runs the real one. Every case runs; the exit code
-# is 1 when any failed.
+# is 1 when any failed. The docker cases up-starts-postgres-then-server,
+# no-secret-in-arguments and down-removes-network depend on each other (one shared
+# `up`, in that order) and cannot run alone.
 #
 #   scripts/cats-harness-selftest.sh [--real] [--record]
 #
@@ -800,6 +802,45 @@ case_up_after_killed_run() {
   no_containers "$d" || fail "a container or network of $d remains after down"
 }
 
+# The server on the host (CATS_HARNESS_SERVER=native, what Linux runs): only Postgres is a
+# container, published on 127.0.0.1; no server container and no server.env.
+case_native_server() {
+  local d=$TMP/nat pid pgline
+  : >"$DKLOG"
+  AGENTMESH_DOCKER=$FAKE_DOCKER CATS_FAKE_DOCKER_LOG=$DKLOG CATS_HARNESS_SERVER=native h nv1 up --dir "$d"
+  expect_rc 0 "native up on the recording docker" nv1
+  [ "$CASE_FAIL" -eq 0 ] || return 0
+  pgline=$(grep -E -e '^run -d --name agentmesh-cats-[0-9]+-postgres ' "$DKLOG")
+  case "$pgline" in *' -p 127.0.0.1::5432 '*) ;; *) fail "Postgres is not published on 127.0.0.1" ;; esac
+  if grep -q -E -e ' -listen ' "$DKLOG"; then fail "a server container was started"; fi
+  if grep -q -F -e 'server.env' "$DKLOG"; then fail "a docker call names server.env"; fi
+  [ ! -e "$d/server.env" ] || fail "$d/server.env exists"
+  [ ! -e "$d/server.container" ] || fail "$d/server.container exists"
+  pid=$(cat "$d/server.pid")
+  case "$(ps -o command= -p "$pid" 2>/dev/null)" in "$d/agentmesh-server -listen 127.0.0.1:"*) ;; *) fail "the server is not the host process $d/agentmesh-server" ;; esac
+  h nv2 down --dir "$d"
+  expect_rc 0 "down" nv2
+  no_containers "$d" || fail "a container or network of $d remains after down"
+}
+
+# The default selection: with uname saying Linux and CATS_HARNESS_SERVER unset the server is native.
+case_default_mode_linux() {
+  local d=$TMP/dml bin=$TMP/fakeuname
+  mkdir -p "$bin"
+  printf '#!/bin/sh\necho Linux\n' >"$bin/uname"
+  chmod +x "$bin/uname"
+  PATH=$bin:$PATH h dl1 up --dir "$d"
+  expect_rc 0 "up with uname Linux" dl1
+  [ -f "$d/server.container" ] && fail "uname Linux chose the container server"
+  case "$(ps -o command= -p "$(cat "$d/server.pid" 2>/dev/null || echo 0)" 2>/dev/null)" in "$d/agentmesh-server "*) ;; *) fail "uname Linux did not start a native server" ;; esac
+  h dl2 down --dir "$d"
+  expect_rc 0 "down" dl2
+  CATS_HARNESS_SERVER=bogus h dl3 up --dir "$d"
+  expect_rc 2 "an unknown CATS_HARNESS_SERVER" dl3
+  contains dl3 err 'CATS_HARNESS_SERVER: want native or container'
+  [ ! -e "$d" ] || fail "a refused mode left $d"
+}
+
 case_docker_missing() {
   local d=$TMP/dm
   AGENTMESH_DOCKER=/nonexistent/docker h dm1 up --dir "$d"
@@ -828,7 +869,7 @@ case_images_pinned() {
   local pg go
   pg=$(sed -n 's/^PG_IMAGE=//p' "$HARNESS")
   go=$(sed -n 's/^GO_IMAGE=//p' "$HARNESS")
-  grep -q -F -e "PostgresImage  = \"$pg\"" "$ROOT/internal/dbtest/dbtest.go" || fail "PG_IMAGE differs from internal/dbtest.PostgresImage"
+  grep -q -E -e "PostgresImage[[:space:]]*=[[:space:]]*\"$pg\"" "$ROOT/internal/dbtest/dbtest.go" || fail "PG_IMAGE differs from internal/dbtest.PostgresImage"
   [ "$(sed -n 's/^FROM \([^ ]*\) AS build$/\1/p' "$ROOT/Dockerfile")" = "$go" ] || fail "GO_IMAGE differs from the Dockerfile's build image"
 }
 
@@ -872,6 +913,8 @@ run_case up-starts-postgres-then-server case_up_starts_postgres_then_server
 run_case no-secret-in-arguments case_no_secret_in_arguments
 run_case down-removes-network case_down_removes_network
 run_case up-after-killed-run case_up_after_killed_run
+run_case native-server case_native_server
+run_case default-mode-linux case_default_mode_linux
 run_case docker-missing case_docker_missing
 run_case server-does-not-listen case_server_does_not_listen
 run_case images-pinned case_images_pinned

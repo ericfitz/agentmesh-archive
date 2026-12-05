@@ -92,7 +92,7 @@ The enforcement below is plan work, not Eric's decisions (he may overrule it): t
 
 ## Alternatives considered
 
-- A Docker target: heavier, and the native binary is the thing under test (Decision 1).
+- A Docker target: heavier, and the native binary is the thing under test (Decision 1). Superseded by the amendment under Status: the target is now a Linux server over a Postgres container.
 - A CI job: rejected by Eric (Decision 2).
 - A post-commit or pre-push hook: the pre-commit hook blocks before the change lands (Decision 3).
 - A Python normalizer: Go is the repository's language, and `go test`, `make lint` and `windows.yml` cover the tool for free (ruling 1).

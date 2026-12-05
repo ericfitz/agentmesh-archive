@@ -2,8 +2,9 @@
 # cats-harness.sh: the CATS fuzzing campaign harness (issue #30).
 #
 # Builds agentmesh and agentmesh-deploy for the host and agentmesh-server for Linux
-# (GOOS=linux, ADR 0030 Decisions 9 and 13), starts a Postgres container (the image of
-# internal/dbtest) and the server on a private Docker network named agentmesh-cats-<pid>,
+# (GOOS=linux, ADR 0030 Decisions 9 and 13; the host's GOOS when the server runs
+# natively), starts a Postgres container (the image of internal/dbtest) and the server
+# on a private Docker network named agentmesh-cats-<pid>,
 # seeds identities and fixtures, mints bearers and runs the `cats` CLI against
 # api/openapi.yaml. On a host that is not Linux the server runs in a container of the
 # pinned Go image (the binary and the trust directory mounted read-only, published on
@@ -485,7 +486,10 @@ do_up() {
 
   (cd "$REPO" && CGO_ENABLED=0 go build -trimpath -o "$DIR/agentmesh" .) >>"$DIR/harness.log" 2>&1 ||
     { tail -n 20 "$DIR/harness.log" >&2; die 3 "go build failed"; }
-  (cd "$REPO" && CGO_ENABLED=0 GOOS=linux GOARCH="$(go env GOARCH)" go build -trimpath -o "$DIR/agentmesh-server" ./cmd/agentmesh-server) >>"$DIR/harness.log" 2>&1 ||
+  # A container runs a Linux binary; a native server runs the host's (on Linux, the same thing).
+  local server_os=()
+  [ "$MODE" = native ] || server_os=(GOOS=linux "GOARCH=$(go env GOARCH)")
+  (cd "$REPO" && env CGO_ENABLED=0 "${server_os[@]}" go build -trimpath -o "$DIR/agentmesh-server" ./cmd/agentmesh-server) >>"$DIR/harness.log" 2>&1 ||
     { tail -n 20 "$DIR/harness.log" >&2; die 3 "go build failed"; }
   (cd "$REPO" && CGO_ENABLED=0 go build -trimpath -o "$DIR/agentmesh-deploy" ./cmd/agentmesh-deploy) >>"$DIR/harness.log" 2>&1 ||
     { tail -n 20 "$DIR/harness.log" >&2; die 3 "go build failed"; }

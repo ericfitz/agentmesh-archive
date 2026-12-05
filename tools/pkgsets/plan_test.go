@@ -173,7 +173,7 @@ func TestPlanSelections(t *testing.T) {
 		{"one anchored exit script", []string{"-gate", "check"}, "scripts/m7-exit-checks.sh\n", []string{"m7", "anchors-check"}},
 		{"makefile one target", []string{"-gate", "check", "-old-makefile", "testdata/plan/makefile-one-target.old"}, "Makefile\n", []string{"spec-lint", "tests"}},
 		{"makefile help text only", []string{"-gate", "check", "-old-makefile", "testdata/plan/makefile-help-text-only.old"}, "Makefile\n", nil},
-		{"dockerfile at verify", []string{"-gate", "verify"}, "Dockerfile\n", []string{"hooks-check", "deploy-e2e"}},
+		{"dockerfile at verify", []string{"-gate", "verify"}, "Dockerfile\n", []string{"hooks-check", "deploy-e2e", "cats-selftest"}},
 		{"dockerfile at check", []string{"-gate", "check"}, "Dockerfile\n", nil},
 		{"makefile lint recipe", []string{"-gate", "check", "-old-makefile", "testdata/plan/makefile-lint-recipe.old"}, "Makefile\n", []string{"lint", "tests"}},
 		{"makefile test recipe", []string{"-gate", "check", "-old-makefile", "testdata/plan/makefile-test-filter.old"}, "Makefile\n", []string{"anchors-check", "tests"}},

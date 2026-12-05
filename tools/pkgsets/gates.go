@@ -88,7 +88,8 @@ var gates = []gate{
 	{Name: "cats-selftest", Tier: "push", Run: "make cats-selftest", Paths: []string{
 		".githooks/pre-commit", "scripts/cats-harness.sh", "scripts/cats-harness-selftest.sh", "scripts/cats-precommit.sh",
 		"scripts/cats-precommit-selftest.sh", "scripts/testdata/cats-fake/**", "scripts/testdata/cats-harness/**",
-		"tools/catscheck/**", "api/cats-false-positives.yaml", "scripts/lib/devstate.sh"}},
+		"tools/catscheck/**", "api/cats-false-positives.yaml", "scripts/lib/devstate.sh",
+		"Dockerfile", "internal/dbtest/dbtest.go"}}, // the last two are what the images-pinned case reads
 
 	// Paths no step of either tier tests (plan ruling 32): what tests them instead is in Why.
 	{Name: "none-docs", Tier: "none", Paths: []string{"docs/**", "*.md"},

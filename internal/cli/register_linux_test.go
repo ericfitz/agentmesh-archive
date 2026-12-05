@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -21,29 +22,22 @@ import (
 	"github.com/ericfitz/agentmesh/internal/core"
 	"github.com/ericfitz/agentmesh/internal/core/identities"
 	"github.com/ericfitz/agentmesh/internal/credential"
+	"github.com/ericfitz/agentmesh/internal/pgtest"
 	"github.com/ericfitz/agentmesh/internal/pki"
 	"github.com/ericfitz/agentmesh/internal/profile"
 	"github.com/ericfitz/agentmesh/internal/server/cmd"
-	"github.com/ericfitz/agentmesh/internal/store/sqlite"
+	"github.com/ericfitz/agentmesh/internal/store"
+	"github.com/ericfitz/agentmesh/internal/store/postgres"
 )
 
 func TestRegisterCreatesServerProfile(t *testing.T) {
 	ctx := context.Background()
 	e := newTestEnv(t)
 
-	start := func(t *testing.T, db string, extra ...string) string {
+	// service is the identities service over the server's database.
+	service := func(t *testing.T, p *pgServer) identities.Service {
 		t.Helper()
-		return startServer(t, db, extra...)
-	}
-	// service opens a second handle on the server's SQLite file.
-	service := func(t *testing.T, db string) identities.Service {
-		t.Helper()
-		st, err := sqlite.Open(ctx, db, sqlite.Options{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = st.Close() })
-		c, err := core.New(st, core.Defaults(), core.Options{})
+		c, err := core.New(p.Store, core.Defaults(), core.Options{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -55,9 +49,9 @@ func TestRegisterCreatesServerProfile(t *testing.T) {
 		return code, out.String(), errb.String()
 	}
 
-	db := filepath.Join(t.TempDir(), "srv.sqlite")
-	base := start(t, db)
-	svc := service(t, db)
+	srv := startServer(t)
+	base := srv.Base
+	svc := service(t, srv)
 	credDir := profile.CredentialDir(e.ConfigDir, "lab")
 
 	code, out, errs := register("-profile", "lab", "-server", base, "-identity", "pat")
@@ -174,9 +168,9 @@ func TestRegisterCreatesServerProfile(t *testing.T) {
 	}
 
 	// Enrollment mode: refused without a token, and nothing is written.
-	db2 := filepath.Join(t.TempDir(), "enroll.sqlite")
-	base2 := start(t, db2, "-registration", "enrollment")
-	svc2 := service(t, db2)
+	srv2 := startServer(t, "-registration", "enrollment")
+	base2 := srv2.Base
+	svc2 := service(t, srv2)
 	code, _, errs = register("-profile", "corp", "-server", base2, "-identity", "pat")
 	if code != 1 || !strings.Contains(errs, "forbidden") {
 		t.Fatalf("no token: code %d %q", code, errs)
@@ -203,15 +197,34 @@ func TestRegisterCreatesServerProfile(t *testing.T) {
 	}
 }
 
-// startServer runs `agentmesh-server` on a loopback port over db and returns
-// its base URL.
-func startServer(t *testing.T, db string, extra ...string) string {
+// pgServer is a schema of the test Postgres with the trust fixture's
+// intermediate installed, and (after start) `agentmesh-server` serving it.
+type pgServer struct {
+	DSN   string
+	Store store.Store // a handle on the server's database, for the test's own writes
+	Trust *trusttest.Fixture
+	Base  string // set by start
+}
+
+// newPGServer makes the database and installs the fixture's intermediate; it
+// serves nothing yet, so a test can run host commands first (see admin).
+func newPGServer(t *testing.T) *pgServer {
 	t.Helper()
-	ctx := context.Background()
-	sctx, cancel := context.WithCancel(ctx)
+	dsn := pgtest.DSN(t)
+	st := pgtest.OpenDSN(t, dsn, postgres.Options{})
+	fx := trusttest.New(t, time.Time{})
+	fx.InstallStore(t, st)
+	return &pgServer{DSN: dsn, Store: st, Trust: fx}
+}
+
+// start runs `agentmesh-server` on a loopback port over the database until
+// the test ends, and returns its base URL.
+func (p *pgServer) start(t *testing.T, extra ...string) string {
+	t.Helper()
+	sctx, cancel := context.WithCancel(context.Background())
 	out, errb := &testkit.LockedBuffer{}, &testkit.LockedBuffer{}
 	done := make(chan int, 1)
-	args := append([]string{"-listen", "127.0.0.1:0", "-sqlite", db}, trusttest.SQLiteSets(t, db)...)
+	args := append([]string{"-listen", "127.0.0.1:0", "-postgres", p.DSN}, p.Trust.Sets()...)
 	args = append(args, extra...)
 	go func() { done <- cmd.Run(sctx, args, nil, out, errb) }()
 	t.Cleanup(func() {
@@ -226,7 +239,8 @@ func startServer(t *testing.T, db string, extra ...string) string {
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
 		if m := re.FindStringSubmatch(out.String()); m != nil {
-			return "http://" + m[1]
+			p.Base = "http://" + m[1]
+			return p.Base
 		}
 		select {
 		case code := <-done:
@@ -238,20 +252,32 @@ func startServer(t *testing.T, db string, extra ...string) string {
 	return ""
 }
 
+// admin runs `agentmesh-server admin` over the database; set is the settings
+// (-set arguments) the command needs, nil for none.
+func (p *pgServer) admin(ctx context.Context, set []string, args ...string) (int, string) {
+	var so, se bytes.Buffer
+	a := append([]string{"-postgres", p.DSN}, set...)
+	code := cmd.RunAdmin(ctx, append(a, args...), nil, &so, &se)
+	return code, so.String() + se.String()
+}
+
+// startServer makes the database and serves it.
+func startServer(t *testing.T, extra ...string) *pgServer {
+	t.Helper()
+	p := newPGServer(t)
+	p.start(t, extra...)
+	return p
+}
+
 // TestRegisterPendingKeyReuse: the server commits the registration but the
 // response is lost; the key survives as a pending file and the retry, with the
 // same (now consumed) enrollment token, registers the same key.
 func TestRegisterPendingKeyReuse(t *testing.T) {
 	ctx := context.Background()
 	e := newTestEnv(t)
-	db := filepath.Join(t.TempDir(), "enroll.sqlite")
-	base := startServer(t, db, "-registration", "enrollment")
-	st, err := sqlite.Open(ctx, db, sqlite.Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
-	c, err := core.New(st, core.Defaults(), core.Options{})
+	srv := startServer(t, "-registration", "enrollment")
+	base := srv.Base
+	c, err := core.New(srv.Store, core.Defaults(), core.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -361,7 +387,7 @@ func TestRegisterPendingKeyReuse(t *testing.T) {
 func TestRegisterPendingConflictAndStale(t *testing.T) {
 	ctx := context.Background()
 	e := newTestEnv(t)
-	base := startServer(t, filepath.Join(t.TempDir(), "srv.sqlite"))
+	base := startServer(t).Base
 	register := func() (int, string, string) {
 		var out, errb testkit.LockedBuffer
 		code := RunRegister(ctx, []string{"-profile", "lab", "-server", base, "-identity", "pat"}, e.Environ, nil, &out, &errb)
@@ -403,7 +429,7 @@ func TestRegisterPendingConflictAndStale(t *testing.T) {
 func TestRegisterWritesTrustMembers(t *testing.T) {
 	ctx := context.Background()
 	e := newTestEnv(t)
-	base := startServer(t, filepath.Join(t.TempDir(), "srv.sqlite"))
+	base := startServer(t).Base
 	thumb, inst := discoverTrust(t, base)
 	register := func(args ...string) (int, string) {
 		var out, errb testkit.LockedBuffer

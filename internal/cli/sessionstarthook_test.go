@@ -26,7 +26,7 @@ func TestSessionStartHook(t *testing.T) {
 	}
 
 	// No identity resolves: silent, exit 0, one record in the hook log.
-	e.writeProfile(t, profile.Profile{Name: "default", Mode: profile.ModeLocal})
+	e.writeProfile(t, profile.Profile{Name: "default", Mode: profile.ModeServer, Server: "http://127.0.0.1:1"})
 	if code, out := run(e.Environ, `{"cwd":""}`); code != 0 || out != "" {
 		t.Fatalf("no identity: exit %d stdout %q", code, out)
 	}

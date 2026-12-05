@@ -9,7 +9,6 @@ import (
 	"github.com/ericfitz/agentmesh/internal/testkit"
 
 	"github.com/ericfitz/agentmesh/internal/bus"
-	"github.com/ericfitz/agentmesh/internal/sessionstate"
 )
 
 func runAS(t *testing.T, e *serverEnv, args ...string) (int, string, string) {
@@ -26,7 +25,7 @@ func TestAgentStatusSetLocatesSession(t *testing.T) {
 	if code != 2 || !strings.Contains(se, errNoSession.Error()) {
 		t.Fatalf("no state file: exit %d stderr %q", code, se)
 	}
-	sess := parkServerSession(t, e)
+	sess := parkSession(t, e)
 	code, so, se := runAS(t, e, "set", "-problem", "p", "planning", "the plan")
 	if code != 0 || se != "" {
 		t.Fatalf("set: exit %d stderr %q", code, se)
@@ -55,7 +54,7 @@ func TestAgentStatusSetLocatesSession(t *testing.T) {
 
 func TestAgentStatusSetArity(t *testing.T) {
 	e := newServerEnv(t)
-	parkServerSession(t, e)
+	parkSession(t, e)
 	for _, args := range [][]string{{"set", "planning"}, {"set", "planning", "a", "b"}, {"list", "x"}, {"history"}, {"history", "a", "b"}, {"bogus"}, {}} {
 		if code, _, _ := runAS(t, e, args...); code != 2 {
 			t.Errorf("%v: exit %d, want 2", args, code)
@@ -65,7 +64,7 @@ func TestAgentStatusSetArity(t *testing.T) {
 
 func TestAgentStatusUnknownTagExit1(t *testing.T) {
 	e := newServerEnv(t)
-	sess := parkServerSession(t, e)
+	sess := parkSession(t, e)
 	code, so, se := runAS(t, e, "set", "-session", sess.ID, "bogus", "x")
 	if code != 1 || so != "" || !strings.HasPrefix(se, "agentmesh: validation: request body: /tag: value must be one of ") {
 		t.Fatalf("exit %d stdout %q stderr %q", code, so, se)
@@ -82,7 +81,7 @@ func TestAgentStatusListAndHistoryJSON(t *testing.T) {
 	if code != 0 || strings.TrimSpace(so) != "[]" {
 		t.Fatalf("empty history: exit %d stdout %q", code, so)
 	}
-	sess := parkServerSession(t, e)
+	sess := parkSession(t, e)
 	for _, tag := range []string{"planning", "implementing"} {
 		if code, _, se := runAS(t, e, "set", "-session", sess.ID, tag, "t-"+tag); code != 0 {
 			t.Fatalf("set %s: %d %q", tag, code, se)
@@ -124,16 +123,4 @@ func TestUsageNamesAgentStatus(t *testing.T) {
 	if _, ok := commands["agent-status"]; !ok {
 		t.Fatal("agent-status is not dispatched")
 	}
-}
-
-// parkServerSession opens a session for pat on general and writes its state file.
-func parkServerSession(t *testing.T, e *serverEnv) bus.Session {
-	t.Helper()
-	sess, err := e.conn(t, "pat").Bus.Open(context.Background(), bus.OpenSessionInput{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	e.writeState(t, sessionstate.File{Session: sess.ID, Identity: "pat", Profile: "default", DisplayName: sess.DisplayName, ResumeToken: sess.ResumeToken,
-		HarnessPID: testHarness.Pid, HarnessStart: testHarness.Start, HarnessClient: "claude-code", Primary: true, OpenedAt: 1})
-	return sess
 }

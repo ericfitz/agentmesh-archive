@@ -1,13 +1,10 @@
 package cli
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"strings"
 	"testing"
-
-	"github.com/ericfitz/agentmesh/internal/server/cmd"
 )
 
 func TestRotateSignsIn(t *testing.T) {
@@ -18,9 +15,8 @@ func TestRotateSignsIn(t *testing.T) {
 		{"admins", "add", "-issuer", "corp", "-email", "eric@corp.example"},
 		{"admins", "add", "-identity", "sam"},
 	} {
-		var so, se bytes.Buffer
-		if code := cmd.RunAdmin(ctx, append([]string{"-sqlite", hs.db, "-set", hs.set}, args...), nil, &so, &se); code != 0 {
-			t.Fatalf("%v: %d %s%s", args, code, so.String(), se.String())
+		if code, out := hs.srv.admin(ctx, []string{"-set", hs.set}, args...); code != 0 {
+			t.Fatalf("%v: %d %s", args, code, out)
 		}
 	}
 	run := runner(e, RunSigningKeys)

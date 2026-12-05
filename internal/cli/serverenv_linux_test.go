@@ -14,6 +14,7 @@ import (
 	"github.com/ericfitz/agentmesh/internal/procs"
 	"github.com/ericfitz/agentmesh/internal/profile"
 	"github.com/ericfitz/agentmesh/internal/servertest"
+	"github.com/ericfitz/agentmesh/internal/store"
 )
 
 func init() { runTests = pgtest.Run }
@@ -93,6 +94,23 @@ func (e *serverEnv) conn(t *testing.T, identity string, tune ...func(*client.Opt
 func (e *serverEnv) subscribeRaw(t *testing.T, identity, channel string) {
 	t.Helper()
 	pgtest.SubscribeRaw(t, e.srv.Store, identity, channel)
+}
+
+// lapse expires the session's lease a day ago, past the skew, as a session
+// whose harness idled longer than the lease: the next write needs a resume.
+func (e *serverEnv) lapse(t *testing.T, session string) {
+	t.Helper()
+	now := time.Now
+	if e.now != nil {
+		now = e.now
+	}
+	until := now().Add(-24 * time.Hour).UnixMilli()
+	err := e.srv.Store.Tx(context.Background(), func(ctx context.Context, tx store.Tx) error {
+		return tx.RenewLease(ctx, session, until)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 }
 
 // adminServerEnv makes pat an administrator of a fresh server.

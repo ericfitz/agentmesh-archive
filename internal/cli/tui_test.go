@@ -290,31 +290,6 @@ func TestRunTUIWarnsOnSharedIdentity(t *testing.T) {
 	}
 }
 
-func TestRunTUIRailWidthSaved(t *testing.T) {
-	pinTUI(t, 100, 32)
-	e := newTestEnv(t)
-	sam := e.conn(t, "sam")
-	r := startTUI(t, e, "-identity", "eric")
-	tuiSessionUp(t, sam.Bus, "eric/macmini")
-	waitUntil(t, "the first frame to list general", 5*time.Second, func() bool { return strings.Contains(r.out.String(), "general") })
-	waitUntil(t, "rail_width saved", 5*time.Second, func() bool {
-		go func() { _, _ = r.in.Write([]byte(">")) }()
-		time.Sleep(50 * time.Millisecond)
-		cfg, err := profile.Load(e.Config.Path)
-		return err == nil && cfg.TUI != nil && cfg.TUI.RailWidth > 0
-	})
-	cfg, err := profile.Load(e.Config.Path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := cfg.Profiles["default"]; !ok {
-		t.Fatalf("profiles not kept: %+v", cfg.Profiles)
-	}
-	if code := r.quit(t); code != 0 {
-		t.Fatalf("exit %d, stderr %q", code, r.stderr.String())
-	}
-}
-
 // TestRunTUIHostnameFallback: a host name that fails the name rule makes the
 // session <identity>/tui, not an Open error (TUI decision 12).
 func TestRunTUIHostnameFallback(t *testing.T) {

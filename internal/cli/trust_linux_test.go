@@ -3,7 +3,6 @@ package cli
 import (
 	"context"
 	"net/http"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -19,7 +18,7 @@ import (
 func TestOneShotCallsDiscoverOnce(t *testing.T) {
 	ctx := context.Background()
 	e := newTestEnv(t)
-	base := startServer(t, filepath.Join(t.TempDir(), "srv.sqlite"))
+	base := startServer(t).Base
 	var out, errb testkit.LockedBuffer
 	if code := RunRegister(ctx, []string{"-profile", "lab", "-server", base, "-identity", "pat"}, e.Environ, nil, &out, &errb); code != 0 {
 		t.Fatalf("register: %d %q", code, errb.String())
@@ -45,7 +44,7 @@ func TestOneShotCallsDiscoverOnce(t *testing.T) {
 func TestRegisterRefusalLeavesNoPendingKey(t *testing.T) {
 	ctx := context.Background()
 	e := newTestEnv(t)
-	base := startServer(t, filepath.Join(t.TempDir(), "srv.sqlite"))
+	base := startServer(t).Base
 	var out, errb testkit.LockedBuffer
 	code := RunRegister(ctx, []string{"-profile", "lab", "-server", base, "-identity", "pat", "-root-thumbprint", strings.Repeat("A", 43)}, e.Environ, nil, &out, &errb)
 	if code != 2 || !strings.Contains(errb.String(), "expects root") {

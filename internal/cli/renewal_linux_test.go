@@ -3,7 +3,6 @@ package cli
 import (
 	"context"
 	"net/http"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -14,7 +13,6 @@ import (
 	"github.com/ericfitz/agentmesh/internal/core"
 	"github.com/ericfitz/agentmesh/internal/core/identities"
 	"github.com/ericfitz/agentmesh/internal/gen"
-	"github.com/ericfitz/agentmesh/internal/store/sqlite"
 	"github.com/ericfitz/agentmesh/internal/testkit"
 	"github.com/ericfitz/agentmesh/internal/trusttest"
 )
@@ -26,20 +24,15 @@ import (
 func TestForcedRenewalWakesWatchOnce(t *testing.T) {
 	ctx := context.Background()
 	e := newTestEnv(t)
-	db := filepath.Join(t.TempDir(), "srv.sqlite")
-	base := startServer(t, db)
+	srv := startServer(t)
+	base := srv.Base
 	for _, p := range [][2]string{{"lab", "pat"}, {"adm", "adm"}} {
 		var out, errb testkit.LockedBuffer
 		if code := RunRegister(ctx, []string{"-profile", p[0], "-server", base, "-identity", p[1]}, e.Environ, nil, &out, &errb); code != 0 {
 			t.Fatalf("register %s: %d %q", p[1], code, errb.String())
 		}
 	}
-	st, err := sqlite.Open(ctx, db, sqlite.Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
-	cr, err := core.New(st, core.Defaults(), core.Options{})
+	cr, err := core.New(srv.Store, core.Defaults(), core.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +66,7 @@ func TestForcedRenewalWakesWatchOnce(t *testing.T) {
 	// The forced renewal needs the human claim (ADR 0019 Decision 28) and this
 	// server has no provider: adm's human bearer is signed by a fresh leaf row,
 	// which a listing makes the server load.
-	priv, leaf := trusttest.SQLiteFixture(t, db).Leaf(t, cr, time.Now(), 24*time.Hour)
+	priv, leaf := srv.Trust.Leaf(t, cr, time.Now(), 24*time.Hour)
 	if _, err := adm.Bus.ListSigningKeys(ctx); err != nil {
 		t.Fatal(err)
 	}

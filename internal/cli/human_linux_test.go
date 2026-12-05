@@ -1,13 +1,11 @@
 package cli
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"io"
 	"net"
 	"net/http"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -21,14 +19,12 @@ import (
 	"github.com/ericfitz/agentmesh/internal/gen"
 	"github.com/ericfitz/agentmesh/internal/oidctest"
 	"github.com/ericfitz/agentmesh/internal/profile"
-	"github.com/ericfitz/agentmesh/internal/server/cmd"
 	"github.com/ericfitz/agentmesh/internal/testkit"
-	"github.com/ericfitz/agentmesh/internal/trusttest"
 )
 
 func startHumanServer(t *testing.T, e *testEnv, profileName string) *humanServer {
 	t.Helper()
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx := context.Background()
 	prov := oidctest.New(t, oidctest.Options{Audience: "pai", ClientID: "cid", RefreshTokens: true,
 		Claims: map[string]any{"sub": "u1", "email": "eric@corp.example"}})
 	issuers, err := json.Marshal([]map[string]any{{"name": "corp", "issuer": prov.URL(), "jwks_uri": prov.JWKSURI(), "audience": "pai"}})
@@ -36,36 +32,11 @@ func startHumanServer(t *testing.T, e *testEnv, profileName string) *humanServer
 		t.Fatal(err)
 	}
 	set := "issuers=" + string(issuers)
-	srvOut, srvErr := &testkit.LockedBuffer{}, &testkit.LockedBuffer{}
-	done := make(chan int, 1)
-	// Made before the stop cleanup is registered, so its RemoveAll runs after
-	// the server has closed the database (Windows refuses to delete an open file).
-	db := filepath.Join(t.TempDir(), "srv.sqlite")
-	var so, se bytes.Buffer
-	if code := cmd.RunAdmin(ctx, []string{"-sqlite", db, "-set", set, "users", "add", "-issuer", "corp", "-email", "eric@corp.example"}, nil, &so, &se); code != 0 {
-		t.Fatalf("users add: %d %s%s", code, so.String(), se.String())
+	srv := newPGServer(t)
+	if code, out := srv.admin(ctx, []string{"-set", set}, "users", "add", "-issuer", "corp", "-email", "eric@corp.example"); code != 0 {
+		t.Fatalf("users add: %d %s", code, out)
 	}
-	go func() {
-		done <- cmd.Run(ctx, append([]string{"-listen", "127.0.0.1:0", "-sqlite", db, "-set", set}, trusttest.SQLiteSets(t, db)...), nil, srvOut, srvErr)
-	}()
-	t.Cleanup(func() {
-		cancel()
-		select {
-		case <-done:
-		case <-time.After(15 * time.Second):
-			t.Error("server did not stop")
-		}
-	})
-	re := regexp.MustCompile(`listening on (\S+) `)
-	base := ""
-	for deadline := time.Now().Add(10 * time.Second); base == "" && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
-		if m := re.FindStringSubmatch(srvOut.String()); m != nil {
-			base = "http://" + m[1]
-		}
-	}
-	if base == "" {
-		t.Fatalf("no listening line: %s %s", srvOut.String(), srvErr.String())
-	}
+	base := srv.start(t, "-set", set)
 
 	gc, err := gen.NewClientWithResponses(base)
 	if err != nil {
@@ -90,7 +61,7 @@ func startHumanServer(t *testing.T, e *testEnv, profileName string) *humanServer
 	e.writeProfile(t, profile.Profile{Name: profileName, Mode: profile.ModeServer, Server: base,
 		OIDC: &profile.OIDC{Issuer: prov.URL(), ClientID: "cid", RedirectPort: port, Scopes: []string{"openid", "email"}}})
 
-	h := &humanServer{base: base, db: db, set: set, prov: prov, browser: &browserSeam{}}
+	h := &humanServer{base: base, srv: srv, set: set, prov: prov, browser: &browserSeam{}}
 	prev := testOpenBrowser
 	testOpenBrowser = h.browser.open
 	t.Cleanup(func() { testOpenBrowser = prev })
@@ -147,7 +118,7 @@ func TestLoginHumanStdoutFailure(t *testing.T) {
 // in profile "lab", and the profile itself written with an oidc setting.
 type humanServer struct {
 	base    string
-	db      string // the server's SQLite file
+	srv     *pgServer
 	set     string // the issuers setting
 	prov    *oidctest.Provider
 	browser *browserSeam

@@ -255,12 +255,20 @@ func TestMCPOnly(t *testing.T) {
 				t.Errorf("%s: exit %d, stdout %q, stderr %q", c, r.Code, r.Stdout, r.Stderr)
 			}
 		}
-		_ = filepath.WalkDir(fresh, func(p string, d fs.DirEntry, err error) error {
-			if err == nil && !d.IsDir() && strings.Contains(d.Name(), ".sqlite") {
-				t.Errorf("the refused run created %s", p)
+		// The refused runs wrote nothing: config.json is the only file under the
+		// fresh home.
+		var files []string
+		if err := filepath.WalkDir(fresh, func(p string, d fs.DirEntry, err error) error {
+			if err == nil && !d.IsDir() {
+				files = append(files, p)
 			}
-			return nil
-		})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if len(files) != 1 || files[0] != path {
+			t.Errorf("the refused runs left %v, want only %s", files, path)
+		}
 	})
 }
 

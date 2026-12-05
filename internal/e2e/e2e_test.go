@@ -237,12 +237,13 @@ var (
 	listeningRE = regexp.MustCompile(`agentmesh server listening on (\S+) \((postgres), registration (\S+), issuer (\S+), leaf (\S+) until (\S+)\)`)
 )
 
-// bootstrapCA gives the server that will run over the Postgres database dsn a CA,
-// through the built binaries (ADR 0019 section 7): `agentmesh-deploy ca init`
-// and `ca sign` in dir, `agentmesh-server admin ca csr` and `ca install` against the
-// database (dsn goes through the child's environment). It returns the server's three trust settings as arguments. home is any
-// directory the binaries may use as their own home. The commands are not
-// idempotent: a second call for one dir fails at `ca init`.
+// bootstrapCA gives the server that will run over the Postgres database dsn a
+// CA, through the built binaries (ADR 0019 section 7): `agentmesh-deploy ca
+// init` and `ca sign` in dir, `agentmesh-server admin ca csr` and `ca install`
+// against the database (dsn goes through the child's environment). It returns
+// the server's three trust settings as arguments. home is any directory the
+// binaries may use as their own home. The commands are not idempotent: a
+// second call for one dir fails at `ca init`.
 func bootstrapCA(home, dir, dsn string) ([]string, error) {
 	rootDir := filepath.Join(dir, "ca")
 	sets := []string{
@@ -286,17 +287,20 @@ func startFixture(root string) (*fixture, error) {
 		srvOut: &testkit.LockedBuffer{}, srvErr: &testkit.LockedBuffer{}, srvDone: make(chan struct{})}
 	dsn, drop, err := pgtest.Schema()
 	if err != nil {
+		f.Close()
 		return nil, err
 	}
 	f.dsn, f.drop = dsn, drop
+	// From here a failure returns f, so runMain's stopServer drops the schema
+	// and stops the provider and the proxy (it copes with a server never started).
 	for _, h := range []string{f.homeA, f.homeB, f.homeC, filepath.Join(root, "home-server")} {
 		if err := os.MkdirAll(h, 0o700); err != nil {
-			return nil, err
+			return f, err
 		}
 	}
 	check, err := respcheck.New(server.Spec())
 	if err != nil {
-		return nil, err
+		return f, err
 	}
 	f.check = check
 	f.proxyURL, f.setUpstream, f.closeProxy = e2ekit.NewLateProxy(f.check, f.violations.add)
@@ -312,7 +316,8 @@ func startFixture(root string) (*fixture, error) {
 	f.srv.Env = append(e2ekit.Environ(filepath.Join(root, "home-server")), dsnEnv(f.dsn)...)
 	f.srv.Stdout, f.srv.Stderr = f.srvOut, f.srvErr
 	if err := f.srv.Start(); err != nil {
-		return nil, err
+		f.srv = nil // never started: stopServer has no process to stop
+		return f, err
 	}
 	go func() {
 		err := f.srv.Wait()
@@ -380,7 +385,12 @@ func (f *fixture) stopServer() int {
 		defer f.drop() // after the server is down
 	}
 	defer f.Close()
-	defer f.closeProxy() // after the server is down; Close waits for in-flight proxy calls
+	if f.closeProxy != nil {
+		defer f.closeProxy() // after the server is down; Close waits for in-flight proxy calls
+	}
+	if f.srv == nil {
+		return 0 // the server never started (a failure before its start)
+	}
 	select {
 	case <-f.srvDone:
 		return f.srvCode
@@ -1172,5 +1182,19 @@ func TestClientHasNoCACommand(t *testing.T) {
 	r := run(fx.homeA, "ca", "init", "-dir", t.TempDir())
 	if r.Code != 2 || !strings.Contains(r.Stderr, `unknown command "ca"`) {
 		t.Fatalf("ca init: exit %d, stdout %q, stderr %q", r.Code, r.Stdout, r.Stderr)
+	}
+}
+
+// TestStopServerWithoutProcess: a fixture whose start failed before the server
+// ran (a failed bootstrapCA, say) is stopped without a panic, so TestMain
+// reports the real error. It also drops the schema it was given.
+func TestStopServerWithoutProcess(t *testing.T) {
+	dropped := false
+	f := &fixture{HumanFx: e2ekit.NewHumanFx(), drop: func() { dropped = true }}
+	if code := f.stopServer(); code != 0 {
+		t.Fatalf("stopServer without a process returned %d, want 0", code)
+	}
+	if !dropped {
+		t.Fatal("stopServer did not drop the schema")
 	}
 }

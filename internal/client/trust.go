@@ -23,13 +23,6 @@ import (
 // discoverTimeout bounds the discover call of ensureTrust (spec 4.10).
 const discoverTimeout = 10 * time.Second
 
-// ensureTrust is what a process does once when it opens the Bus of a server
-// profile (Ruling 24): Store.Check against the profile; unless o.NoDiscover,
-// GET /v1/discover within 10 seconds, then Store.Accept and Store.Apply. Every
-// refusal is a ResolveError (exit 2), except an unreachable server with no pin,
-// which is the error of a call to it. The returned Store is the profile's trust
-// directory whether or not it holds a pin; use wrapTrust to put the layer on a
-// Bus.
 // DiscoverError is Open's failure to reach the server for first contact: no
 // pin is held, so there is no trust to go on with. It is not a ResolveError
 // (the operator changes nothing in a flag or a file); a caller that answers in
@@ -51,6 +44,13 @@ func (e *DiscoverError) Error() string {
 
 func (e *DiscoverError) Unwrap() error { return e.Err }
 
+// ensureTrust is what a process does once when it opens the Bus of a server
+// profile (Ruling 24): Store.Check against the profile; unless o.NoDiscover,
+// GET /v1/discover within 10 seconds, then Store.Accept and Store.Apply. Every
+// refusal is a ResolveError (exit 2), except an unreachable server with no pin,
+// which is the error of a call to it. The returned Store is the profile's trust
+// directory whether or not it holds a pin; use wrapTrust to put the layer on a
+// Bus.
 func ensureTrust(ctx context.Context, o Options, r Resolved, plain *gen.ClientWithResponses) (trust.Store, error) {
 	p := r.Profile
 	st := trust.Store{Dir: trust.Dir(r.ConfigDir, p.Name)}

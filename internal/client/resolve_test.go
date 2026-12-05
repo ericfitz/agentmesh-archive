@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -443,4 +444,27 @@ func TestBuiltInDefaultNamesDeploy(t *testing.T) {
 			t.Fatalf("Open = %v, want the missing-credential error without the deploy hint", err)
 		}
 	})
+}
+
+// refusingTransport answers every request as a closed port does.
+type refusingTransport struct{}
+
+func (refusingTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, errors.New("connect: connection refused")
+}
+
+// TestBuiltInDefaultDiscoverErrorNamesDeploy: with no config.json and no server
+// answering at the built-in default's address (the HTTP client refuses), Open fails first contact with a
+// *DiscoverError whose text names the two ways to get a server (plan 3 ruling 8).
+func TestBuiltInDefaultDiscoverErrorNamesDeploy(t *testing.T) {
+	e := testkit.NewProfileEnv(t)
+	saveCredential(t, e, "default", "pat")
+	_, err := Open(context.Background(), Options{Cwd: t.TempDir(), Environ: e.Environ, Identity: "pat", HTTP: &http.Client{Transport: refusingTransport{}}})
+	var de *DiscoverError
+	if !errors.As(err, &de) {
+		t.Fatalf("Open = %T %v, want a *DiscoverError", err, err)
+	}
+	if !strings.Contains(err.Error(), "agentmesh-deploy up") {
+		t.Fatalf("Open = %v, want the deploy hint", err)
+	}
 }

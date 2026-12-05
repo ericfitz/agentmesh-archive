@@ -101,19 +101,25 @@ func (s *Store) run(ctx context.Context, k kind, fn func(context.Context, store.
 // the core converted to an application error inside fn (bus.Error keeps the
 // driver error as its cause and exposes it through Underlying): the retry must
 // not depend on how fn chose to return the failure.
-func (s *Store) retryable(err error) bool {
-	if s.d.IsRetryable(err) {
+func (s *Store) retryable(err error) bool { return viaCause(err, s.d.IsRetryable) }
+
+// viaCause reports whether is holds for err or for the cause an application
+// error in its chain kept (see retryable).
+func viaCause(err error, is func(error) bool) bool {
+	if is(err) {
 		return true
 	}
 	var u interface{ Underlying() error }
-	return errors.As(err, &u) && u.Underlying() != nil && s.d.IsRetryable(u.Underlying())
+	return errors.As(err, &u) && u.Underlying() != nil && is(u.Underlying())
 }
 
 // isOutage reports a failure of the connection or the handle itself (the
 // database is closed or unreachable), as opposed to a failure of a statement.
 // It is a store outage, not a bug: store.ErrRetryable (503 unavailable), never
 // the 500 of an unclassified error (issue #30 Task 8.8, the no-500 rule).
-func isOutage(err error) bool {
+func isOutage(err error) bool { return viaCause(err, isOutageErr) }
+
+func isOutageErr(err error) bool {
 	var ne net.Error
 	return errors.Is(err, sql.ErrConnDone) || errors.Is(err, driver.ErrBadConn) ||
 		errors.As(err, &ne) || strings.Contains(err.Error(), "sql: database is closed")

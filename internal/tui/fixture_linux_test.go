@@ -40,10 +40,8 @@ func newCore(t *testing.T) *core.Core {
 	cfg.WatchMergeSeconds = 0
 	c, err := core.New(st, cfg, core.Options{Notifier: notify.NewMemory()})
 	if err != nil {
-		_ = st.Close()
 		t.Fatalf("core.New: %v", err)
 	}
-	t.Cleanup(func() { _ = st.Close() })
 	if err := (channels.Service{Core: c}).EnsureGeneral(ctx); err != nil {
 		t.Fatalf("EnsureGeneral: %v", err)
 	}

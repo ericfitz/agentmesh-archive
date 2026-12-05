@@ -59,3 +59,17 @@ func TestEditorErrTextExplainsMissingCommand(t *testing.T) {
 		t.Fatalf("editorErrText(%v) = %q", err, got)
 	}
 }
+
+// The background half of TestVisualEditorRunsInBackground: "true" is a Unix
+// command. The health view needs no server, so the model is built bare.
+func TestVisualEditorBackgroundCommandUnix(t *testing.T) {
+	m := Model{mode: modeHealth}
+	t.Setenv("VISUAL", "true")
+	cmd := m.updateHealth(keyPress("o"))
+	if cmd == nil || m.mode != modeHealth {
+		t.Fatalf("o must return a background command and stay in health, mode=%v", m.mode)
+	}
+	if msg, ok := cmd().(configEditedMsg); !ok || msg.err != nil {
+		t.Fatalf("editor exit must report configEditedMsg without error, got %#v", msg)
+	}
+}

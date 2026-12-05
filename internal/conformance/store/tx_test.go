@@ -2,8 +2,10 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
+	"net"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -405,6 +407,29 @@ func TestTxRetriesAFailureConvertedInsideFn(t *testing.T) {
 		})
 		if bus.CodeOf(err) != bus.CodeInternal || calls != 1 {
 			t.Fatalf("non-retryable: err = %v, calls = %d; want internal after 1 run", err, calls)
+		}
+	})
+}
+
+// An outage raised inside the function and converted by core.FromStore is a
+// store outage: unavailable (503), never internal (500), on both engines.
+func TestTxOutageConvertedInsideFnIsUnavailable(t *testing.T) {
+	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
+		s, _, _ := openStore(t, e, sqlstore.Options{})
+		for name, cause := range map[string]error{
+			"net error":     &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connection refused")},
+			"conn done":     sql.ErrConnDone,
+			"closed handle": errors.New("sql: database is closed"),
+		} {
+			err := s.Tx(context.Background(), func(context.Context, ab2store.Tx) error {
+				return core.FromStore(cause)
+			})
+			if !errors.Is(err, ab2store.ErrRetryable) {
+				t.Fatalf("%s: err = %v, want ErrRetryable", name, err)
+			}
+			if got := bus.CodeOf(core.FromStore(err)); got != bus.CodeUnavailable {
+				t.Fatalf("%s: code = %q, want unavailable", name, got)
+			}
 		}
 	})
 }

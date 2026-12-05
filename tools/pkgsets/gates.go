@@ -151,7 +151,7 @@ var gates = []gate{
 	{Name: "provenance-gates-fire", Tier: "block", Paths: []string{"scripts/m7-exit-checks.sh", "internal/provenance/**", "internal/client/*.go",
 		"internal/core/access/*.go", "internal/core/append.go", "internal/core/*.go"}},
 	{Name: "m11-deps-rule-fires", Tier: "block", Paths: []string{"scripts/m11-exit-checks.sh"}},
-	{Name: "platform-selection-fires", Tier: "block", Paths: []string{"tools/pkgsets/*.go", "scripts/check-gates.sh",
+	{Name: "platform-selection-fires", Tier: "block", Paths: []string{"tools/pkgsets/*.go", "Makefile", "scripts/check-gates.sh",
 		"scripts/verify-linux.sh", "scripts/verify-linux-selftest.sh", "scripts/testdata/verify-linux/**"}},
 
 	// Paths no step of either tier tests (plan ruling 32): what tests them instead is in Why.

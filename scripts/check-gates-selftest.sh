@@ -364,6 +364,10 @@ if [ -z "$SNAPSHOT" ] && ! anchors_only; then
 	# (tools/pkgsets plan -gate selftest: the paths each block row declares and, when this script changed, the block
 	# functions that differ). The launcher computes it because it has the repository; the snapshot copy has none and
 	# is handed the labels as --only.
+	# The launcher's counts and skip lines use COMMIT's BLOCKS table (the snapshot's script), like the labels the planner
+	# prints, not the working tree's.
+	mapfile -t CBLOCKS < <(awk '/^BLOCKS=\($/ { t = 1; next } t && /^\)$/ { exit } t { gsub(/^[ \t]*"|"[ \t]*$/, ""); print }' "$tmp/src/scripts/check-gates-selftest.sh")
+	[ "${#CBLOCKS[@]}" -gt 0 ] || { echo "check-gates-selftest: $sha has no BLOCKS table" >&2; exit 2; }
 	skipped_labels=()
 	planned=0
 	if [ -z "$ONLY" ] && [ "$FULL" -eq 0 ]; then
@@ -388,7 +392,7 @@ if [ -z "$SNAPSHOT" ] && ! anchors_only; then
 		planned=1
 		# only the group that runs counts and reports its blocks (--server or --host on the launcher; neither: both)
 		group_total=0 group_skipped=0
-		for e in "${BLOCKS[@]}"; do
+		for e in "${CBLOCKS[@]}"; do
 			read -r gl _ _ gg <<<"$e"
 			if [ -n "$GROUP" ] && [ "$gg" != "$GROUP" ]; then continue; fi
 			group_total=$((group_total + 1))
@@ -399,7 +403,7 @@ if [ -z "$SNAPSHOT" ] && ! anchors_only; then
 		done
 	fi
 	n_server=0 n_host=0
-	for e in "${BLOCKS[@]}"; do
+	for e in "${CBLOCKS[@]}"; do
 		read -r blabel _ _ bgroup <<<"$e"
 		if [ -n "$ONLY" ] && ! in_list "$blabel" "${ONLY_LABELS[@]}"; then continue; fi
 		if [ "$bgroup" = server ]; then n_server=$((n_server + 1)); else n_host=$((n_host + 1)); fi
@@ -458,7 +462,7 @@ if [ -z "$SNAPSHOT" ] && ! anchors_only; then
 		ran=0
 		if [ -z "$GROUP" ] || [ "$GROUP" = server ]; then ran=$((ran + n_server)); fi
 		if [ -z "$GROUP" ] || [ "$GROUP" = host ]; then ran=$((ran + n_host)); fi
-		suffix=" ($ran of ${#BLOCKS[@]} blocks)"
+		suffix=" ($ran of ${#CBLOCKS[@]} blocks)"
 	else
 		suffix=""
 	fi

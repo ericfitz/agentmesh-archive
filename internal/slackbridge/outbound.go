@@ -539,7 +539,7 @@ func (s *Service) setBridged(m map[int64]bool) {
 }
 
 // isBridged reports whether a hint for channelID concerns a bridge. Hints
-// with no channel (a polling notifier's tick) concern every bridge.
+// with no channel (channelID 0) concern every bridge.
 func (s *Service) isBridged(channelID int64) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()

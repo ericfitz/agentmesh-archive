@@ -325,7 +325,7 @@ func TestStartupStates(t *testing.T) {
 			a = append(a, "-set", s)
 		}
 		code, _, errs := start(a)
-		check(t, code, errs, 1, "postgres")
+		check(t, code, errs, 1, "opening the postgres store")
 	})
 }
 

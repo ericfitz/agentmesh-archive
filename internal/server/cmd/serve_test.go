@@ -208,6 +208,10 @@ func crashHolder(t *testing.T, dsn, name string) {
 	}
 	db := rawDB(t, dsn)
 	const holder = "FROM pg_locks l WHERE l.locktype = 'advisory' AND l.classid = hashtext(current_schema())::oid AND l.objid = hashtext($1)::oid AND l.pid <> pg_backend_pid()"
+	var seen int
+	if err := db.QueryRowContext(ctx, "SELECT count(*) "+holder, name).Scan(&seen); err != nil || seen != 1 {
+		t.Fatalf("the crashing replica's lock is not visible in pg_locks: count %d, %v", seen, err)
+	}
 	if _, err := db.ExecContext(ctx, "SELECT pg_terminate_backend(l.pid) "+holder, name); err != nil {
 		t.Fatal(err)
 	}

@@ -361,6 +361,8 @@ func TestAdminFlagSet(t *testing.T) {
 	if code, _, errOut := e.runEnv([]string{"AGENTMESH_SERVER_POSTGRES=" + unreachableDSN}, "-postgres", e.dsn, "create-identity", "z"); code != 0 {
 		t.Fatalf("flag over environment: code %d stderr %q", code, errOut)
 	}
+	_, zst := e.service()
+	readStore(t, zst, func(ctx context.Context, tx store.Tx) (store.Identity, error) { return tx.Identity(ctx, "z") })
 	// -h prints usage naming every setting and exits 0.
 	var o, er bytes.Buffer
 	if code := RunAdmin(context.Background(), []string{"-h"}, nil, &o, &er); code != 0 || !strings.Contains(o.String(), "receive_max_count") {

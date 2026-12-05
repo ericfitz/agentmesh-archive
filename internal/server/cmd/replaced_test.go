@@ -55,6 +55,12 @@ func TestHelperProcess(t *testing.T) {
 	// arrive over LISTEN/NOTIFY.
 	listener := pgnotify.New(ctx, os.Getenv("AGENTMESH_HELPER_DSN"), pgnotify.Options{})
 	defer listener.Close()
+	for deadline := time.Now().Add(10 * time.Second); !listener.Connected(); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			fmt.Fprintln(os.Stderr, "helper: the pgnotify listener never connected")
+			os.Exit(2)
+		}
+	}
 	go func() { // exit when the parent closes our stdin
 		_, _ = io.Copy(io.Discard, os.Stdin)
 		cancel()
@@ -221,8 +227,8 @@ func TestWatchReplacedAcrossProcesses(t *testing.T) {
 		oa.resp.ApplicationproblemJSON409.Code != gen.ProblemCodeReplaced {
 		t.Fatalf("watch A: status %d body %s, want 409 replaced", oa.resp.StatusCode(), oa.resp.Body)
 	}
-	// 3 s, not 1.5 (see TestWatchWakesAcrossProcesses): the helpers poll every
-	// 100 ms and watch A would otherwise run to its 10 s timeout.
+	// 3 s, not 1.5 (see TestWatchWakesAcrossProcesses): the helpers learn of the
+	// replacement over LISTEN/NOTIFY and watch A would otherwise run to its 10 s timeout.
 	if d := oa.at.Sub(registered); d > 3*time.Second {
 		t.Fatalf("watch A learned of the replacement after %v, want within 3 s", d)
 	}

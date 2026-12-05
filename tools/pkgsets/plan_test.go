@@ -475,6 +475,19 @@ func TestParseMakefile(t *testing.T) {
 	}
 }
 
+// TestParseMakefileJoinsContinuedLines: a recipe continued with a backslash is one line, so a `target|text` matcher
+// sees a change on a continuation line that does not itself hold the text.
+func TestParseMakefileJoinsContinuedLines(t *testing.T) {
+	a := parseMakefile("t:\n\tgo vet -tags x \\\n\t\t./a/\n")
+	b := parseMakefile("t:\n\tgo vet -tags x \\\n\t\t./b/\n")
+	if len(a.lines["t"]) != 1 {
+		t.Fatalf("continued recipe is %d lines: %q", len(a.lines["t"]), a.lines["t"])
+	}
+	if linesWith(a.lines["t"], "go vet") == linesWith(b.lines["t"], "go vet") {
+		t.Fatal("a change on the continuation line was not seen by the matcher")
+	}
+}
+
 func TestPlanTagged(t *testing.T) {
 	withTables(t, nil, map[string]string{"internal/deploy": "deploye2e", "internal/server/cmd": "a,b", "internal/zzz": "t"})
 	old := taggedGOOS

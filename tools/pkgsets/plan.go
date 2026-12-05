@@ -80,7 +80,7 @@ func parseMakefile(text string) makeFile {
 	var outside []string
 	var cur []string
 	inDefine := false
-	for _, raw := range strings.Split(text, "\n") {
+	for _, raw := range joinContinued(strings.Split(text, "\n")) {
 		line := strings.TrimRight(raw, " \t\r")
 		trimmed := strings.TrimSpace(line)
 		switch {
@@ -128,6 +128,21 @@ func parseMakefile(text string) makeFile {
 	}
 	mf.outside = strings.Join(outside, "\n")
 	return mf
+}
+
+// joinContinued joins each line that ends in a backslash with the lines after it into one logical line (as make
+// reads it), so a recipe is matched as one command and a change on any physical line of it changes that line.
+func joinContinued(lines []string) []string {
+	var out []string
+	for i := 0; i < len(lines); i++ {
+		l := lines[i]
+		for strings.HasSuffix(strings.TrimRight(l, " \t\r"), "\\") && i+1 < len(lines) {
+			l = strings.TrimSuffix(strings.TrimRight(l, " \t\r"), "\\") + " " + strings.TrimSpace(lines[i+1])
+			i++
+		}
+		out = append(out, l)
+	}
+	return out
 }
 
 // ruleHeader splits `a b: c d ## help` into its targets and prerequisites; an assignment (`X := 1`, `export Y=2`) is not one.

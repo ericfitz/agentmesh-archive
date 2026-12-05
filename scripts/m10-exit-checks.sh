@@ -18,7 +18,7 @@
 # --deps-only checks three things and prints deps_ok=1 and modules=14 when all
 # hold; otherwise one line per hit and exit 1:
 #   (a) transitive: every package of `go list -deps ./cmd/agentmesh-mcponly`
-#       that is internal/core/... (except internal/core/notify, a leaf),
+#       that is internal/core/... (internal/core/notify included),
 #       internal/{server,tui,cli,slackapi,slackbridge,bus/local},
 #       internal/store/{sqlite,postgres,sqlstore}, internal/gen/spec, pgx,
 #       kin-openapi, gorilla/mux, slack-go, modernc.org/ or charm.land/ prints
@@ -115,7 +115,6 @@ transitive="^$MOD/internal/core(/|\$)|^$MOD/internal/(server|tui|cli|slackapi|sl
 go list -deps "$BIN" >"$tmp/deps.txt"
 while IFS= read -r pkg; do
 	[ -n "$pkg" ] || continue
-	[ "$pkg" = "$MOD/internal/core/notify" ] && continue
 	if printf '%s\n' "$pkg" | grep -E -q -- "$transitive"; then
 		echo "deps_violation=$pkg [rule transitive]"
 		violations=$((violations + 1))

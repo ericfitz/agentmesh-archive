@@ -12,7 +12,7 @@ const module = "github.com/ericfitz/agentmesh"
 // lister runs `go list` with GOOS=goos and CGO_ENABLED=0 and returns its standard output.
 type lister func(goos string, args ...string) ([]byte, error)
 
-// clients are the packages whose binaries run on the user's machine (m11 FULL and INTERIM clauses together).
+// clients are the packages whose binaries run on the user's machine (the m11 FULL clause).
 var clients = []string{".", "./cmd/agentmesh-mcponly", "./cmd/agentmesh-deploy"}
 
 const serverBinary = "./cmd/agentmesh-server"

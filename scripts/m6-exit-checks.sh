@@ -33,8 +33,8 @@
 #       allowlisted by m8; internal/mcpcli's internal/cli ban is m10's).
 #       --deps-only runs inside make verify.
 #   client group ./internal/client
-#       must not import internal/core or below (except internal/core/notify, a
-#       leaf), internal/server, internal/bus/local or
+#       must not import internal/core or below (internal/core/notify included:
+#       Eric's decision 14), internal/server, internal/bus/local or
 #       internal/store/{sqlite,postgres,sqlstore}: there is no local mode (ADR 0030
 #       plan 3 Task 17; open note: mcp-only-client 1)
 #   sign-in group ./internal/oidcclient ./internal/oidctest
@@ -83,8 +83,7 @@ import_check() {
 	check_group './internal/mcpserver ./internal/mcpcli ./cmd/agentmesh-mcponly ./internal/cli ./internal/tui' \
 		"^$MOD/internal/(core|server|store|gen)(/|\$)|^$MOD/internal/bus/local\$"
 	check_group './internal/client' \
-		"^$MOD/internal/(core|server)(/|\$)|^$MOD/internal/bus/local\$|^$MOD/internal/store/(sqlite|postgres|sqlstore)(/|\$)" \
-		"^$MOD/internal/core/notify\$"
+		"^$MOD/internal/(core|server)(/|\$)|^$MOD/internal/bus/local\$|^$MOD/internal/store/(sqlite|postgres|sqlstore)(/|\$)"
 	check_group './internal/oidcclient ./internal/oidctest' "^$MOD/"
 	if [ "$violations" -ne 0 ]; then
 		return 1

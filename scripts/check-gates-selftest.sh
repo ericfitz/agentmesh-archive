@@ -1287,6 +1287,7 @@ block_m6_exit_script_fires() {
 	deps_probe "$label" internal/mcpserver/probe_m6.go "$m/internal/core/channels" "deps_violation=$m/internal/mcpserver imports $m/internal/core/channels" m6-exit-checks.sh
 	deps_probe "$label" internal/mcpserver/probe_m6.go "$m/internal/server" "deps_violation=$m/internal/mcpserver imports $m/internal/server" m6-exit-checks.sh
 	deps_probe "$label" internal/mcpcli/probe_m6.go "$m/internal/core/notify" "deps_violation=$m/internal/mcpcli imports $m/internal/core/notify" m6-exit-checks.sh
+	deps_probe "$label" internal/client/probe_m6.go "$m/internal/core/notify" "deps_violation=$m/internal/client imports $m/internal/core/notify" m6-exit-checks.sh
 	deps_probe "$label" internal/mcpcli/probe_m6.go "$m/internal/server/config" "deps_violation=$m/internal/mcpcli imports $m/internal/server/config" m6-exit-checks.sh
 	deps_probe "$label" internal/cli/probe_m6.go "$m/internal/bus/local" "deps_violation=$m/internal/cli imports $m/internal/bus/local" m6-exit-checks.sh
 	deps_probe "$label" internal/cli/probe_m6.go "$m/internal/core" "deps_violation=$m/internal/cli imports $m/internal/core" m6-exit-checks.sh
@@ -1670,8 +1671,8 @@ block_agent_status_rules_fire() {
 # the clean tree passes with 14 modules, a probe that pulls the server, a Store
 # engine or an unlisted module into the binary fails naming it, a direct
 # internal/cli import by internal/mcpcli fails (the other direct bans are m6's
-# consumer group), and the one allowed core edge (internal/core/notify) stays
-# allowed under m10. The log form refuses a
+# consumer group), and internal/core/notify is a violation like the rest of
+# internal/core (no exception: Eric's decision 14). The log form refuses a
 # missing log, and its counts on a synthetic log (a deleted, failed or repeated
 # leaf line and a package FAIL) are checked.
 # open note: mcp-only-client 9
@@ -1712,11 +1713,7 @@ block_m10_deps_rule_fires() {
 	deps_probe "$label" internal/mcpcli/probe_m10.go "$m/internal/server" "deps_violation=$m/internal/server [rule transitive]" m10-exit-checks.sh
 	deps_probe "$label" internal/client/probe_m10.go "$m/internal/store/sqlite" "deps_violation=$m/internal/store/sqlite [rule transitive]" m10-exit-checks.sh
 	deps_probe "$label" internal/mcpcli/probe_m10.go github.com/jmoiron/sqlx "module_violation=github.com/jmoiron/sqlx" m10-exit-checks.sh
-	printf 'package mcpcli\n\nimport _ "%s"\n' "$m/internal/core/notify" >"$wt/internal/mcpcli/probe_m10.go"
-	rc=0
-	bash "$wt/scripts/m10-exit-checks.sh" --deps-only >"$log" 2>&1 || rc=$?
-	if [ "$rc" -ne 0 ]; then problem "$label" "internal/core/notify probe: exit $rc, expected 0: $(tail -n 3 "$log" | tr '\n' ' ')"; fi
-	rm -f "$wt/internal/mcpcli/probe_m10.go"
+	deps_probe "$label" internal/mcpcli/probe_m10.go "$m/internal/core/notify" "deps_violation=$m/internal/core/notify [rule transitive]" m10-exit-checks.sh
 	deps_probe "$label" internal/mcpcli/probe_m10.go "$m/internal/cli" "deps_violation=$m/internal/mcpcli imports $m/internal/cli [rule direct]" m10-exit-checks.sh
 	for args in "" "a.log b.log" "--deps-only extra"; do
 		rc=0
@@ -2447,14 +2444,12 @@ block_provenance_gates_fire() {
 # --- 43. m11-deps-rule-fires ----------------------------------------------------------
 # Docker-free. The client import rule of ADR 0030 Proposal 5
 # (scripts/m11-exit-checks.sh): the `full` clause bans internal/store/...
-# (the contract package included), internal/server/..., internal/core/... and
-# pgx from ./cmd/agentmesh-mcponly and ./cmd/agentmesh-deploy, except
-# internal/core/notify; the `sdk` clause bans the Docker SDK packages (docker,
-# moby, containerd, testcontainers) from ./cmd/agentmesh-deploy; the `interim`
-# clause bans what the split removed from the client at the module root (the
-# server command, the Postgres engine, pgx's stdlib package) until plan 3 moves
-# it under `full`. Each probe adds one import; the script must exit 1 and print
-# the binary, the package and the clause.
+# (the contract package included), internal/server/..., internal/core/... (no
+# exception: internal/core/notify too) and pgx from `.`, ./cmd/agentmesh-mcponly
+# and ./cmd/agentmesh-deploy; the `sdk` clause bans the Docker SDK packages
+# (docker, moby, containerd, testcontainers) from ./cmd/agentmesh-deploy. Each
+# probe adds one import; the script must exit 1 and print the binary, the
+# package and the clause.
 block_m11_deps_rule_fires() {
 	local label=m11-deps-rule-fires m=github.com/ericfitz/agentmesh log="$tmp/b43z.log" rc args
 	local s=m11-exit-checks.sh
@@ -2469,18 +2464,15 @@ block_m11_deps_rule_fires() {
 	deps_probe "$label" internal/mcpcli/probe_m11.go "$m/internal/core/rules" "deps_violation=$m/cmd/agentmesh-mcponly links $m/internal/core/rules [rule full]" "$s"
 	deps_probe "$label" internal/mcpcli/probe_m11.go github.com/jackc/pgx/v5/pgconn "deps_violation=$m/cmd/agentmesh-mcponly links github.com/jackc/pgx/v5/pgconn [rule full]" "$s"
 	deps_probe "$label" internal/mcpcli/probe_m11.go "$m/internal/store" "deps_violation=$m/cmd/agentmesh-mcponly links $m/internal/store [rule full]" "$s"
-	deps_probe "$label" probe_m11.go "$m/internal/server/cmd" "deps_violation=$m links $m/internal/server/cmd [rule interim]" "$s"
-	deps_probe "$label" probe_m11.go "$m/internal/store/postgres" "deps_violation=$m links $m/internal/store/postgres [rule interim]" "$s"
-	deps_probe "$label" probe_m11.go github.com/jackc/pgx/v5/stdlib "deps_violation=$m links github.com/jackc/pgx/v5/stdlib [rule interim]" "$s"
+	deps_probe "$label" probe_m11.go "$m/internal/server/cmd" "deps_violation=$m links $m/internal/server/cmd [rule full]" "$s"
+	deps_probe "$label" probe_m11.go "$m/internal/store/postgres" "deps_violation=$m links $m/internal/store/postgres [rule full]" "$s"
+	deps_probe "$label" probe_m11.go github.com/jackc/pgx/v5/stdlib "deps_violation=$m links github.com/jackc/pgx/v5/stdlib [rule full]" "$s"
+	deps_probe "$label" probe_m11.go "$m/internal/core/rules" "deps_violation=$m links $m/internal/core/rules [rule full]" "$s"
+	deps_probe "$label" internal/mcpcli/probe_m11.go "$m/internal/core/notify" "deps_violation=$m/cmd/agentmesh-mcponly links $m/internal/core/notify [rule full]" "$s"
 	deps_probe "$label" internal/deploy/probe_m11.go "$m/internal/store" "deps_violation=$m/cmd/agentmesh-deploy links $m/internal/store [rule full]" "$s"
 	deps_probe "$label" internal/deploy/probe_m11.go "$m/internal/core/rules" "deps_violation=$m/cmd/agentmesh-deploy links $m/internal/core/rules [rule full]" "$s"
 	deps_probe "$label" internal/deploy/probe_m11.go "$m/internal/server/config" "deps_violation=$m/cmd/agentmesh-deploy links $m/internal/server/config [rule full]" "$s"
 	deps_probe "$label" internal/deploy/probe_m11.go github.com/testcontainers/testcontainers-go "deps_violation=$m/cmd/agentmesh-deploy links github.com/testcontainers/testcontainers-go [rule sdk]" "$s"
-	printf 'package mcpcli\n\nimport _ "%s"\n' "$m/internal/core/notify" >"$wt/internal/mcpcli/probe_m11.go"
-	rc=0
-	bash "$wt/scripts/$s" --deps-only >"$log" 2>&1 || rc=$?
-	if [ "$rc" -ne 0 ]; then problem "$label" "internal/core/notify probe: exit $rc, expected 0: $(tail -n 3 "$log" | tr '\n' ' ')"; fi
-	rm -f "$wt/internal/mcpcli/probe_m11.go"
 	for args in "" "x" "--deps-only extra"; do
 		rc=0
 		# shellcheck disable=SC2086 # the cases are word lists

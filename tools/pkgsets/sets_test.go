@@ -366,15 +366,15 @@ func TestClientsMatchM11(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	re := regexp.MustCompile(`(?m)^(FULL|INTERIM)=\(([^)]*)\)`)
+	re := regexp.MustCompile(`(?m)^FULL=\(([^)]*)\)`)
 	var script []string
 	groups := 0
 	for _, g := range re.FindAllStringSubmatch(string(data), -1) {
 		groups++
-		script = append(script, strings.Fields(g[2])...)
+		script = append(script, strings.Fields(g[1])...)
 	}
-	if groups != 2 {
-		t.Fatalf("found %d of the FULL and INTERIM lines", groups)
+	if groups != 1 {
+		t.Fatalf("found %d of the FULL lines", groups)
 	}
 	a, b := slices.Clone(script), slices.Clone(clients)
 	slices.Sort(a)

@@ -14,25 +14,39 @@ func TestScannerFindsInputs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	why := map[string]string{}
+	why := map[string]string{} // "dir/file" -> reason
 	for _, h := range hits {
-		if h.File != "x_test.go" {
-			t.Fatalf("hit file %q", h.File)
-		}
-		why[h.Dir] = h.Why
+		why[h.Dir+"/"+h.File] = h.Why
 	}
 	exp := map[string]string{
-		"dotdot-literal":             `"../trust/trust.go"`,
-		"exec-go":                    `exec.Command("go"`,
-		"module-walk-without-dotdot": "filepath.WalkDir",
-		"runtime-caller":             "runtime.Caller",
+		"dotdot-literal/x_test.go":             `"../trust/trust.go"`,
+		"exec-go/x_test.go":                    `exec.Command("go"`,
+		"module-walk-without-dotdot/x_test.go": "filepath.WalkDir",
+		"runtime-caller/x_test.go":             "runtime.Caller",
+		"fs-walkdir/x_test.go":                 "fs.WalkDir",
+		"fs-glob/x_test.go":                    "fs.Glob",
+		"os-dirfs/x_test.go":                   "os.DirFS",
+		"exec-commandcontext-go/x_test.go":     `exec.CommandContext("go"`,
+		"exec-nonliteral/x_test.go":            "not a string literal",
+		"alias-import/x_test.go":               "fp.Walk",
+		// Every flagged file of a directory is a hit, not only the first.
+		"two-files-one-harmless/x_test.go": `"../x"`,
+		"two-files-one-harmless/y_test.go": "filepath.WalkDir",
+	}
+	// Not hits: a comment, a plain program, a local variable named like a package, a clean file.
+	for _, d := range []string{"dotdot-in-comment-is-ignored", "exec-literal-other-is-clean", "shadow-without-import", "clean"} {
+		for k := range why {
+			if strings.HasPrefix(k, d+"/") {
+				t.Errorf("%s is flagged: %s", d, why[k])
+			}
+		}
 	}
 	if len(why) != len(exp) {
 		t.Fatalf("hits %v", why)
 	}
-	for d, w := range exp {
-		if !strings.Contains(why[d], w) {
-			t.Fatalf("%s: reason %q lacks %q", d, why[d], w)
+	for k, w := range exp {
+		if !strings.Contains(why[k], w) {
+			t.Fatalf("%s: reason %q lacks %q", k, why[k], w)
 		}
 	}
 }
@@ -69,21 +83,26 @@ func TestInputGlobs(t *testing.T) {
 }
 
 // TestTestInputsDeclared reads the real tree: a package whose tests read outside their directory, walk the module or
-// build binaries has a row, and a row belongs to such a package.
+// build binaries has a row, a row belongs to such a package, and a None row names every flagged file of its package.
 func TestTestInputsDeclared(t *testing.T) {
 	hits, err := scanTestInputs(rootDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	have := map[string]bool{}
+	byDir := map[string][]inputHit{}
 	for _, h := range hits {
-		have[h.Dir] = true
-		if _, ok := testInputs[h.Dir]; !ok {
+		byDir[h.Dir] = append(byDir[h.Dir], h)
+		row, ok := testInputs[h.Dir]
+		if !ok {
 			t.Errorf("package %s has no testInputs row (%s: %s)", h.Dir, h.File, h.Why)
+			continue
+		}
+		if row.None != "" && !slices.Contains(row.Files, h.File) {
+			t.Errorf("package %s: its None row does not name %s (%s): read it and add it, or give the package Paths", h.Dir, h.File, h.Why)
 		}
 	}
 	for dir, row := range testInputs {
-		if !have[dir] {
+		if len(byDir[dir]) == 0 {
 			t.Errorf("testInputs row %s belongs to a package whose tests read nothing outside it", dir)
 		}
 		n := 0
@@ -98,6 +117,17 @@ func TestTestInputsDeclared(t *testing.T) {
 		}
 		if row.None != "" && n > 0 {
 			t.Errorf("testInputs row %s has a None reason and an input", dir)
+		}
+		if row.None != "" && len(row.Files) == 0 {
+			t.Errorf("testInputs row %s has a None reason and names no file", dir)
+		}
+		if row.None == "" && len(row.Files) > 0 {
+			t.Errorf("testInputs row %s names files without a None reason", dir)
+		}
+		for _, f := range row.Files {
+			if !slices.ContainsFunc(byDir[dir], func(h inputHit) bool { return h.File == f }) {
+				t.Errorf("testInputs row %s names %s, which the scanner no longer flags", dir, f)
+			}
 		}
 	}
 }

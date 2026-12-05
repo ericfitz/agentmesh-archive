@@ -113,6 +113,7 @@ func run(args []string, stdout, stderr io.Writer, ls lister) int {
 		if !validGOOS[g] {
 			return usage("unsupported -goos " + g)
 		}
+		// On a Linux host every package is native, so a server-only package prints both a `linux` and a `native` line: intended.
 		in, err := io.ReadAll(stdin)
 		if err != nil {
 			return fail(err)
@@ -122,7 +123,7 @@ func run(args []string, stdout, stderr io.Writer, ls lister) int {
 		if err != nil {
 			return fail(err)
 		}
-		if len(lines) == 0 && needsPackage(paths) {
+		if len(lines) == 0 && len(goInputs(paths)) > 0 {
 			_, _ = fmt.Fprintf(stderr, "pkgsets: a .go file, go.mod or go.sum changed and no package is affected: %s\n", strings.Join(goInputs(paths), ", "))
 			return 1
 		}

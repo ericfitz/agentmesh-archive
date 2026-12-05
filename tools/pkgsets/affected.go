@@ -93,16 +93,6 @@ func cleanPaths(in []string) []string {
 	return out
 }
 
-// needsPackage reports whether a path is one the affected set must always select something for.
-func needsPackage(paths []string) bool {
-	for _, p := range cleanPaths(paths) {
-		if strings.HasSuffix(p, ".go") || p == "go.mod" || p == "go.sum" {
-			return true
-		}
-	}
-	return false
-}
-
 // ownerOf returns the package directory the path belongs to by rule 2, or "" for none.
 func ownerOf(p string, dirs map[string]bool) string {
 	d := path.Dir(p)
@@ -276,7 +266,7 @@ func binaryLinked(ls lister, systems []string) (map[string]bool, error) {
 	return res, nil
 }
 
-// goInputs lists the paths needsPackage counts.
+// goInputs lists the paths the affected set must always select something for: a .go file, go.mod or go.sum.
 func goInputs(paths []string) []string {
 	var out []string
 	for _, p := range cleanPaths(paths) {

@@ -1,6 +1,9 @@
 package main
 
-import "slices"
+import (
+	"slices"
+	"sort"
+)
 
 // gate is one row of the applicability table: what a gate step, or a set of paths that no step tests, covers.
 // gates is the only place that says so (ADR 0030, Eric's decisions of 2026-12-04 for plan 3; plan rulings 31 to 33).
@@ -47,6 +50,9 @@ var gates = []gate{
 	{Name: "m4", Tier: "commit", Run: "bash scripts/m4-exit-checks.sh --deps-only", Make: []string{"verify|m4-exit-checks.sh"}, AnyGo: true, Paths: []string{"scripts/m4-exit-checks.sh"}},
 	{Name: "m7", Tier: "commit", Run: "bash scripts/m7-exit-checks.sh --deps-only", Make: []string{"verify|m7-exit-checks.sh"}, AnyGo: true, Paths: []string{"scripts/m7-exit-checks.sh"}},
 	{Name: "m8", Tier: "commit", Run: "bash scripts/m8-exit-checks.sh --deps-only", Make: []string{"verify|m8-exit-checks.sh"}, AnyGo: true, Paths: []string{"scripts/m8-exit-checks.sh"}},
+	// Pkgs gains a `code:` entry per taggedNative package (init below): such a package builds only with its tag, so no
+	// plain Go change selects the row, and the row is the guard of its tagged test binary. m4, m6 and m11 are not
+	// extended: they walk `go list -deps` of the binaries (without tests), which a package of test files never joins.
 	{Name: "platform-check", Tier: "commit", Run: "make platform-check", AnyGo: true,
 		Paths: []string{"tools/pkgsets/**", "scripts/pre-push.sh"}},
 	// The selftest script, and (added by init below) every path a block row declares: a block mutates those files, and
@@ -178,6 +184,12 @@ const (
 // init adds every path a block row declares to the anchors-check row (Makefile excepted: its Make entry is narrower).
 func init() {
 	for i := range gates {
+		if gates[i].Name == "platform-check" {
+			for dir := range taggedNative {
+				gates[i].Pkgs = append(gates[i].Pkgs, "code:"+module+"/"+dir)
+			}
+			sort.Strings(gates[i].Pkgs)
+		}
 		if gates[i].Name != "anchors-check" {
 			continue
 		}

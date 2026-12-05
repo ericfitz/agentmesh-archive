@@ -25,7 +25,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
@@ -34,7 +33,10 @@ import (
 )
 
 const (
-	// dexClientID and dexRedirectPort are the deployment's Dex client (internal/deploy).
+	// dexClientID and dexRedirectPort are the deployment's Dex client (internal/deploy). The redirect port is not
+	// per run: internal/deploy registers the loopback redirect URI http://127.0.0.1:8765/callback in the Dex static
+	// client with no flag to change it, and the suite's sign-ins run one at a time, each closing its listener when
+	// it ends. (The Dex and server host ports are per run: freePort.)
 	dexClientID     = "agentmesh-deploy"
 	dexRedirectPort = 8765
 )
@@ -89,12 +91,6 @@ func dockerReachable() error {
 		return fmt.Errorf("docker compose is not available (exit %d): %s", r.Code, strings.TrimSpace(r.Stderr))
 	}
 	return nil
-}
-
-// pidAlive reports whether pid is a running process.
-func pidAlive(pid int) bool {
-	err := syscall.Kill(pid, 0)
-	return err == nil || err == syscall.EPERM
 }
 
 // composeProjects lists every compose project Docker holds, stopped ones included.

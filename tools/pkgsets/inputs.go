@@ -69,6 +69,12 @@ var testInputs = map[string]inputs{
 	// main_test.go runs go build for the three client binaries (tag e2eimage) and fixture_test.go loads
 	// api/openapi.yaml through e2ekit; workflows_test.go runs the workflows of api/arazzo.yaml.
 	"internal/e2eimage": {Paths: []string{"api/arazzo.yaml", "api/openapi.yaml"}, Binaries: true},
+	// The seam package: e2e_test.go runs go build for the agentmesh binary (and the in-process Slack server's journeys use
+	// it), and workflows_test.go, zz_examples_test.go and spec_test.go replay api/arazzo.yaml and api/openapi.yaml
+	// through e2ekit.
+	"internal/e2e": {Paths: []string{"api/arazzo.yaml", "api/openapi.yaml"}, Binaries: true},
+	// e2ekit's TestExampleRowsCoverage and TestWorkflowsCoverage diff its tables against both files (LoadSpec, arazzotest).
+	"internal/e2ekit": {Paths: []string{"api/arazzo.yaml", "api/openapi.yaml"}},
 	// spec_enum_test.go reads ../../api/openapi.yaml.
 	"internal/gen": {Paths: []string{"api/openapi.yaml"}},
 	// hashivault_test.go: ".." is an invalid mount name to refuse.
@@ -115,7 +121,7 @@ type inputHit struct{ Dir, File, Why string }
 // scanTestInputs walks root and reports every `_test.go` file (one hit each, sorted by directory and file) that has a
 // string literal equal to `..` or starting with `../`, a call of filepath.WalkDir, filepath.Walk, filepath.Glob,
 // fs.WalkDir, fs.Glob, os.DirFS or runtime.Caller, or a call of exec.Command or exec.CommandContext whose program is
-// "go" or not a string literal. Packages are found through the file's import specs, so an alias counts and a local
+// "go" or not a string literal, or a call of e2ekit.BuildBinaries, e2ekit.LoadSpec or arazzotest.Load. Packages are found through the file's import specs, so an alias counts and a local
 // variable of the same name does not. Comments are ignored. It skips hidden and underscore directories and testdata
 // below root.
 func scanTestInputs(root string) ([]inputHit, error) {
@@ -186,6 +192,9 @@ var inputCalls = map[string][]string{
 	"io/fs":         {"WalkDir", "Glob"},
 	"os":            {"DirFS"},
 	"runtime":       {"Caller"},
+	// The seam helpers read api/*.yaml and build the client binaries on behalf of the test files that call them.
+	module + "/internal/e2ekit":     {"BuildBinaries", "LoadSpec"},
+	module + "/internal/arazzotest": {"Load"},
 }
 
 // inputReason parses one file and returns why it reads outside its package, or "".

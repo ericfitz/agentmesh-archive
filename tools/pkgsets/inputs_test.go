@@ -29,6 +29,7 @@ func TestScannerFindsInputs(t *testing.T) {
 		"exec-commandcontext-go/x_test.go":     `exec.CommandContext("go"`,
 		"exec-nonliteral/x_test.go":            "not a string literal",
 		"alias-import/x_test.go":               "fp.Walk",
+		"e2ekit-helper/x_test.go":              "e2ekit.LoadSpec",
 		// Every flagged file of a directory is a hit, not only the first.
 		"two-files-one-harmless/x_test.go": `"../x"`,
 		"two-files-one-harmless/y_test.go": "filepath.WalkDir",

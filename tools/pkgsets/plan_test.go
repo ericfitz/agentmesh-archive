@@ -939,3 +939,56 @@ func TestParseSelftestScript(t *testing.T) {
 		t.Fatalf("outside %q", p.outside)
 	}
 }
+
+// TestPlanTaggedNativePackageSelectsPlatformCheck: a change to only the tagged test files of a taggedNative package
+// plans platform-check (and vet-tagged), the step that proves its tagged test binary links no server-only package.
+func TestPlanTaggedNativePackageSelectsPlatformCheck(t *testing.T) {
+	for _, gate := range []string{"check", "verify"} {
+		for pkg, tag := range taggedNative {
+			t.Run(gate+"/"+pkg, func(t *testing.T) {
+				withTables(t, planInputs(), map[string]string{pkg: tag})
+				w := world{pkgs: []tpkg{
+					{dir: pkg, tagOnly: true},
+					{dir: "internal/other", client: true, tests: []string{"o_test.go"}},
+					{dir: "internal/zsrv", server: true, tests: []string{"s_test.go"}},
+				}}
+				code, out, errs := planRun(t, w, []string{"-gate", gate}, pkg+"/main_test.go\n")
+				if code != 0 {
+					t.Fatalf("exit %d: %s%s", code, out, errs)
+				}
+				got := stepStates(out)
+				for _, step := range []string{"platform-check", "vet-tagged"} {
+					if got[step] != "run" {
+						t.Errorf("%s: %s, want run\n%s", pkg, step, out)
+					}
+				}
+			})
+		}
+	}
+}
+
+// TestPlanSeamInputs: api/arazzo.yaml and api/openapi.yaml, and a change to a client package, select the tests of the
+// seam package internal/e2e and of internal/e2ekit (it builds the agentmesh binary and replays the spec through e2ekit).
+func TestPlanSeamInputs(t *testing.T) {
+	old := testInputs
+	t.Cleanup(func() { testInputs = old })
+	withTables(t, testInputs, realTagged())
+	w := world{pkgs: []tpkg{
+		{dir: "", deps: []string{"internal/cli"}, client: true},
+		{dir: "internal/cli", tests: []string{"c_test.go"}},
+		{dir: "internal/e2e", tests: []string{"e_test.go"}},
+		{dir: "internal/e2ekit", tests: []string{"k_test.go"}},
+		{dir: "internal/zsrv", server: true, tests: []string{"s_test.go"}},
+	}}
+	for _, in := range []string{"api/arazzo.yaml", "api/openapi.yaml"} {
+		code, out, errs := planRun(t, w, []string{"-gate", "check"}, in+"\n")
+		if code != 0 {
+			t.Fatalf("%s: exit %d: %s%s", in, code, out, errs)
+		}
+		for _, pkg := range []string{"internal/e2e", "internal/e2ekit"} {
+			if !strings.Contains(out, "native "+module+"/"+pkg+" inputs") {
+				t.Errorf("%s did not select %s\n%s", in, pkg, out)
+			}
+		}
+	}
+}

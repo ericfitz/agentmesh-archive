@@ -353,6 +353,13 @@ case_plan-empty() {
 	: >"$PLAN"
 }
 
+# A tagged line (a package whose every file builds only with a tag) is accepted and needs no plain step.
+case_tagged-line() {
+	echo '// x' >>internal/client/client.go
+	mkplan "$PLAN" fmt-check
+	printf 'tagged %s code\n' "$PKG/internal/e2eimage" >>"$PLAN"
+}
+
 case_plan-unknown-kind() {
 	echo more >>docs/a.md
 	mkplan "$PLAN"
@@ -621,7 +628,7 @@ case_verify-container-tests-fail() {
 	echo "$LINUX_A" >"$TESTPKGS"
 }
 
-CASES="nothing-changed docs-only docs-ops-only client-change server-change both-lists linux-host-union untracked-go-file staged-only base-override base-not-a-commit no-merge-base uncovered-path plan-fails tests-selected-but-empty tests-ran-nothing tests-fail-native tests-fail-container tests-missing-ok-container tests-go-list-fails plan-empty plan-unknown-kind base-starts-with-dash docker-missing-for-linux-list step-fails-fast skipped-step-format old-makefile-reaches-plan list-runs-nothing stream-copies-output tag-not-in-table verify-docs-only verify-client-change verify-server-change verify-dockerfile verify-one-harness verify-full verify-full-no-origin verify-nothing-changed verify-no-merge-base suites-ran-nothing verify-ok-last-line tests-mode-in-container tests-mode-from-paths push-tier-runs-client-package-on-linux full-streams-step-output verify-linux-host stream-container-lines-once deploy-e2e-skipped deploy-e2e-no-tests verify-full-with-base verify-docker-missing verify-container-tests-fail"
+CASES="nothing-changed docs-only docs-ops-only client-change server-change both-lists linux-host-union untracked-go-file staged-only base-override base-not-a-commit no-merge-base uncovered-path plan-fails tests-selected-but-empty tests-ran-nothing tests-fail-native tests-fail-container tests-missing-ok-container tests-go-list-fails plan-empty plan-unknown-kind tagged-line base-starts-with-dash docker-missing-for-linux-list step-fails-fast skipped-step-format old-makefile-reaches-plan list-runs-nothing stream-copies-output tag-not-in-table verify-docs-only verify-client-change verify-server-change verify-dockerfile verify-one-harness verify-full verify-full-no-origin verify-nothing-changed verify-no-merge-base suites-ran-nothing verify-ok-last-line tests-mode-in-container tests-mode-from-paths push-tier-runs-client-package-on-linux full-streams-step-output verify-linux-host stream-container-lines-once deploy-e2e-skipped deploy-e2e-no-tests verify-full-with-base verify-docker-missing verify-container-tests-fail"
 
 # ---- the runner
 

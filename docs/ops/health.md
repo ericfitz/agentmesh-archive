@@ -124,21 +124,19 @@ $ curl -sS -H "Authorization: Bearer $BEARER" http://127.0.0.1:8461/v1/health | 
 
 `next_renewal_at` is W/2 after the leaf was issued. The leaf also signs every human message (ADR 0019), so while the server has no usable leaf a write by a human, and an inbound Slack post, answers `unavailable`: retryable while a renewal is pending, not retryable when `stopped` is set. Agents' messages are not signed and are unaffected. After a failed renewal the status is `degraded`, `last_failure` carries the message and `last_failure_at` its time; when the intermediate has expired, the root has expired or is not yet valid, or the intermediate's key is revoked, `stopped` names why the server no longer signs; with the leaf expired and no renewal the token endpoint answers 503, and the status is `degraded` (`signing-keys.md`).
 
-`agentmesh health [-profile P] [-identity I]` prints the same document, indented, using the profile's own credential. On a server profile it adds two members the server does not send: `clock_skew_ms` (the server's `now` minus this machine's clock at the request's midpoint, half the round trip allowed for) and, when the absolute skew is above the 60 second leeway of the signed-message checks, `clock_warning` naming both clocks and the effect (exactly 60 seconds is no warning). `agentmesh status` prints the same as a `clock skew:` line and, above the leeway, a `warning:` line. A local profile has one clock and shows neither. The skew is diagnostic only: nothing is shifted by it (issue #81). It exits 0 for `ok` and `degraded`, 1 for a `bus.Error` (an unreachable store among them) and 2 for a flag or resolution error.
+`agentmesh health [-profile P] [-identity I]` prints the same document, indented, using the profile's own credential. It adds two members the server does not send: `clock_skew_ms` (the server's `now` minus this machine's clock at the request's midpoint, half the round trip allowed for) and, when the absolute skew is above the 60 second leeway of the signed-message checks, `clock_warning` naming both clocks and the effect (exactly 60 seconds is no warning). `agentmesh status` prints the same as a `clock skew:` line and, above the leeway, a `warning:` line. The skew is diagnostic only: nothing is shifted by it (issue #81). It exits 0 for `ok` and `degraded`, 1 for a `bus.Error` (an unreachable store among them) and 2 for a flag or resolution error.
 
 ## Reading `maintenance`
 
-The maintenance block is this process's view, kept in memory; nothing about a run is stored in the database. The loop ticks once per `maintenance_interval_seconds`, the first tick one interval after start on the server (in local mode, in `agentmesh mcp` and `agentmesh tui`, after a random delay of up to one interval), so `lock` is `unknown` and `jobs` is empty until then (and after a lock error). After a tick (here with an interval of 1 second):
+The maintenance block is this process's view, kept in memory; nothing about a run is stored in the database. The loop ticks once per `maintenance_interval_seconds`, the first tick one interval after start, so `lock` is `unknown` and `jobs` is empty until then (and after a lock error). After a tick (here with an interval of 1 second):
 
 ```
-"maintenance":{"interval_seconds":1,"jobs":[{"changed":0,"name":"lapsed sessions","skipped":false}, ...14 jobs, 15 on a server...],"last_tick_at":1792911399430,"lock":"held","owner":"724fe2f04ea92cd30e839391"}
+"maintenance":{"interval_seconds":1,"jobs":[{"changed":0,"name":"lapsed sessions","skipped":false}, ...15 jobs...],"last_tick_at":1792911399430,"lock":"held","owner":"724fe2f04ea92cd30e839391"}
 ```
 
-The one extra job on a server, which runs just before the last job (`assertion replay expiry`), is `expired leaf removal`. It reports how many leaf certificate rows it deleted: those whose "not after" is more than an hour past, at most 500 a run. An intermediate row is never deleted, and a revoked leaf's serial number stays on the CRL.
+The job that runs just before the last job (`assertion replay expiry`) is `expired leaf removal`. It reports how many leaf certificate rows it deleted: those whose "not after" is more than an hour past, at most 500 a run. An intermediate row is never deleted, and a revoked leaf's serial number stays on the CRL.
 
 With several replicas over Postgres exactly one holds the maintenance lock. Ask each replica: the one that answers `held` runs the jobs, the others answer `held_elsewhere` with no jobs. Two replicas both answering `held`, or none while every replica reports recent ticks, is worth investigating. `owner` is the answering process's own lock owner, not the holder's.
-
-A process that does not run the maintenance loop (an `agentmesh health` or a hook over a local profile) reports `unknown` and no jobs. In local mode only `agentmesh mcp` and `agentmesh tui` run the loop.
 
 ## Other surfaces
 

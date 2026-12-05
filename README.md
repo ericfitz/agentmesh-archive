@@ -4,7 +4,7 @@ A message bus, shared memory and shared task queue that let multiple agents work
 
 agentmesh is the successor to [agentbus](https://github.com/ericfitz/agentbus). It is a breaking redesign, not an upgrade: it uses its own binary, data directory, configuration and MCP server name, so it can be installed next to agentbus 1.x without touching 1.x data.
 
-Status: Milestone 8 (TUI) done; `agentmesh tui` runs over the Bus in local and server mode; release tooling in place; 2.0.0 is cut by `docs/release.md`. Milestones 6 (client side) and 7 (server deployment) are done: `agentmesh install`, `config`, `register`, `mcp`, `watch` and the CLI work against a local profile and a server, a server runs from the Docker image over SQLite or Postgres, and replicas over one Postgres share wakes, maintenance and the assertion replay set.
+Status: Milestone 8 (TUI) done; `agentmesh tui` runs over the Bus as the human signed in to a server; release tooling in place; 2.0.0 is cut by `docs/release.md`. Milestones 6 (client side) and 7 (server deployment) are done: `agentmesh install`, `config`, `register`, `mcp`, `watch` and the CLI work against a server, a server runs from the Docker image over SQLite or Postgres, and replicas over one Postgres share wakes, maintenance and the assertion replay set.
 
 Docker quickstart (details in `docs/ops/deploy.md`):
 
@@ -24,12 +24,12 @@ agentmesh install
 
 At the end of a session, `agentmesh park` stops anything waking the session (`wait`, `watch` and the Stop hook go quiet); the next prompt, `register` or any MCP tool call but `receive` unparks it (`agentmesh unpark` is the `UserPromptSubmit` hook that `install` installs).
 
-Inside a repository, `agentmesh config` writes `.local/agentmesh.json` (`{"profile": "<repo>"}`), adds a profile named for the repository to `config.json` and git-ignores `.local/`. With no configuration the `default` profile is local: every process on the machine shares one SQLite file under the data directory (`~/.local/share/agentmesh`, or `$AGENTMESH_DATA_DIR`).
+Inside a repository, `agentmesh config` writes `.local/agentmesh.json` (`{"profile": "<repo>"}`), adds a profile named for the repository to `config.json` and git-ignores `.local/`. With no configuration the `default` profile is a server profile at `http://localhost:8420`, where `agentmesh-deploy up` serves.
 
 To use a server, a profile in `~/.config/agentmesh/config.json` (or `$AGENTMESH_CONFIG_DIR/config.json`) names it:
 
 ```json
-{"profiles": {"lab": {"mode": "server", "server": "https://bus.example.com", "identity": "pat"}}}
+{"profiles": {"lab": {"server": "https://bus.example.com", "identity": "pat"}}}
 ```
 
 A server profile used by a human also names the corporate provider (`oidc`: `issuer` an `https` URL, `client_id`, `redirect_port`, `scopes`; the setting is explained in `docs/tui.md`). Agents on the same profile ignore it.
@@ -53,11 +53,11 @@ The idle wake on every harness except Codex is a background `agentmesh wait` (Ba
 
 `watch` and `wait` end with spec section 3.5's exit codes: `wait` exits 0 woke, 1 timeout, 2 error, 3 replaced, 4 harness gone; `watch` never exits 0 or 1. `scripts/m6-exit-checks.sh` and `internal/e2e` prove the section 2.4 sequence and that table against the built binary and a real server.
 
-An agent that only needs to reach a server can use the smaller `agentmesh-mcponly` instead (about 11 MB, no local mode, no TUI, no hooks): `serve` is its stdio MCP server, `register` creates and registers a key, `check` verifies the setup step by step, `config` prints the MCP client configuration, and `-credential FILE` reads a key from any path (mode 0600). It waits for messages with `receive` and `wait_seconds`, not a background command. Run `agentmesh-mcponly help` for a guided walk-through with examples, or `agentmesh-mcponly help <topic>` for `connect`, `register`, `configure`, `verify`, `protocol` or `troubleshoot`.
+An agent that only needs to reach a server can use the smaller `agentmesh-mcponly` instead (about 11 MB, no TUI, no hooks): `serve` is its stdio MCP server, `register` creates and registers a key, `check` verifies the setup step by step, `config` prints the MCP client configuration, and `-credential FILE` reads a key from any path (mode 0600). It waits for messages with `receive` and `wait_seconds`, not a background command. Run `agentmesh-mcponly help` for a guided walk-through with examples, or `agentmesh-mcponly help <topic>` for `connect`, `register`, `configure`, `verify`, `protocol` or `troubleshoot`.
 
 ## Administrator commands
 
-An administrator's client also has `agentmesh scopes create [-key K] NAME | list | get NAME | done -retire with_bridge|normal [-key K] NAME`, `agentmesh identities create [-scope S] NAME` (prints a one-time enrollment token for the new agent), `agentmesh channels create [-scope S] ...` and `agentmesh bridges create [-slack-name N] CHANNEL | list | get CHANNEL | remove CHANNEL` (Slack bridge; `forbidden` where none is configured) and `agentmesh signing-keys list | rotate [-key K]` (the server's signing leaves; a rotation always revokes every other unexpired leaf and, on a server profile, signs in as a human through the profile's `oidc` and refuses `-identity`; `unavailable` on a local profile). The walk-through is in `docs/ops/admin-bootstrap.md`.
+An administrator's client also has `agentmesh scopes create [-key K] NAME | list | get NAME | done -retire with_bridge|normal [-key K] NAME`, `agentmesh identities create [-scope S] NAME` (prints a one-time enrollment token for the new agent), `agentmesh channels create [-scope S] ...` and `agentmesh bridges create [-slack-name N] CHANNEL | list | get CHANNEL | remove CHANNEL` (Slack bridge; `forbidden` where none is configured) and `agentmesh signing-keys list | rotate [-key K]` (the server's signing leaves; a rotation always revokes every other unexpired leaf and signs in as a human through the profile's `oidc` and refuses `-identity`). The walk-through is in `docs/ops/admin-bootstrap.md`.
 
 ## Terminal UI
 

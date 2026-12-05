@@ -1,6 +1,6 @@
 # The terminal UI
 
-`agentmesh tui` is a dashboard for a human: channels, messages, memories, task lists, search, and the health of the bus. Unlike an agent, it sees memories: agents never receive memory channels (decision 20), and the TUI, the bus observer, is the exception. It is a port of the agentbus 1.x TUI that runs over the `Bus` interfaces, so it behaves the same against a local SQLite file and against a server.
+`agentmesh tui` is a dashboard for a human: channels, messages, memories, task lists, search, and the health of the bus. Unlike an agent, it sees memories: agents never receive memory channels (decision 20), and the TUI, the bus observer, is the exception. It is a port of the agentbus 1.x TUI that runs over the `Bus` interfaces, so it behaves as the 1.x TUI did, against a server.
 
 ## Start
 
@@ -8,24 +8,24 @@
 agentmesh tui [-profile P] [-identity I] [-log-file PATH]
 ```
 
-On a server profile the TUI is a human who signs in through the corporate provider; see "Server profiles and sign-in" below. The rest of this section is the local-profile rule.
+The TUI is always a human who signs in through the profile's corporate provider (`oidc`); see "Server profiles and sign-in" below.
 
-`-profile` and `-identity` select the profile as they do for every other command (`AGENTMESH_PROFILE`, then `.local/agentmesh.json`, then `default`). The identity order is the TUI's own: `-identity`, `AGENTMESH_IDENTITY`, the profile's `identity` only when the profile was not selected by the repository file (so inside a repository the TUI is not the repository's agent identity), the profile's only credential (also skipped when the repository file selected the profile, because it is the agent's), then the OS login name (a Windows `DOMAIN\name` is cut to `name`, a `/` becomes `-`, and an unknown user leaves the "identity is required" error). `-log-file PATH` (or `AGENTMESH_LOG_FILE`) names the diagnostic log; by default it is `<data dir>/logs/tui-<pid>.log`, which stays after a clean exit until the next `agentmesh tui` or `agentmesh mcp` start after seven days removes it (the process is dead by then). The log holds the client's diagnostics (core, store and trust records) that the screen cannot show; trust notices go to stderr until the screen comes up and only to the diagnostic log (`tui-<pid>.log`) after. A path that cannot be created prints `agentmesh: tui: log file <path> not writable: <error>; continuing without a log` on stderr before the screen opens and the TUI starts without a log. `-log-file` is the only flag besides `-profile` and `-identity`: v1's `-config` and `-as` are rejected (exit 2), and so is a positional argument. `-h` prints the flags and exits 0.
+`-profile` selects the profile as it does for every other command (`AGENTMESH_PROFILE`, then `.local/agentmesh.json`, then `default`); `-identity` is refused (exit 2) because the identity comes from the sign-in. `-log-file PATH` (or `AGENTMESH_LOG_FILE`) names the diagnostic log; by default it is `<data dir>/logs/tui-<pid>.log`, which stays after a clean exit until the next `agentmesh tui` or `agentmesh mcp` start after seven days removes it (the process is dead by then). The log holds the client's diagnostics (core, store and trust records) that the screen cannot show; trust notices go to stderr until the screen comes up and only to the diagnostic log (`tui-<pid>.log`) after. A path that cannot be created prints `agentmesh: tui: log file <path> not writable: <error>; continuing without a log` on stderr before the screen opens and the TUI starts without a log. `-log-file` is the only flag besides `-profile` and `-identity`: v1's `-config` and `-as` are rejected (exit 2), and so is a positional argument. `-h` prints the flags and exits 0.
 
-In local mode the TUI also runs the maintenance loop, as v1's TUI ran its background loops; when several local processes run it, a lease row in the database lets one tick at a time. A server runs its own maintenance, so server mode does not.
+The TUI runs no maintenance loop: the server runs its own.
 
 Exit codes: 0 on a clean quit, 1 with `agentmesh: <error>` on stderr when the session is lost or the program fails, 2 for a usage or profile/identity resolution error.
 
 ### Server profiles and sign-in
 
-On a server profile `tui` does not select an agent identity: the profile needs an `oidc` setting, and the identity is the one the server binds to the signed-in email (Decision 11; spec 5.3). `-identity` is refused (exit 2); `AGENTMESH_IDENTITY`, the profile's `identity` and the profile's credentials, which belong to agents, are ignored; a server profile without `oidc` exits 2 naming the missing setting. Local profiles are unchanged.
+`tui` does not select an agent identity: the profile needs an `oidc` setting, and the identity is the one the server binds to the signed-in email (Decision 11; spec 5.3). `-identity` is refused (exit 2); `AGENTMESH_IDENTITY`, the profile's `identity` and the profile's credentials, which belong to agents, are ignored; a profile without `oidc` exits 2 naming the missing setting and `agentmesh-deploy up -human EMAIL`, which sets one up for a local deployment.
 
 ```json
-{"profiles": {"lab": {"mode": "server", "server": "https://bus.example.com",
+{"profiles": {"lab": {"server": "https://bus.example.com",
   "oidc": {"issuer": "https://idp.example.com", "client_id": "...", "redirect_port": 8765, "scopes": ["openid", "email"]}}}}
 ```
 
-`oidc` is valid in server mode only. `issuer` is an absolute `https` URL; `http` is accepted only for a loopback host (`127.0.0.1`, `::1`, `localhost`, for tests with a fake provider), because the authorization code and the PKCE verifier must not cross a network in cleartext. `client_id` is the provider's public client (no secret). `redirect_port` (1 to 65535) is the fixed port of the loopback redirect `http://127.0.0.1:<port>/callback`, which the provider's client registration must list exactly. `scopes` is a non-empty list of scope names without whitespace.
+`issuer` is an absolute `https` URL; `http` is accepted only for a loopback host (`127.0.0.1`, `::1`, `localhost`, for tests with a fake provider), because the authorization code and the PKCE verifier must not cross a network in cleartext. `client_id` is the provider's public client (no secret). `redirect_port` (1 to 65535) is the fixed port of the loopback redirect `http://127.0.0.1:<port>/callback`, which the provider's client registration must list exactly. `scopes` is a non-empty list of scope names without whitespace.
 
 With no usable session the TUI prints `agentmesh tui: sign in at <url>` on stderr, opens the system browser at that URL (authorization code flow with PKCE) and waits for the callback for up to 5 minutes. It exchanges the provider's access token at the server and caches the server's bearer in `<data dir>/tokens/<profile>/human/session.json` (mode 0600, directory 0700; an owner-only ACL on Windows), together with the provider's refresh token when one was issued. The corporate token itself is never stored or logged. The next start reuses the cached bearer until 60 seconds before it expires, then refreshes through the provider's refresh token without the browser, and reopens the browser only when there is none or the provider rejects it. `agentmesh login -profile P -human` always runs the browser sign-in and prints `logged in as <identity> at <server> (token expires <time>)`.
 
@@ -61,17 +61,17 @@ Terminal.app draws the `emoji` set's agent gear (`⚙️`), the in-progress stop
 
 The TUI opens a session with the host's short name as the hint (the hostname lowercased and cut at the first `.`), so a human running it as identity `eric` on `MacMini.local` shows as `eric/macmini`, and as `eric/laptop` on another host (`eric/macmini-2` for a second TUI on one host). A hostname that is unavailable or fails the name rule (empty, over 128 bytes, a `/` or a control character) falls back to the hint `tui` (`eric/tui`). The status bar says `as eric`, the identity; the health overlay shows the session's display name. Agents can tell the TUI from the identity's agent sessions. The session is closed on quit, which frees the name at once. A TUI that is killed leaves its session lapsed until the server's retention removes it, and the next start is then `eric/macmini-2`; nothing is lost, because a new session catches up from the identity's acked mark.
 
-Subscriptions and the acked mark belong to the identity, not the session. A human who runs the TUI under the identity the agents use shares their subscriptions and acks with them. Use a distinct identity for the human (`-identity eric`). When `Identities` shows other live sessions of the TUI's identity, `agentmesh tui` prints one line on stderr before the screen opens and repeats it in the health overlay:
+Subscriptions and the acked mark belong to the identity, not the session. A second TUI of the same signed-in human shares them with the first. When `Identities` shows other live sessions of the TUI's identity, `agentmesh tui` prints one line on stderr before the screen opens and repeats it in the health overlay:
 
 ```
-agentmesh tui: identity eric has 1 other live session(s); subscriptions and acks are shared with them (pass -identity for a separate name)
+agentmesh tui: identity eric has 1 other live session(s); subscriptions and acks are shared with them
 ```
 
-On a local profile, when nothing else selects an identity, and also whenever the repository file selected the profile (its `identity` and its single credential are skipped, so in a `$HOME` repository the agent `efitz-home` and the human `efitz` stay apart), `tui` (and only `tui`) falls back to the OS login name (source `os-user`, v1's `tui_name`). On a server profile there is no such fallback (see "Server profiles and sign-in"). In a local profile the OS-login row is marked human (an identity named with `-identity` is never turned human); a row that already holds keys cannot be, and the TUI exits 2 asking for `-identity`. Every other command has no such fallback. The login name is the human's: `agentmesh mcp` refuses to run under it (Decision 16), and `agentmesh config` in the home directory names the agent `<user>-home` (Decision 15).
+`tui` has no other identity source and no fallback to the OS login name (v1's `tui_name`). The login name is still the human's: `agentmesh mcp` refuses to run under it (Decision 16), and `agentmesh config` in the home directory names the agent `<user>-home` (Decision 15).
 
 ## Layout
 
-Three panes: the rail on the left (shown when the terminal is at least 60 columns wide), the messages in the middle, and the compose box at the bottom, with a status bar as the last line (version, `as <identity>`, the administrator's embedding and notice fields, and the key hints; the mode line is in the health overlay only). `tab` and `shift+tab` move between them.
+Three panes: the rail on the left (shown when the terminal is at least 60 columns wide), the messages in the middle, and the compose box at the bottom, with a status bar as the last line (version, `as <identity>`, the administrator's embedding and notice fields, and the key hints; the server URL is in the health overlay only). `tab` and `shift+tab` move between them.
 
 The rail has five sections, each under a heading:
 
@@ -167,7 +167,7 @@ Heading rule (ADR 0014 decision 21): only the `sessions` heading shows content o
 
 ### Health
 
-`h` shows the version, the mode line (`local · <sqlite path>` or `server · <url>`), your identity, display name and session id, the live sessions, the channels by kind, the receive state (last batch, gaps, last error), the server line (the server's own status, version, store engine and schema, and embedding state, from its health endpoint, fetched each time the overlay opens, so a reopen shows no stale answer; `server unavailable · <error>` when the endpoint fails, never a toast), the administrator block when your identity is an administrator (capacity notices, the embedding backlog and errors, storage (a `storage` line with the enforced size against the budget and a `disk` line with the physical size, its ratio to the enforced size and the pressure tier), and the maintenance line: lock held, held elsewhere or unknown, the time of the last tick, the job count and failures, with one line per failed job and a `lock error:` line when the lock attempt failed), the warnings printed at start, the theme with each resolved value, the icon set, the config path and the effective `tui` settings. The status round always calls `Status`: an answer marks the identity as an administrator for the display, a `forbidden` leaves it unmarked, with no toast and no error (the server decided), and any other error (network, `unavailable`, `internal`) keeps the last answer, shows `status: <error>` in the status bar and the admin block's `status unavailable` line. `Usage` is called only after such an answer. A non-administrator sees a line saying so.
+`h` shows the version, the server URL, your identity, display name and session id, the live sessions, the channels by kind, the receive state (last batch, gaps, last error), the server line (the server's own status, version, store engine and schema, and embedding state, from its health endpoint, fetched each time the overlay opens, so a reopen shows no stale answer; `server unavailable · <error>` when the endpoint fails, never a toast), the administrator block when your identity is an administrator (capacity notices, the embedding backlog and errors, storage (a `storage` line with the enforced size against the budget and a `disk` line with the physical size, its ratio to the enforced size and the pressure tier), and the maintenance line: lock held, held elsewhere or unknown, the time of the last tick, the job count and failures, with one line per failed job and a `lock error:` line when the lock attempt failed), the warnings printed at start, the theme with each resolved value, the icon set, the config path and the effective `tui` settings. The status round always calls `Status`: an answer marks the identity as an administrator for the display, a `forbidden` leaves it unmarked, with no toast and no error (the server decided), and any other error (network, `unavailable`, `internal`) keeps the last answer, shows `status: <error>` in the status bar and the admin block's `status unavailable` line. `Usage` is called only after such an answer. A non-administrator sees a line saying so.
 
 In the health overlay, `o` opens `config.json` in `$VISUAL`, else `$EDITOR`, else `vi` (`notepad` on Windows), and re-validates the file when the editor exits. Settings apply the next time the TUI starts.
 
@@ -177,7 +177,7 @@ The TUI's settings are the top-level `tui` object of `config.json` in the config
 
 ```json
 {
-  "profiles": {"default": {"mode": "local", "identity": "eric"}},
+  "profiles": {"default": {"server": "http://localhost:8420"}},
   "tui": {
     "theme": "night",
     "themes": [{"name": "night", "background": "black", "agent": "brightcyan", "user": "brightyellow"}],
@@ -273,7 +273,7 @@ Three Font Awesome glyphs (`fa-face-sleeping`, `fa-microchip-ai`, `fa-user-robot
 - No direct messages and no inbox view (spec 1.3, ADR 0006): a session row shows details only, never messages (TUI decision 14).
 - A session row is selectable only to show its details (TUI decision 14); there is no session view of messages.
 - Kinds, not prefixes: a task list is a channel of kind `tasks`, a memory channel of kind `memory` (ADR 0008). v1's `general/`, `memory/` and `tasks/` prefixes are not read, and names are shown in full.
-- Identity comes from `-identity`, `AGENTMESH_IDENTITY` and the profile (Decision 71, with the repository-file exception above), then the OS login name as the last step, on a local profile; on a server profile it comes from the corporate sign-in; not from `tui_name` or `-as`.
+- Identity comes from the corporate sign-in (Decision 11), not from `tui_name`, `-as` or `-identity`.
 - Names shown for messages and sessions are the server's (`Message.Display`, `Session.DisplayName`; ADR 0003).
 - Task release is its own operation (`u`), and assigning picks from identities (owners are identities).
 - The TUI reads from `Watch` and `Receive` with acks (Decision 83) rather than a blocking `Receive`, and has no per-session repo or context.

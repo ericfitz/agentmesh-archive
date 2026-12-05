@@ -17,7 +17,7 @@ There is no default port: `listen` is required, and the server exits 2 with `lis
 
 On start the server logs a record with the message `agentmesh server listening on ...` (attributes `address`, `engine`, `registration`, `issuer`, `leaf`, `leaf_not_after`) with the engine, registration mode, issuer and the thumbprint and expiry of the leaf certificate it just made. SIGINT or SIGTERM starts a shutdown: `GET /v1/health` answers 503 for `shutdown_delay_seconds` (default 5), then the listener closes and in-flight requests get up to `shutdown_timeout_seconds` (default 20); a clean shutdown exits 0, a second signal exits 1 at once (`configuration.md`, "Shutdown"). Log records are JSON lines on standard output (or in `log_file`); see "Logging" in `configuration.md`.
 
-The SQLite file is created with mode 0600. An existing file readable or writable by group or others is refused: `agentmesh server` and `agentmesh server admin` exit non-zero with an error that names the path and mode; fix it with `chmod 600`. (Local mode, which has no certificates, only warns.) The file runs in WAL mode, so `-wal` and `-shm` files sit next to it.
+The SQLite file is created with mode 0600. An existing file readable or writable by group or others is refused: `agentmesh-server` and `agentmesh-server admin` exit non-zero with an error that names the path and mode; fix it with `chmod 600`. The file runs in WAL mode, so `-wal` and `-shm` files sit next to it.
 
 Set `issuer` on every server that is not local. When it is unset the issuer is `http://<bound address>`, so a server bound to `0.0.0.0` tells clients `http://0.0.0.0:<port>`, and the server prints a notice saying so. Behind a TLS proxy set it to the public `https` URL (no path, no trailing slash).
 

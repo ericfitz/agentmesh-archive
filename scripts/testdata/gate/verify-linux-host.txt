@@ -1,0 +1,48 @@
+exit 0
+--- output
+verify: hooks-check skipped: not applicable
+verify: build skipped: not applicable
+verify: build-mcponly skipped: not applicable
+verify: build-deploy skipped: not applicable
+verify: build-server skipped: not applicable
+verify: build-all skipped: not applicable
+verify: vet-tagged skipped: not applicable
+verify: fmt-check skipped: not applicable
+verify: vet ok (N s)
+verify: lint ok (N s)
+verify: tidy-check skipped: not applicable
+verify: generate-check skipped: not applicable
+verify: m10 skipped: not applicable
+verify: m11 skipped: not applicable
+verify: m5 skipped: not applicable
+verify: m6 skipped: not applicable
+verify: m4 skipped: not applicable
+verify: m7 skipped: not applicable
+verify: m8 skipped: not applicable
+verify: platform-check skipped: not applicable
+verify: anchors-check skipped: not applicable
+verify: spec-lint skipped: not applicable
+verify: gate-selftest skipped: not applicable
+verify: tests ok (N s)
+verify: suites ok (N s)
+verify: check-gates skipped: not applicable
+verify: deploy-e2e skipped: not applicable
+verify: pen-check skipped: not applicable
+verify: vet-cross skipped: not applicable
+verify: pre-push-selftest skipped: not applicable
+verify: check-gates-signal-selftest skipped: not applicable
+verify: check-gates-anchors-selftest skipped: not applicable
+verify: verify-linux-selftest skipped: not applicable
+verify: windows-test-selftest skipped: not applicable
+verify: 4 steps ran, 30 skipped: not applicable (base <base>, 1 changed paths; tests: 1 native, 2 linux packages, 2 suite packages)
+verify: OK
+--- calls
+go run ./tools/pkgsets plan -gate verify -old-makefile <old-makefile>
+  stdin: internal/core/access/decide.go
+  old Makefile: base makefile|
+go vet github.com/ericfitz/agentmesh/internal/client github.com/ericfitz/agentmesh/internal/core/access github.com/ericfitz/agentmesh/internal/server
+golangci-lint run ./internal/client ./internal/core/access ./internal/server
+go test github.com/ericfitz/agentmesh/internal/client github.com/ericfitz/agentmesh/internal/core/access github.com/ericfitz/agentmesh/internal/server
+go test -count=1 -p 1 -timeout 30m github.com/ericfitz/agentmesh/internal/conformance/store github.com/ericfitz/agentmesh/internal/conformance/bus
+AGENTMESH_BUS_TRANSPORT=inproc go test -count=1 -p 1 -timeout 30m github.com/ericfitz/agentmesh/internal/conformance/bus
+--- log directory: absent

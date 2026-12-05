@@ -1,0 +1,55 @@
+exit 0
+--- output
+verify: hooks-check ok (N s)
+verify: build ok (N s)
+verify: build-mcponly skipped: not applicable
+verify: build-deploy skipped: not applicable
+verify: build-server skipped: not applicable
+verify: build-all skipped: not applicable
+verify: vet-tagged skipped: not applicable
+verify: fmt-check ok (N s)
+verify: vet ok (N s)
+verify: lint ok (N s)
+verify: tidy-check ok (N s)
+verify: generate-check skipped: not applicable
+verify: m10 skipped: not applicable
+verify: m11 skipped: not applicable
+verify: m5 skipped: not applicable
+verify: m6 skipped: not applicable
+verify: m4 ok (N s)
+verify: m7 skipped: not applicable
+verify: m8 skipped: not applicable
+verify: platform-check skipped: not applicable
+verify: anchors-check skipped: not applicable
+verify: spec-lint skipped: not applicable
+verify: gate-selftest skipped: not applicable
+verify: tests ok (N s)
+verify: suites skipped: not applicable
+verify: check-gates skipped: not applicable
+verify: deploy-e2e ok (N s)
+verify: pen-check skipped: not applicable
+verify: vet-cross ok (N s)
+verify: pre-push-selftest skipped: not applicable
+verify: check-gates-signal-selftest skipped: not applicable
+verify: check-gates-anchors-selftest skipped: not applicable
+verify: verify-linux-selftest skipped: not applicable
+verify: windows-test-selftest skipped: not applicable
+verify: 10 steps ran, 24 skipped: not applicable (base <base>, 1 changed paths; tests: 2 native, 0 linux packages, 0 suite packages)
+verify: OK
+--- calls
+go run ./tools/pkgsets plan -gate verify -old-makefile <old-makefile>
+  stdin: internal/client/client.go
+  old Makefile: base makefile|
+make hooks-check
+make build
+make fmt-check
+go vet github.com/ericfitz/agentmesh/internal/client github.com/ericfitz/agentmesh
+golangci-lint run ./internal/client .
+make tidy-check
+script m4 --deps-only
+go test github.com/ericfitz/agentmesh/internal/client github.com/ericfitz/agentmesh
+container: --tree -- bash scripts/gate.sh tests test=github.com/ericfitz/agentmesh test=github.com/ericfitz/agentmesh/internal/client
+go test github.com/ericfitz/agentmesh github.com/ericfitz/agentmesh/internal/client
+make deploy-e2e
+make vet-cross
+--- log directory: absent

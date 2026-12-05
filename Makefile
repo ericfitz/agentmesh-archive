@@ -94,40 +94,8 @@ release-lint: ## actionlint over the workflows and shellcheck over release/, scr
 	shellcheck -s sh install.sh
 release-install-check: ## The installer matrix in Docker (RELEASE_INSTALL_ARGS=--quick for one image; not part of verify; a dispatch-only ci.yml job)
 	bash release/test-install.sh $(RELEASE_INSTALL_ARGS)
-verify:      ## Done gate (CLAUDE.md): the hooks path, build (the client, the MCP-only client, the server and the deploy tool), the m4, m5, m6, m7, m8 and m10 dependency rules, the m11 client import rule, platform-check, vet, gofmt, lint, spec lint, tidy go.mod, generated-code freshness, the mutation anchors, unit tests, conformance suites on both engines (on a host that is not Linux, the Linux-only tests run in a container: test-server), gate checks, the deploy tool's end-to-end test against real Docker (deploy-e2e), the enterprise number, cross-platform vet (vet-cross), the five harness selftests (pre-push, gates signal, gates anchors, verify-linux, windows-test)
-	$(MAKE) hooks-check
-	$(MAKE) build
-	$(MAKE) build-all
-	$(MAKE) build-mcponly
-	$(MAKE) build-server
-	$(MAKE) build-deploy
-	bash scripts/m10-exit-checks.sh --deps-only
-	bash scripts/m11-exit-checks.sh --deps-only
-	bash scripts/m5-exit-checks.sh --deps-only
-	bash scripts/m6-exit-checks.sh --deps-only
-	bash scripts/m4-exit-checks.sh --deps-only
-	bash scripts/m7-exit-checks.sh --deps-only
-	bash scripts/m8-exit-checks.sh --deps-only
-	$(MAKE) platform-check
-	$(MAKE) vet
-	$(MAKE) fmt-check
-	$(MAKE) lint
-	$(MAKE) spec-lint
-	$(MAKE) tidy-check
-	$(MAKE) generate-check
-	$(MAKE) anchors-check
-	$(MAKE) test
-	$(MAKE) test-server
-	$(MAKE) check-gates
-	$(MAKE) deploy-e2e
-	$(MAKE) pen-check
-	$(MAKE) vet-cross
-	$(MAKE) pre-push-selftest
-	$(MAKE) check-gates-signal-selftest
-	$(MAKE) check-gates-anchors-selftest
-	$(MAKE) verify-linux-selftest
-	$(MAKE) windows-test-selftest
-	@echo "verify: OK"
+verify:      ## The push gate: the commit rows then the push rows of tools/pkgsets/gates.go that the change from BASE (default: merge-base with origin/main; working tree, staged and untracked files in) selects, the rest "skipped: not applicable"; FULL=1 runs every step on every package (the release preflight, ci.yml, scripts/ci-sim.sh) and needs no base. LIST=1 prints the selection and runs nothing; VERBOSE=1 streams each step (FULL=1 always does). Needs Docker (scripts/gate.sh verify)
+	bash scripts/gate.sh verify $(if $(BASE),--base $(BASE)) $(if $(filter 1,$(FULL)),--full) $(if $(filter 1,$(LIST)),--list) $(if $(filter 1,$(VERBOSE)),--stream)
 
 cats-run:    ## One CATS campaign against a throwaway server (needs cats and Java; not part of verify)
 	bash scripts/cats-harness.sh run

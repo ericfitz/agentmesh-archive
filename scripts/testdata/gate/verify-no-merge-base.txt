@@ -1,0 +1,5 @@
+exit 2
+--- output
+verify: no merge-base of HEAD and origin/main (name a base: make verify BASE=<rev>, or FULL=1 for every step)
+--- calls
+--- log directory: absent

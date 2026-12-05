@@ -1,0 +1,50 @@
+exit 1
+--- output
+verify: hooks-check skipped: not applicable
+verify: build skipped: not applicable
+verify: build-mcponly skipped: not applicable
+verify: build-deploy skipped: not applicable
+verify: build-server skipped: not applicable
+verify: build-all skipped: not applicable
+verify: vet-tagged skipped: not applicable
+verify: fmt-check skipped: not applicable
+verify: vet ok (N s)
+lint finding 1
+lint finding 2
+lint finding 3
+lint finding 4
+lint finding 5
+lint finding 6
+lint finding 7
+lint finding 8
+lint finding 9
+lint finding 10
+lint finding 11
+lint finding 12
+lint finding 13
+lint finding 14
+lint finding 15
+lint finding 16
+lint finding 17
+lint finding 18
+lint finding 19
+lint finding 20
+lint finding 21
+lint finding 22
+lint finding 23
+lint finding 24
+lint finding 25
+verify: lint FAILED
+verify: log: <log>/lint.log (the output is above)
+verify: FAILED lint
+--- calls
+go run ./tools/pkgsets plan -gate verify -full
+  stdin: docs/a.md internal/client/client.go internal/core/access/decide.go Makefile scripts/gate.sh scripts/lib/devstate.sh scripts/m10-exit-checks.sh scripts/m11-exit-checks.sh scripts/m4-exit-checks.sh scripts/m5-exit-checks.sh scripts/m6-exit-checks.sh scripts/m7-exit-checks.sh scripts/m8-exit-checks.sh scripts/verify-linux.sh scripts/vet-tagged.sh
+go vet github.com/ericfitz/agentmesh/internal/client
+golangci-lint run ./internal/client
+--- log directory: present
+--- post
+FULL=1: first lint line on standard output: yes
+FULL=1: last lint line on standard output: yes
+without FULL: first lint line on standard output: no
+without FULL: last lint line on standard output: yes

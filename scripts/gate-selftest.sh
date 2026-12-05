@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# gate-selftest.sh [--record] [CASE...]: test scripts/gate.sh and scripts/vet-tagged.sh (make gate-selftest).
+# gate-selftest.sh [--record] [CASE...]: test scripts/gate.sh (check, verify and tests modes) and scripts/vet-tagged.sh (make gate-selftest).
 # Each case builds a throwaway git repository with a fake origin/main, puts a fake make, go, golangci-lint
 # and docker first on PATH (each records its arguments in a calls file; the fake `go run ./tools/pkgsets
 # plan` answers from the case's recorded plan and records the paths it was given on standard input), runs
-# scripts/gate.sh there and compares the exit code, the output and the calls with
-# scripts/testdata/gate/<case>.txt. Nothing real is called: no Docker, no build; the one real call is a `go run ./tools/pkgsets plan` at the start that lists the step names.
+# scripts/gate.sh there (the fake scripts/verify-linux.sh runs the inner `gate.sh tests` of the push tier for
+# real, under the same fakes) and compares the exit code, the output, the calls and, for a case with a
+# post_<case> function, that function's extra lines with scripts/testdata/gate/<case>.txt. Nothing real is called: no Docker, no build; the one real call is a `go run ./tools/pkgsets plan` at the start that lists the step names.
 # Prints `cases: N passed: N failed: N`; exit 1 on a failure, 2 on a usage error.
 # --record writes the expected files from the run instead of comparing (read the diff before committing).
 # State (Definition of Done D): everything lives in one temporary directory that an exit trap removes; a
@@ -69,7 +70,7 @@ list)
 	done
 	;;
 test)
-	rec "${GOOS:+GOOS=$GOOS }go $*"
+	rec "${AGENTMESH_BUS_TRANSPORT:+AGENTMESH_BUS_TRANSPORT=$AGENTMESH_BUS_TRANSPORT }${GOOS:+GOOS=$GOOS }go $*"
 	for a in "$@"; do
 		case "$a" in
 		github.com/*)
@@ -111,10 +112,14 @@ chmod +x "$FAKEBIN"/*
 # The commit-tier step names, in table order: the real plan of a documents-only change skips every one.
 STEPNAMES=$(printf 'docs/x.md\n' | (cd "$ROOT" && go run ./tools/pkgsets plan -gate check) | awk -F'\t' '/^skip /{ sub(/^skip /, "", $1); print $1 }')
 [ -n "$STEPNAMES" ] || { echo "gate-selftest: could not list the commit steps (go run ./tools/pkgsets plan)" >&2; exit 2; }
+# The push gate's step names: the commit rows and the push rows, in table order.
+VSTEPNAMES=$(printf 'docs/x.md\n' | (cd "$ROOT" && go run ./tools/pkgsets plan -gate verify) | awk -F'\t' '/^(run|skip) /{ sub(/^(run|skip) /, "", $1); print $1 }')
+[ -n "$VSTEPNAMES" ] || { echo "gate-selftest: could not list the push steps (go run ./tools/pkgsets plan -gate verify)" >&2; exit 2; }
 
 runof() {
 	case "$1" in
 	tests) echo tests ;;
+	suites) echo suites ;;
 	vet) echo "go vet" ;;
 	lint) echo "golangci-lint run" ;;
 	vet-tagged) echo "bash scripts/vet-tagged.sh" ;;
@@ -123,12 +128,13 @@ runof() {
 	esac
 }
 
-# mkplan FILE SELECTED...: a run line for each selected step, a skip line for every other.
+# mkplan FILE SELECTED...: a run line for each selected step, a skip line for every other (the steps of
+# $PLAN_NAMES when set, else the commit gate's); vplan is the push gate's.
 mkplan() {
 	local f=$1 s x sel
 	shift
 	: >"$f"
-	for s in $STEPNAMES; do
+	for s in ${PLAN_NAMES:-$STEPNAMES}; do
 		sel=0
 		for x in "$@"; do [ "$x" = "$s" ] && sel=1; done
 		if [ "$sel" = 1 ]; then
@@ -138,6 +144,8 @@ mkplan() {
 		fi
 	done
 }
+
+vplan() { PLAN_NAMES="$VSTEPNAMES" mkplan "$@"; }
 
 # ---- the throwaway repository
 
@@ -156,6 +164,15 @@ mkrepo() { # DIR
 		cat >scripts/verify-linux.sh <<'EOS'
 #!/usr/bin/env bash
 printf 'container: %s\n' "$*" >>"$CALLS"
+inner=()
+seen=0
+for a in "$@"; do
+	if [ "$seen" = 1 ]; then inner+=("$a"); elif [ "$a" = -- ]; then seen=1; fi
+done
+if [ "${inner[0]:-}" = bash ] && [ "${inner[1]:-}" = scripts/gate.sh ] && [ "${inner[2]:-}" = tests ]; then
+	"${inner[@]}"
+	exit $?
+fi
 for a in "$@"; do
 	case "$a" in
 	github.com/*) [ "$a" = "${FAKE_CONTAINER_OMIT:-}" ] || printf 'ok  \t%s\t0.01s\n' "$a" ;;
@@ -399,7 +416,145 @@ case_tag-not-in-table() {
 	printf 'internal/deploy deploye2e darwin\n' >"$W/tagged"
 }
 
-CASES="nothing-changed docs-only docs-ops-only client-change server-change both-lists linux-host-union untracked-go-file staged-only base-override base-not-a-commit no-merge-base uncovered-path plan-fails tests-selected-but-empty tests-ran-nothing tests-fail-native tests-fail-container tests-missing-ok-container tests-go-list-fails plan-empty plan-unknown-kind base-starts-with-dash docker-missing-for-linux-list step-fails-fast skipped-step-format old-makefile-reaches-plan list-runs-nothing stream-copies-output tag-not-in-table"
+# ---- the push gate (make verify)
+
+SUITE_A="$PKG/internal/conformance/store"
+SUITE_B="$PKG/internal/conformance/bus"
+
+case_verify-docs-only() {
+	GMODE=verify
+	echo more >>docs/a.md
+	vplan "$PLAN" hooks-check
+}
+
+# A client package: the host and the container both test it; deploy-e2e runs because the root binary links it.
+case_verify-client-change() {
+	GMODE=verify
+	echo '// x' >>internal/client/client.go
+	vplan "$PLAN" hooks-check build fmt-check vet lint tidy-check m4 tests deploy-e2e vet-cross
+	printf 'native %s code\nnative %s code\n' "$NATIVE_A" "$NATIVE_B" >>"$PLAN"
+	printf '%s\n%s\n' "$NATIVE_A" "$NATIVE_B" >"$TESTPKGS"
+}
+
+case_verify-server-change() {
+	GMODE=verify
+	echo '// x' >>internal/core/access/decide.go
+	vplan "$PLAN" hooks-check vet lint tests suites check-gates deploy-e2e vet-cross
+	printf 'linux %s code\nlinux %s code\nsuite %s code\nsuite %s code\n' "$LINUX_A" "$LINUX_B" "$SUITE_A" "$SUITE_B" >>"$PLAN"
+	printf '%s\n%s\n%s\n%s\n' "$LINUX_A" "$LINUX_B" "$SUITE_A" "$SUITE_B" >"$TESTPKGS"
+}
+
+case_verify-dockerfile() {
+	GMODE=verify
+	echo 'FROM scratch' >Dockerfile
+	vplan "$PLAN" hooks-check deploy-e2e
+}
+
+case_verify-one-harness() {
+	GMODE=verify
+	echo '# x' >>scripts/verify-linux.sh
+	vplan "$PLAN" hooks-check anchors-check check-gates verify-linux-selftest
+}
+
+case_verify-full() {
+	GMODE=verify
+	ARGS=(--full)
+	printf 'internal/deploy deploye2e darwin\n' >"$W/tagged"
+	# shellcheck disable=SC2086 # one argument per step name
+	vplan "$PLAN" $VSTEPNAMES
+	printf 'native %s code\nnative %s code\nlinux %s code\nlinux %s code\nsuite %s code\nsuite %s code\n' \
+		"$NATIVE_A" "$NATIVE_B" "$LINUX_A" "$LINUX_B" "$SUITE_A" "$SUITE_B" >>"$PLAN"
+	printf '%s\n%s\n%s\n%s\n%s\n%s\n' "$NATIVE_A" "$NATIVE_B" "$LINUX_A" "$LINUX_B" "$SUITE_A" "$SUITE_B" >"$TESTPKGS"
+}
+
+case_verify-full-no-origin() {
+	GMODE=verify
+	ARGS=(--full)
+	git update-ref -d refs/remotes/origin/main
+	vplan "$PLAN" hooks-check
+}
+
+case_verify-nothing-changed() { GMODE=verify; }
+
+case_verify-no-merge-base() {
+	GMODE=verify
+	echo more >>docs/a.md
+	git update-ref -d refs/remotes/origin/main
+}
+
+# A suite package whose run prints no ok line: the container passes `suites` only on its own ok line.
+case_suites-ran-nothing() {
+	GMODE=verify
+	echo '// x' >>internal/core/access/decide.go
+	export FAKE_GOTEST_MODE=notests
+	vplan "$PLAN" suites
+	printf 'suite %s code\n' "$SUITE_B" >>"$PLAN"
+	echo "$SUITE_B" >"$TESTPKGS"
+}
+
+case_verify-ok-last-line() {
+	GMODE=verify
+	echo more >>docs/a.md
+	vplan "$PLAN" hooks-check
+}
+post_verify-ok-last-line() { printf 'last line: %s\n' "$(tail -n 1 "$W/out-verify-ok-last-line")"; }
+
+case_tests-mode-in-container() {
+	GMODE=verify
+	echo '// x' >>internal/core/access/decide.go
+	vplan "$PLAN" tests
+	printf 'linux %s code\n' "$LINUX_A" >>"$PLAN"
+	echo "$LINUX_A" >"$TESTPKGS"
+}
+post_tests-mode-in-container() { printf 'container calls that run gate.sh tests: %s\n' "$(grep -c '^container: .*bash scripts/gate.sh tests ' "$CALLS")"; }
+
+case_push-tier-runs-client-package-on-linux() {
+	GMODE=verify
+	echo '// x' >>internal/client/client.go
+	vplan "$PLAN" tests
+	printf 'native %s code\n' "$NATIVE_A" >>"$PLAN"
+	echo "$NATIVE_A" >"$TESTPKGS"
+}
+post_push-tier-runs-client-package-on-linux() {
+	printf 'push tier, host go test names the package: %s\n' "$(grep -qx "go test $NATIVE_A" "$CALLS" && echo yes || echo no)"
+	printf 'push tier, container list names the package: %s\n' "$(grep -q "^container: .*test=$NATIVE_A" "$CALLS" && echo yes || echo no)"
+	# the same change under check: the host runs it and no container starts
+	mkplan "$W/plan2-$name" tests
+	printf 'native %s code\n' "$NATIVE_A" >>"$W/plan2-$name"
+	: >"$W/calls2-$name"
+	CALLS="$W/calls2-$name" FAKE_PLAN="$W/plan2-$name" PATH="$FAKEBIN:$PATH" bash scripts/gate.sh check >/dev/null 2>&1 || true
+	printf 'commit gate, container calls: %s\n' "$(grep -c '^container:' "$W/calls2-$name")"
+}
+
+case_full-streams-step-output() {
+	GMODE=verify
+	echo '// x' >>internal/client/client.go
+	ARGS=(--full)
+	export FAKE_LINT_EXIT=1 FAKE_LINT_LINES=25
+	vplan "$PLAN" vet lint tests
+	printf 'native %s code\n' "$NATIVE_A" >>"$PLAN"
+	echo "$NATIVE_A" >"$TESTPKGS"
+}
+post_full-streams-step-output() {
+	local out2="$W/out2-$name"
+	PATH="$FAKEBIN:$PATH" bash scripts/gate.sh verify >"$out2" 2>&1 || true
+	printf 'FULL=1: first lint line on standard output: %s\n' "$(grep -qx 'lint finding 1' "$W/out-$name" && echo yes || echo no)"
+	printf 'FULL=1: last lint line on standard output: %s\n' "$(grep -qx 'lint finding 25' "$W/out-$name" && echo yes || echo no)"
+	printf 'without FULL: first lint line on standard output: %s\n' "$(grep -qx 'lint finding 1' "$out2" && echo yes || echo no)"
+	printf 'without FULL: last lint line on standard output: %s\n' "$(grep -qx 'lint finding 25' "$out2" && echo yes || echo no)"
+}
+
+# On Linux the push tier runs everything here: the union once, the suites and the inproc run; no container.
+case_verify-linux-host() {
+	GMODE=verify
+	export FAKE_GOHOSTOS=linux
+	echo '// x' >>internal/core/access/decide.go
+	vplan "$PLAN" vet lint tests suites
+	printf 'native %s code\nlinux %s code\nlinux %s code\nsuite %s code\nsuite %s code\n' "$NATIVE_A" "$LINUX_A" "$LINUX_B" "$SUITE_A" "$SUITE_B" >>"$PLAN"
+	printf '%s\n%s\n%s\n%s\n%s\n' "$NATIVE_A" "$LINUX_A" "$LINUX_B" "$SUITE_A" "$SUITE_B" >"$TESTPKGS"
+}
+
+CASES="nothing-changed docs-only docs-ops-only client-change server-change both-lists linux-host-union untracked-go-file staged-only base-override base-not-a-commit no-merge-base uncovered-path plan-fails tests-selected-but-empty tests-ran-nothing tests-fail-native tests-fail-container tests-missing-ok-container tests-go-list-fails plan-empty plan-unknown-kind base-starts-with-dash docker-missing-for-linux-list step-fails-fast skipped-step-format old-makefile-reaches-plan list-runs-nothing stream-copies-output tag-not-in-table verify-docs-only verify-client-change verify-server-change verify-dockerfile verify-one-harness verify-full verify-full-no-origin verify-nothing-changed verify-no-merge-base suites-ran-nothing verify-ok-last-line tests-mode-in-container push-tier-runs-client-package-on-linux full-streams-step-output verify-linux-host"
 
 # ---- the runner
 
@@ -417,6 +572,8 @@ run_case() {
 	: >"$TESTPKGS"
 	rm -rf "$W/state"
 	ARGS=()
+	GMODE=check
+	: >"$W/tagged"
 	cd "$repo"
 	"case_$name"
 	base=$(git rev-parse --short HEAD)
@@ -425,7 +582,7 @@ run_case() {
 	if [ "$name" = tag-not-in-table ]; then
 		PATH="$FAKEBIN:$PATH" bash scripts/vet-tagged.sh >"$out" 2>&1 || rc=$?
 	else
-		PATH="$FAKEBIN:$PATH" bash scripts/gate.sh check ${ARGS[@]+"${ARGS[@]}"} >"$out" 2>&1 || rc=$?
+		PATH="$FAKEBIN:$PATH" bash scripts/gate.sh "$GMODE" ${ARGS[@]+"${ARGS[@]}"} >"$out" 2>&1 || rc=$?
 	fi
 	state=absent
 	[ -d "$W/state/logs/gate" ] && [ -n "$(ls -A "$W/state/logs/gate")" ] && state=present
@@ -437,6 +594,12 @@ run_case() {
 		normalize "$base" <"$CALLS"
 		echo "--- log directory: $state"
 	} >"$W/got-$name"
+	if declare -F "post_$name" >/dev/null; then
+		{
+			echo "--- post"
+			"post_$name"
+		} >>"$W/got-$name"
+	fi
 	cd "$ROOT"
 	want="$EXPECT/$name.txt"
 	if [ "$RECORD" = 1 ]; then

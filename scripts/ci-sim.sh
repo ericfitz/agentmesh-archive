@@ -15,4 +15,4 @@ for _ in $(seq 1 60); do
   sleep 1
 done
 if [ "$ready" -lt 2 ]; then echo "ci-sim: postgres not ready within 60 s"; exit 1; fi
-AGENTMESH_TEST_POSTGRES_DSN="postgres://agentmesh:agentmesh@127.0.0.1:$PORT/agentmesh?sslmode=disable" make -C "$ROOT" verify
+AGENTMESH_TEST_POSTGRES_DSN="postgres://agentmesh:agentmesh@127.0.0.1:$PORT/agentmesh?sslmode=disable" make -C "$ROOT" verify FULL=1

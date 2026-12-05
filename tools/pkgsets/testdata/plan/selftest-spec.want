@@ -1,9 +1,9 @@
 exit 0
 skip skip-in-wiring	not applicable
 skip unit-set-leaks-conformance	not applicable
-skip gen-hand-edited	not applicable
-skip gen-stray-file	not applicable
-skip gen-spec-hand-edited	not applicable
+run gen-hand-edited
+run gen-stray-file
+run gen-spec-hand-edited
 skip ci-gate-negative-fires	not applicable
 skip ci-sim-fails-and-cleans-up	not applicable
 skip search-postgres-phrase	not applicable

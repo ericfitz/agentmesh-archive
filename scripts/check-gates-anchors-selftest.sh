@@ -465,7 +465,13 @@ NBLOCKS=$(rg -c '^	"[a-z0-9-]+ block_' "$CLONE/scripts/check-gates-selftest.sh")
 commit_all() { git -C "$CLONE" add -A && git -C "$CLONE" -c user.name=selftest -c user.email=selftest@localhost -c commit.gpgsign=false commit -q -m "$1"; }
 
 # select-by-base: a change under internal/gen selects gen-stray-file alone; every other block is reported skipped
-echo probe >"$CLONE/internal/gen/probe.txt"
+# (a path only gen-stray-file declares: the clone's row gets one, in a commit before the probe's, so the diff is the probe alone)
+sed -i.bak 's|{Name: "gen-stray-file", Tier: "block", Paths: \[\]string{"internal/gen/\*\*",|{Name: "gen-stray-file", Tier: "block", Paths: []string{"probe-only/**", "internal/gen/**",|' "$CLONE/tools/pkgsets/gates.go"
+rm -f "$CLONE/tools/pkgsets/gates.go.bak"
+grep -q 'probe-only' "$CLONE/tools/pkgsets/gates.go" || problems="$problems; the clone's row was not edited"
+commit_all probe-only-row
+mkdir -p "$CLONE/probe-only"
+echo probe >"$CLONE/probe-only/x.txt"
 commit_all gen-probe
 run_snap --base HEAD~1
 want_rc 0
@@ -481,7 +487,12 @@ RC=0
   PATH="$SNAPFAKES:$FAKES:$PATH" bash scripts/check-gates-selftest.sh) >"$OUT" 2>"$ERR" || RC=$?
 want_rc 0
 [ "$(last)" = "check-gates-selftest: OK (1 of $NBLOCKS blocks; $((NBLOCKS - 1)) skipped: not applicable)" ] || problems="$problems; with AGENTMESH_GATE_BASE the last line is '$(last)'"
-git -C "$CLONE" reset -q --hard HEAD~1
+# the last line counts the blocks of the group that ran: --server on the launcher leaves the three host blocks out
+run_snap --server --base HEAD~1
+want_rc 0
+NHOST=$(rg -c '^	"[a-z0-9-]+ block_[a-z_0-9]+ (un)?covered host"' "$CLONE/scripts/check-gates-selftest.sh")
+[ "$(last)" = "check-gates-selftest: OK (1 of $((NBLOCKS - NHOST)) blocks; $((NBLOCKS - NHOST - 1)) skipped: not applicable)" ] || problems="$problems; with --server the last line is '$(last)'"
+git -C "$CLONE" reset -q --hard HEAD~2
 case_end select-by-base
 
 # select-full: --full hands the container run no --only, and the last line has no counts

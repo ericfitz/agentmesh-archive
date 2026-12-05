@@ -148,6 +148,19 @@ fi
 # block's own label (the first one, for a block that checks several); `uncovered` blocks are skipped by
 # --anchors-only (see the header); the last column is the block's one group (see the header). --only takes labels
 # from here.
+# The rows of tools/pkgsets/gates.go for the 18 `uncovered` blocks are derived by hand (no anchor helper reports their
+# files); what each reads or changes, besides the script it runs:
+#   skip-in-wiring internal/dbtest/dbtest.go (sed); gen-hand-edited internal/gen/gen.go; gen-stray-file a probe in
+#   internal/gen, make generate-check (api/openapi.yaml and the two oapi-codegen configs); gen-spec-hand-edited
+#   internal/gen/spec/spec.go; ci-gate-negative-fires scripts/ci-gate-negative.sh and the text of internal/dbtest;
+#   ci-sim-fails-and-cleans-up scripts/ci-sim.sh and a probe in internal/gen; search-postgres-phrase
+#   internal/store/postgres/postgres.go (sed), search-sqlite-prefix internal/store/sqlite/sqlite.go (sed), both read
+#   by internal/conformance/store; inproc-crosses-the-wire internal/bus/remote/messages.go (sed), internal/conformance/bus;
+#   deps-rule-fires, m5-, m6-, m8-, m10- and m11-deps/exit-script blocks the scripts/mN-exit-checks.sh they run (probe
+#   files, SKILL.md for m6, internal/tui/doc.go, run_test.go and internal/cli/tui.go for m8); transport-check-fires
+#   internal/conformance/bus/main_test.go (sed) through make check-gates; tui-hint-mutation internal/tui/run.go and
+#   client.go (sed), internal/tui tests; slackbridge-catchup-before-drain internal/slackbridge/runner.go (awk),
+#   internal/conformance/bus. A block that runs a make target lists the Makefile (rows are path-only).
 BLOCKS=(
 	"skip-in-wiring block_skip_in_wiring uncovered server"
 	"unit-set-leaks-conformance block_unit_leak covered server"
@@ -361,6 +374,8 @@ if [ -z "$SNAPSHOT" ] && ! anchors_only; then
 				exit 2
 			}
 		fi
+		# the rows come from COMMIT's tree, like the block text (the planner built at start is the working tree's)
+		(cd "$tmp/src" && go build -o "$PKGSETS" ./tools/pkgsets) >"$tmp/pkgsets-build.log" 2>&1 || { echo "check-gates-selftest: cannot build tools/pkgsets from $sha: $(tail -n 3 "$tmp/pkgsets-build.log" | tr '\n' ' ')" >&2; exit 2; }
 		base_sha=$(git -C "$ROOT" rev-parse --verify "$base^{commit}" 2>/dev/null) || { echo "check-gates-selftest: the base '$base' is not a commit (--base, AGENTMESH_GATE_BASE or the merge base)" >&2; exit 2; }
 		git -C "$ROOT" show "$base_sha:scripts/check-gates-selftest.sh" >"$tmp/old-script.sh" 2>/dev/null || : >"$tmp/old-script.sh"
 		git -C "$ROOT" show "$sha:scripts/check-gates-selftest.sh" >"$tmp/new-script.sh"
@@ -371,7 +386,17 @@ if [ -z "$SNAPSHOT" ] && ! anchors_only; then
 		[ "${#ONLY_LABELS[@]}" -gt 0 ] || { echo "check-gates-selftest: the plan selected no block" >&2; exit 2; }
 		ONLY=$(IFS=,; echo "${ONLY_LABELS[*]}")
 		planned=1
-		for l in ${skipped_labels[@]+"${skipped_labels[@]}"}; do echo "selftest: skipped $l: not applicable"; done
+		# only the group that runs counts and reports its blocks (--server or --host on the launcher; neither: both)
+		group_total=0 group_skipped=0
+		for e in "${BLOCKS[@]}"; do
+			read -r gl _ _ gg <<<"$e"
+			if [ -n "$GROUP" ] && [ "$gg" != "$GROUP" ]; then continue; fi
+			group_total=$((group_total + 1))
+			if in_list "$gl" ${skipped_labels[@]+"${skipped_labels[@]}"}; then
+				group_skipped=$((group_skipped + 1))
+				echo "selftest: skipped $gl: not applicable"
+			fi
+		done
 	fi
 	n_server=0 n_host=0
 	for e in "${BLOCKS[@]}"; do
@@ -428,7 +453,7 @@ if [ -z "$SNAPSHOT" ] && ! anchors_only; then
 		run_group host "${inner_env[@]}" bash "$snap_script" --host ${only_args[@]+"${only_args[@]}"}
 	fi
 	if [ "$planned" -eq 1 ]; then
-		suffix=" ($((${#BLOCKS[@]} - ${#skipped_labels[@]})) of ${#BLOCKS[@]} blocks; ${#skipped_labels[@]} skipped: not applicable)"
+		suffix=" ($((group_total - group_skipped)) of $group_total blocks; $group_skipped skipped: not applicable)"
 	elif [ -n "$ONLY" ]; then
 		ran=0
 		if [ -z "$GROUP" ] || [ "$GROUP" = server ]; then ran=$((ran + n_server)); fi

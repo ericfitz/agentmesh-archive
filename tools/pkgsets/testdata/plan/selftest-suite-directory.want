@@ -6,7 +6,6 @@ skip gen-spec-hand-edited	not applicable
 skip ci-gate-negative-fires	not applicable
 skip ci-sim-fails-and-cleans-up	not applicable
 skip search-postgres-phrase	not applicable
-skip search-sqlite-prefix	not applicable
 run acl-check-removed
 run pending-batch-wakes
 run inproc-crosses-the-wire
@@ -18,7 +17,6 @@ skip m5-deps-rule-fires	not applicable
 skip m7-deps-rule-fires	not applicable
 run notify-append-removed
 run advisory-lock-ignored
-run sqlite-lease-ignored
 run assertion-replay-ignored
 skip m6-exit-script-fires	not applicable
 skip replaced-exit-code-ignored	not applicable

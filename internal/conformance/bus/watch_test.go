@@ -148,10 +148,11 @@ func TestWatchReplaced(t *testing.T) {
 
 func TestWatchReplacedAcrossCores(t *testing.T) {
 	// Review Focus 6: the sibling's RegisterWatch publishes only into its own
-	// notifier, so h's watcher learns of the replacement through its poll.
+	// notifier, so h's watcher learns of the replacement through the NOTIFY the
+	// registration sends to the Postgres listener it shares with the sibling.
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
 		opts := watchOpts(nil)
-		opts.polling = 50 * time.Millisecond
+		opts.listen = true
 		h := newHarness(t, e, opts)
 		sib := h.sibling(opts)
 		h.channel("dev", ab2store.KindOrdinary, "pat", nil)

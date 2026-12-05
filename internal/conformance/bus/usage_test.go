@@ -14,7 +14,7 @@ import (
 func TestUsageAdminOnly(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
 		cfg := core.Defaults()
-		cfg.SQLiteBudgetMiB, cfg.PostgresBudgetMiB = 100, 200
+		cfg.PostgresBudgetMiB = 200
 		h := newHarness(t, e, harnessOptions{cfg: &cfg})
 		ctx := context.Background()
 
@@ -33,10 +33,7 @@ func TestUsageAdminOnly(t *testing.T) {
 		if u.Bytes <= 0 {
 			t.Errorf("Bytes = %d on %s", u.Bytes, e.Name)
 		}
-		want := int64(100) << 20
-		if e.Name == "postgres" {
-			want = int64(200) << 20
-		}
+		want := int64(200) << 20
 		if u.BudgetBytes != want {
 			t.Errorf("BudgetBytes = %d, want %d", u.BudgetBytes, want)
 		}
@@ -87,7 +84,7 @@ func TestUsageGrowsWithData(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if after.Bytes < before.Bytes || (e.Name == "sqlite" && after.Bytes <= before.Bytes) {
+		if after.Bytes < before.Bytes {
 			t.Errorf("Bytes %d -> %d after 100 KiB of messages", before.Bytes, after.Bytes)
 		}
 	})

@@ -85,10 +85,7 @@ func TestAuthEndToEnd(t *testing.T) {
 		}
 		svc := identities.Service{Core: c}
 
-		storeFlag := "-sqlite"
-		if e.Name == "postgres" {
-			storeFlag = "-postgres"
-		}
+		const storeFlag = "-postgres"
 		var stdout, stderr testkit.LockedBuffer
 		done := make(chan int, 1)
 		trust := serverTrust(t, st)

@@ -399,8 +399,7 @@ func TestSendRateLimited(t *testing.T) {
 func TestSendChargesOncePerCommit(t *testing.T) {
 	// Review Focus 3: the injected fault re-runs the transaction body on
 	// Postgres (the retried run commits once: one message, one receipt, one
-	// hint, one charge) and fails the send on SQLite (nothing committed,
-	// nothing charged, nothing published).
+	// hint, one charge).
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
 		h := newHarness(t, e, harnessOptions{
 			cfg:   sendCfgWith(func(c *core.Config) { c.SendMessagesPerSecond = 2 }),
@@ -465,17 +464,13 @@ func TestSendChargesOncePerCommit(t *testing.T) {
 		}
 
 		want := 0
-		if e.Name == "postgres" {
+		{
 			key, res, err := send()
 			if err != nil {
 				t.Fatalf("first send: %v", err)
 			}
 			want++
 			committed("faulted then retried send", key, res, want)
-		} else {
-			key, _, err := send()
-			codeOf(t, err, ab2bus.CodeUnavailable)
-			refused("faulted send", key, 0)
 		}
 		for want < 2 {
 			key, res, err := send()

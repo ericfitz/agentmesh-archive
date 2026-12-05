@@ -3,7 +3,6 @@ package bus
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -18,6 +17,7 @@ import (
 	"github.com/ericfitz/agentmesh/internal/bus/local"
 	"github.com/ericfitz/agentmesh/internal/core"
 	"github.com/ericfitz/agentmesh/internal/core/notify"
+	"github.com/ericfitz/agentmesh/internal/core/notify/pgnotify"
 	"github.com/ericfitz/agentmesh/internal/core/rules"
 	"github.com/ericfitz/agentmesh/internal/core/signingkeys"
 	"github.com/ericfitz/agentmesh/internal/dbtest"
@@ -101,12 +101,7 @@ func (f *fakeEmbedder) Embed(_ context.Context, texts []string) ([][]float32, er
 // call the inner Store with a wrapper around fn that runs fn and, on the
 // first call only (fired flips under the mutex), discards fn's nil and
 // returns failFirst instead. The inner store's own retry loop classifies it:
-// on Postgres 40001 is retryable, so fn runs a second time and commits once;
-// on SQLite the fault is the store's own retry-exhausted error
-// (store.ErrRetryable: the dialect does not retry it), which surfaces as the
-// retryable unavailable and nothing committed. A Postgres error injected into
-// SQLite would be an unclassified store error, a 500 under the no-500 rule
-// (issue #30 Task 8.9: the fixture, not the product, was the bug). Returning failFirst after the inner Append had
+// 40001 is retryable, so fn runs a second time and commits once. Returning failFirst after the inner Append had
 // committed would leave the message committed and break both halves of the
 // test, which is why the wrapper is inside fn.
 type faultStore struct {
@@ -152,7 +147,7 @@ type harness struct {
 	raw      ab2store.Store // the unwrapped Store: the setup helpers use it, so a fault is not spent on fixtures
 	core     *core.Core
 	clock    *fakeClock
-	notifier notify.Notifier // *notify.Memory by default, *notify.Polling when harnessOptions.polling > 0; tests use Subscribe() only
+	notifier notify.Notifier // *notify.Memory by default, the Postgres LISTEN listener when harnessOptions.listen is set; tests use Subscribe() only
 	embedder *fakeEmbedder
 	cfg      core.Config
 	fx       *trusttest.Fixture   // the inproc run's certificate fixture; nil in the local run
@@ -164,14 +159,14 @@ type harness struct {
 	onResponse func(*http.Response)
 
 	reopen func() (ab2store.Store, error)
-	dsn    string // the database the Store opened (SQLite path, or the schema-scoped Postgres DSN)
+	dsn    string // the database the Store opened (the schema-scoped Postgres DSN)
 }
 
 // harnessOptions selects a harness's variants.
 type harnessOptions struct {
-	cfg       *core.Config  // nil: core.Defaults()
-	polling   time.Duration // >0: notify.NewPolling(polling)
-	embedder  bool          // a fakeEmbedder, with cfg.EmbeddingModel "fake"
+	cfg       *core.Config // nil: core.Defaults()
+	listen    bool         // the Postgres LISTEN notifier over the harness database, as a replica in another process has it
+	embedder  bool         // a fakeEmbedder, with cfg.EmbeddingModel "fake"
 	fault     *pgconn.PgError
 	logger    *slog.Logger   // nil: the core discards its log
 	inspector core.Inspector // nil: no write inspection
@@ -197,16 +192,14 @@ func (h *harness) build(s ab2store.Store, o harnessOptions) {
 	}
 	h.raw = s
 	if o.fault != nil {
-		var fail error = o.fault
-		if h.e.Name != "postgres" {
-			fail = fmt.Errorf("injected serialization failure: %w", ab2store.ErrRetryable)
-		}
-		s = &faultStore{Store: s, failFirst: fail}
+		s = &faultStore{Store: s, failFirst: o.fault}
 	}
 	h.store = s
 	h.clock = &fakeClock{t: time.UnixMilli(fixedNowMs)}
-	if o.polling > 0 {
-		h.notifier = notify.NewPolling(o.polling)
+	if o.listen {
+		l := crossProcessNotifier(h.t, h.e, h.dsn)
+		waitConnected(h.t, l.(*pgnotify.Listener), 3*time.Second)
+		h.notifier = l
 	} else {
 		h.notifier = notify.NewMemory()
 	}
@@ -292,8 +285,7 @@ var newBus = func(h *harness, identity string) ab2bus.Bus { return local.New(h.c
 // local run.
 var newUnlayeredBus = newBus
 
-// sibling is a second Core over the same database (the same SQLite path or
-// Postgres schema), with its own Store handle, notifier, clock and limiter:
+// sibling is a second Core over the same database (the same Postgres schema), with its own Store handle, notifier, clock and limiter:
 // the local multi-process cases.
 func (h *harness) sibling(o harnessOptions) *harness {
 	h.t.Helper()

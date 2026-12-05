@@ -389,7 +389,7 @@ func TestSlackBridgeRunner(t *testing.T) {
 			waitFor(t, 10*time.Second, "the first runner's socket", func() bool { return f.fake.MaxConcurrentSockets() == 1 })
 			stop1()
 			// The first runner dies holding its lock: its Postgres session is
-			// gone at once; its SQLite lease runs out with the clock.
+			// gone at once.
 			_ = h1.raw.Close()
 
 			var seqs []int64

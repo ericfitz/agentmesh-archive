@@ -498,17 +498,11 @@ func runJobOn(h *harness, m maintenance.Service, name string) int {
 	return n
 }
 
-// tinyBudget is a budget (bytes) every engine's measure exceeds with a handful
-// of rows: the logical measure of Postgres is a few hundred bytes for them,
-// the SQLite file is hundreds of KiB.
+// tinyBudget is a budget (bytes) the logical measure of Postgres exceeds with
+// a handful of rows (a few hundred bytes).
 const tinyBudget = 64
 
-func budgetSetting(e dbtest.Engine) string {
-	if e.Name == "postgres" {
-		return "postgres_budget_mib"
-	}
-	return "sqlite_budget_mib"
-}
+func budgetSetting(dbtest.Engine) string { return "postgres_budget_mib" }
 
 // ordinaryBytes maps the seq of every ordinary message to the bytes deleting
 // it frees.
@@ -895,10 +889,6 @@ func TestMaintenanceLockExclusiveAcrossCores(t *testing.T) {
 		}
 		if ran, _ := maint(sib).Tick(ctx); !ran {
 			t.Fatal("sibling did not take the released lock")
-		}
-		// The SQLite row has no session to terminate; the rest is Postgres only.
-		if e.Name != "postgres" {
-			return
 		}
 		rdb := e.Open(t)
 		rows, err := rdb.QueryContext(ctx, `SELECT l.pid FROM pg_locks l JOIN pg_namespace n ON l.classid = hashtext(n.nspname)::oid

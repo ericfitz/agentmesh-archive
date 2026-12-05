@@ -364,18 +364,11 @@ func TestInspectSendRetriedTxInspectsOnce(t *testing.T) {
 		base, before := len(fi.calls()), inspectMaxSeq(h)
 
 		_, err := b.Send(ctx, ab2bus.SendInput{Channel: "dev", Content: "faulted"})
-		if e.Name == "postgres" {
-			if err != nil {
-				t.Fatalf("postgres retries the fault: %v", err)
-			}
-			if n := inspectMaxSeq(h); n != before+1 {
-				t.Errorf("MaxSeq = %d, want %d", n, before+1)
-			}
-		} else {
-			codeOf(t, err, ab2bus.CodeUnavailable)
-			if n := inspectMaxSeq(h); n != before {
-				t.Errorf("MaxSeq = %d, want %d (nothing committed)", n, before)
-			}
+		if err != nil {
+			t.Fatalf("postgres retries the fault: %v", err)
+		}
+		if n := inspectMaxSeq(h); n != before+1 {
+			t.Errorf("MaxSeq = %d, want %d", n, before+1)
 		}
 		if c := len(fi.calls()) - base; c != 1 {
 			t.Errorf("%d inspector calls, want 1", c)

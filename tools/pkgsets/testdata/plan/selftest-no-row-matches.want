@@ -6,7 +6,6 @@ run gen-spec-hand-edited
 run ci-gate-negative-fires
 run ci-sim-fails-and-cleans-up
 run search-postgres-phrase
-run search-sqlite-prefix
 run acl-check-removed
 run pending-batch-wakes
 run inproc-crosses-the-wire
@@ -18,7 +17,6 @@ run m5-deps-rule-fires
 run m7-deps-rule-fires
 run notify-append-removed
 run advisory-lock-ignored
-run sqlite-lease-ignored
 run assertion-replay-ignored
 run m6-exit-script-fires
 run replaced-exit-code-ignored

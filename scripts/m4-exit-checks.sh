@@ -5,7 +5,7 @@
 # The two logs are `go test -v` logs of ./internal/conformance/bus/ run with
 # AGENTMESH_BUS_TRANSPORT=local and =inproc. Each must exist and be non-empty
 # (exit 2 naming the path) and pass scripts/m3-exit-counts.sh (fail=0,
-# matrix_sqlite=52, matrix_postgres=52, search_agree=2, concurrent_send=2).
+# matrix_postgres=52, search_agree=1, concurrent_send=1).
 #
 # The import rule (Decision 47) is checked on production imports (`go list
 # -deps` without -test), for every package a pattern matches:

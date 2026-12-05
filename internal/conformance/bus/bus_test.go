@@ -131,8 +131,7 @@ func TestHarnessSiblingSharesDatabase(t *testing.T) {
 
 func TestHarnessFaultStore(t *testing.T) {
 	// Review Focus 3: the fault fires inside fn on the first transaction only.
-	// SQLite does not classify 40001 as retryable (the error surfaces and
-	// nothing committed); Postgres retries and commits once.
+	// Postgres retries the 40001 and commits once.
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
 		h := newHarness(t, e, harnessOptions{fault: &pgconnError40001})
 		ch := h.channel("c", ab2store.KindOrdinary, "pat", nil)
@@ -148,14 +147,8 @@ func TestHarnessFaultStore(t *testing.T) {
 			max, err = tx.MaxSeq(ctx)
 			return err
 		})
-		if e.Name == "postgres" {
-			if err != nil || runs != 2 || max != 1 {
-				t.Fatalf("postgres: err=%v runs=%d maxseq=%d; want a retry that commits once", err, runs, max)
-			}
-			return
-		}
-		if err == nil || runs != 1 || max != 0 {
-			t.Fatalf("sqlite: err=%v runs=%d maxseq=%d; want the fault to surface with nothing committed", err, runs, max)
+		if err != nil || runs != 2 || max != 1 {
+			t.Fatalf("postgres: err=%v runs=%d maxseq=%d; want a retry that commits once", err, runs, max)
 		}
 	})
 }

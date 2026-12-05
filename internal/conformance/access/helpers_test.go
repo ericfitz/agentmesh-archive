@@ -11,14 +11,13 @@ import (
 	"github.com/ericfitz/agentmesh/internal/dbtest"
 	"github.com/ericfitz/agentmesh/internal/store"
 	"github.com/ericfitz/agentmesh/internal/store/postgres"
-	"github.com/ericfitz/agentmesh/internal/store/sqlite"
 	"github.com/ericfitz/agentmesh/internal/store/sqlstore"
 )
 
 const now int64 = 1_700_000_000_000
 
-// openStore opens a fresh isolated store on e (a temp file for SQLite, a
-// schema per test for Postgres, dropped on cleanup).
+// openStore opens a fresh isolated store on e (a schema per test, dropped
+// on cleanup).
 func openStore(t *testing.T, e dbtest.Engine) store.Store {
 	t.Helper()
 	opts := sqlstore.Options{Now: func() int64 { return now }}
@@ -27,8 +26,6 @@ func openStore(t *testing.T, e dbtest.Engine) store.Store {
 		err error
 	)
 	switch e.Name {
-	case "sqlite":
-		s, err = sqlite.Open(context.Background(), e.DSN(t), sqlite.Options{Store: opts})
 	case "postgres":
 		base := e.DSN(t)
 		db := e.Open(t)

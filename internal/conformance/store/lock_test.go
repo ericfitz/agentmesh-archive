@@ -51,14 +51,12 @@ func TestLockExclusiveBetweenHandles(t *testing.T) {
 	})
 }
 
-func TestLockExpiryIsSQLiteOnly(t *testing.T) {
+func TestLockHasNoClockExpiry(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
 		s1, s2, _ := twoHandles(t, e)
 		mustTryLock(t, s1, "maintenance", "a", 100, 200, true)
-		// The one documented engine difference (choice 1): a SQLite lease
-		// expires by the clock; a Postgres session lock has no clock and
-		// lasts until its session ends.
-		mustTryLock(t, s2, "maintenance", "b", 250, 400, e.Name == "sqlite")
+		// A Postgres session lock has no clock and lasts until its session ends.
+		mustTryLock(t, s2, "maintenance", "b", 250, 400, false)
 	})
 }
 
@@ -149,22 +147,17 @@ func TestLockHolderSurvivesLostHold(t *testing.T) {
 		s1, s2, rawDSN := twoHandles(t, e)
 		mustTryLock(t, s1, "maintenance", "a", 100, 1000, true)
 		db := rawDB(t, e, rawDSN)
-		// The two engines lose a hold in different ways: Postgres, the
-		// server ends the pinned session; SQLite, the lease row expires.
-		if e.Name == "postgres" {
-			const q = "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND classid = hashtext(current_schema())::oid AND objid = hashtext('maintenance')::oid"
-			if _, err := db.Exec("SELECT pg_terminate_backend(l.pid) FROM pg_locks l WHERE l.locktype = 'advisory' AND l.classid = hashtext(current_schema())::oid AND l.objid = hashtext('maintenance')::oid AND l.pid <> pg_backend_pid()"); err != nil {
-				t.Fatal(err)
-			}
-			deadline := time.Now().Add(5 * time.Second)
-			for scalar[int](t, db, q) != 0 { // the terminated backend releases its locks asynchronously
-				if time.Now().After(deadline) {
-					t.Fatal("advisory lock still held after pg_terminate_backend")
-				}
-				time.Sleep(10 * time.Millisecond)
-			}
-		} else if _, err := db.Exec("UPDATE leases SET expires_at = 0 WHERE name = 'maintenance'"); err != nil {
+		// Postgres loses a hold when the server ends the pinned session.
+		const q = "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND classid = hashtext(current_schema())::oid AND objid = hashtext('maintenance')::oid"
+		if _, err := db.Exec("SELECT pg_terminate_backend(l.pid) FROM pg_locks l WHERE l.locktype = 'advisory' AND l.classid = hashtext(current_schema())::oid AND l.objid = hashtext('maintenance')::oid AND l.pid <> pg_backend_pid()"); err != nil {
 			t.Fatal(err)
+		}
+		deadline := time.Now().Add(5 * time.Second)
+		for scalar[int](t, db, q) != 0 { // the terminated backend releases its locks asynchronously
+			if time.Now().After(deadline) {
+				t.Fatal("advisory lock still held after pg_terminate_backend")
+			}
+			time.Sleep(10 * time.Millisecond)
 		}
 		mustTryLock(t, s1, "maintenance", "a", 200, 1000, true)
 		mustTryLock(t, s2, "maintenance", "b", 210, 1000, false)
@@ -191,15 +184,9 @@ func TestLockFailedCallsNeverLeakTheSession(t *testing.T) {
 				if err := c.call(s1); err == nil {
 					t.Fatal("call with a canceled context returned nil")
 				}
-				if e.Name == "postgres" {
-					// A failed call drops the pinned session; it must end the
-					// session, not hand it (and its advisory lock) back to the pool.
-					mustTryLock(t, s2, "maintenance", "b", 160, 1000, true)
-					return
-				}
-				// SQLite: the row is untouched; a still holds until it expires.
-				mustTryLock(t, s2, "maintenance", "b", 160, 1000, false)
-				mustTryLock(t, s1, "maintenance", "a", 170, 1000, true)
+				// A failed call drops the pinned session; it must end the
+				// session, not hand it (and its advisory lock) back to the pool.
+				mustTryLock(t, s2, "maintenance", "b", 160, 1000, true)
 			})
 		}
 	})
@@ -207,9 +194,8 @@ func TestLockFailedCallsNeverLeakTheSession(t *testing.T) {
 
 // TestLockFailedUnlockDoesNotWedgeHandle: an Unlock that fails (here a
 // canceled context) must not leave this handle refusing every other owner
-// after the lease has expired. SQLite keeps the lease row until its expiry, so
-// the same handle takes it with a later clock; a Postgres failed unlock
-// discards the pinned session, which ends the lock at once.
+// after the lease has expired. A Postgres failed unlock discards the pinned
+// session, which ends the lock at once.
 func TestLockFailedUnlockDoesNotWedgeHandle(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
 		s, _, _ := openStore(t, e, sqlstore.Options{})
@@ -218,9 +204,6 @@ func TestLockFailedUnlockDoesNotWedgeHandle(t *testing.T) {
 		cancel()
 		if err := s.Unlock(ctx, "maintenance", "a"); err == nil {
 			t.Fatal("Unlock with a canceled context succeeded")
-		}
-		if e.Name == "sqlite" {
-			mustTryLock(t, s, "maintenance", "b", 150, 300, false) // the lease has not expired
 		}
 		mustTryLock(t, s, "maintenance", "b", 250, 400, true)
 	})

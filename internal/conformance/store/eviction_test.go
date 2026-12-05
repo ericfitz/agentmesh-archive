@@ -156,13 +156,10 @@ func TestSizeBytesFormula(t *testing.T) {
 // foreign keys, read from the catalog.
 func cascadeClosure(t *testing.T, e dbtest.Engine, db *sql.DB, roots ...string) map[string]bool {
 	t.Helper()
-	q := `SELECT m.name AS child, f."table" AS parent FROM sqlite_master m, pragma_foreign_key_list(m.name) f WHERE m.type = 'table' AND f.on_delete = 'CASCADE'`
-	if e.Name == "postgres" {
-		q = `SELECT cl.relname, pl.relname FROM pg_constraint c
+	q := `SELECT cl.relname, pl.relname FROM pg_constraint c
 			JOIN pg_class cl ON cl.oid = c.conrelid JOIN pg_class pl ON pl.oid = c.confrelid
 			JOIN pg_namespace n ON n.oid = cl.relnamespace
 			WHERE c.contype = 'f' AND c.confdeltype = 'c' AND n.nspname = current_schema()`
-	}
 	rows, err := db.Query(q)
 	if err != nil {
 		t.Fatalf("cascade catalog: %v", err)

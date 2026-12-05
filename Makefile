@@ -48,7 +48,7 @@ spec-lint:   ## vacuum lint of api/openapi.yaml with api/vacuum-ruleset.yaml at 
 	@command -v $(VACUUM) >/dev/null 2>&1 || { echo "spec-lint: vacuum is not installed; run: go install github.com/daveshanley/vacuum@v$(VACUUM_MIN_VERSION) (or brew install vacuum; $(VACUUM_MIN_VERSION) or newer)"; exit 1; }
 	@v="$$($(VACUUM) version 2>/dev/null | tr -d '[:space:]' | sed 's/^v//')"; awk -v have="$$v" -v want="$(VACUUM_MIN_VERSION)" 'BEGIN { nh = split(have, h, "."); split(want, w, "."); if (nh < 3 || have !~ /^[0-9]+\.[0-9]+\.[0-9]+$$/) exit 1; for (i = 1; i <= 3; i++) { if (h[i] + 0 > w[i] + 0) exit 0; if (h[i] + 0 < w[i] + 0) exit 1 } exit 0 }' || { echo "spec-lint: vacuum $$v installed, want $(VACUUM_MIN_VERSION) or newer"; exit 1; }
 	$(VACUUM) lint -r api/vacuum-ruleset.yaml -n info -d -q -b --no-clip api/openapi.yaml
-test-conformance:  ## Store and Bus conformance suites on SQLite and Postgres; -count=1 so an unreachable Postgres can never be masked by the test cache
+test-conformance:  ## Store and Bus conformance suites on Postgres; -count=1 so an unreachable Postgres can never be masked by the test cache
 	go test -count=1 -p 1 -timeout 30m ./internal/conformance/...
 	@# the bus suite runs through local.New and through the generated client over the in-process transport (spec 10, Milestone 4 exit)
 	AGENTMESH_BUS_TRANSPORT=inproc go test -count=1 -p 1 -timeout 30m ./internal/conformance/bus/

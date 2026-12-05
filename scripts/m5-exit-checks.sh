@@ -4,9 +4,10 @@
 #          m5-exit-checks.sh --deps-only   import rule alone (Docker-free)
 # <auth.log> is a `go test -v -run '^TestAuthEndToEnd$' ./internal/conformance/bus/`
 # log. It must exist and be non-empty (exit 2 naming the path). The script
-# prints auth_sqlite=<n> and auth_postgres=<n> (the leaf `--- PASS:
-# TestAuthEndToEnd/<engine>/<subtest>` lines) and fail=<n> (every `--- FAIL`
-# line), and exits 1 unless fail=0 and both counts are exactly 12.
+# prints auth_postgres=<n> (the leaf `--- PASS:
+# TestAuthEndToEnd/postgres/<subtest>` lines) and fail=<n> (every `--- FAIL`
+# line), and exits 1 unless fail=0 and the count is exactly 12. A log with a
+# `/sqlite` subtest is refused (exit 1, `unexpected engine sqlite`).
 #
 # The import rule is checked on production imports (`go list -deps` without
 # -test), for every package a pattern matches:
@@ -115,15 +116,17 @@ if [ ! -s "$log" ]; then
 	echo "m5-exit-checks: log '$log' is missing or empty" >&2
 	exit 2
 fi
-sqlite="$(grep -c -E '^[[:space:]]+--- PASS: TestAuthEndToEnd/sqlite/' "$log" || true)"
+sqlite="$(grep -c -E '^[[:space:]]*--- (PASS|FAIL|SKIP): [^ ]*/sqlite(/| \()' "$log" || true)"
 postgres="$(grep -c -E '^[[:space:]]+--- PASS: TestAuthEndToEnd/postgres/' "$log" || true)"
 fail="$(grep -c -E '^[[:space:]]*--- FAIL' "$log" || true)"
-echo "auth_sqlite=$sqlite"
 echo "auth_postgres=$postgres"
 echo "fail=$fail"
 rc=0
-if [ "$fail" -ne 0 ] || [ "$sqlite" -ne "$WANT" ] || [ "$postgres" -ne "$WANT" ]; then
-	echo "m5-exit-checks: want fail=0, auth_sqlite=$WANT and auth_postgres=$WANT" >&2
+if [ "$sqlite" -ne 0 ]; then
+	echo "m5-exit-checks: unexpected engine sqlite ($sqlite subtest lines): the suites run on Postgres only" >&2
+	rc=1
+elif [ "$fail" -ne 0 ] || [ "$postgres" -ne "$WANT" ]; then
+	echo "m5-exit-checks: want fail=0 and auth_postgres=$WANT" >&2
 	rc=1
 fi
 import_check || rc=1

@@ -162,16 +162,9 @@ func TestSizeBytesCountsSigned(t *testing.T) {
 		u1 := mustUsage(t, s)
 		plainBytes := mustAppend(t, s, ab2store.NewMessage{ChannelID: ch.ID, Sender: "pat", Content: "x"})
 		u2 := mustUsage(t, s)
-		if e.Name == "postgres" {
-			// Postgres Usage is the logical sum of size_bytes; SQLite's counts pages.
-			if d1, d2 := u1.Bytes-u0.Bytes, u2.Bytes-u1.Bytes; d1-d2 != 1000 {
-				t.Errorf("signed append grew Usage by %d, plain by %d, want a difference of 1000", d1, d2)
-			}
-		} else {
-			mustAppend(t, s, ab2store.NewMessage{ChannelID: ch.ID, Sender: "pat", Content: "x", Seal: sealTo(strings.Repeat("a", 64<<10), 7, &calls)})
-			if grew := mustUsage(t, s).Bytes - u2.Bytes; grew < 60<<10 {
-				t.Errorf("a 64 KiB blob grew SQLite Usage by %d bytes, want at least %d", grew, 60<<10)
-			}
+		// Postgres Usage is the logical sum of size_bytes.
+		if d1, d2 := u1.Bytes-u0.Bytes, u2.Bytes-u1.Bytes; d1-d2 != 1000 {
+			t.Errorf("signed append grew Usage by %d, plain by %d, want a difference of 1000", d1, d2)
 		}
 		mustRead(t, s, func(ctx context.Context, tx ab2store.Tx) error {
 			got, err := tx.OrdinaryMessagesBefore(ctx, 1<<62, 10)

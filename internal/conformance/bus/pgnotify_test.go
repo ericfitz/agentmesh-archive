@@ -15,8 +15,7 @@ import (
 )
 
 // postgresEngine is the postgres entry of dbtest.Engines. The tests built on it
-// cover the LISTEN connection, which the polling form has no analogue of; they
-// fail, never skip, when Postgres is unreachable.
+// cover the LISTEN connection; they fail, never skip, when Postgres is unreachable.
 func postgresEngine(t *testing.T) dbtest.Engine {
 	t.Helper()
 	for _, e := range dbtest.Engines() {

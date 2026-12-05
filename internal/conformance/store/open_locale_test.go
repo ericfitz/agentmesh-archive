@@ -30,7 +30,7 @@ func withDatabase(t *testing.T, dsn, name string) string {
 // Postgres Open refuses a database whose ctype is not UTF-8 (Decision (Eric,
 // 2026-10-21), Milestone 2 Gate 0 item 6).
 func TestPostgresOpenRefusesNonUTF8Ctype(t *testing.T) {
-	e := dbtest.Engines()[1]
+	e := dbtest.Engines()[0]
 	if e.Name != "postgres" {
 		t.Fatalf("engine %q is not postgres", e.Name)
 	}

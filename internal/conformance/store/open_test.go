@@ -32,13 +32,6 @@ func openStep(version int, sqlText string, fail bool) sqlstore.Migration {
 
 const probeDDL = "CREATE TABLE probe (x INTEGER)"
 
-func otherEngine(e dbtest.Engine) string {
-	if e.Name == "sqlite" {
-		return "postgres"
-	}
-	return "sqlite"
-}
-
 func TestOpenEmptyCreatesSchema(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
 		latest := len(migrationsFor(e))
@@ -67,14 +60,6 @@ func TestOpenEmptyCreatesSchema(t *testing.T) {
 		if got := scalar[int](t, db, "SELECT count(*) FROM leases WHERE name = 'maintenance'"); got != 1 {
 			t.Fatalf("maintenance lease rows = %d", got)
 		}
-		if e.Name == "sqlite" {
-			if got := scalar[int32](t, db, "PRAGMA application_id"); got != 0x61623200 {
-				t.Fatalf("application_id = %#x", got)
-			}
-			if got := scalar[int](t, db, "PRAGMA user_version"); got != 0 {
-				t.Fatalf("user_version = %d, want 0", got)
-			}
-		}
 
 		// Second run: nothing changes, created_at stays.
 		_ = s.Close()
@@ -96,16 +81,9 @@ func TestOpenRefusesNonEmptyWithoutSchemaMeta(t *testing.T) {
 		reopen, rawDSN := isolate(t, e)
 		db := rawDB(t, e, rawDSN)
 		count := func() int {
-			if e.Name == "sqlite" {
-				return scalar[int](t, db, "SELECT count(*) FROM sqlite_master")
-			}
 			return scalar[int](t, db, "SELECT count(*) FROM information_schema.tables WHERE table_schema = current_schema()")
 		}
-		if e.Name == "sqlite" {
-			execAll(t, db, "CREATE TABLE channels (name TEXT PRIMARY KEY, kind TEXT)", "PRAGMA user_version = 12")
-		} else {
-			execAll(t, db, "CREATE TABLE stray (x INTEGER)")
-		}
+		execAll(t, db, "CREATE TABLE stray (x INTEGER)")
 		before := count()
 
 		if _, err := reopen(sqlstore.Options{}); !errors.Is(err, ab2store.ErrNotAgentmesh) {
@@ -116,14 +94,6 @@ func TestOpenRefusesNonEmptyWithoutSchemaMeta(t *testing.T) {
 		}
 		if got := tableCount(t, e, db, "schema_meta"); got != 0 {
 			t.Fatalf("schema_meta tables = %d, want 0", got)
-		}
-		if e.Name == "sqlite" {
-			if got := scalar[int](t, db, "PRAGMA user_version"); got != 12 {
-				t.Fatalf("user_version = %d, want 12", got)
-			}
-			if got := scalar[int32](t, db, "PRAGMA application_id"); got != 0 {
-				t.Fatalf("application_id = %#x, want 0 (file untouched)", got)
-			}
 		}
 	})
 }
@@ -137,12 +107,6 @@ func TestOpenRefusesWrongApp(t *testing.T) {
 		execAll(t, db, "UPDATE schema_meta SET app = 'other'")
 		if _, err := reopen(sqlstore.Options{}); !errors.Is(err, ab2store.ErrNotAgentmesh) {
 			t.Fatalf("wrong app: err = %v, want ErrNotAgentmesh", err)
-		}
-		if e.Name == "sqlite" { // Stamp and CheckStamp are no-ops on postgres
-			execAll(t, db, "UPDATE schema_meta SET app = 'agentmesh'", "PRAGMA application_id = 0")
-			if _, err := reopen(sqlstore.Options{}); !errors.Is(err, ab2store.ErrNotAgentmesh) {
-				t.Fatalf("application_id 0: err = %v, want ErrNotAgentmesh", err)
-			}
 		}
 	})
 }
@@ -257,11 +221,6 @@ func TestOpenFailedStepLeavesPreviousVersion(t *testing.T) {
 			if got := scalar[int](t, db, "SELECT schema_version FROM schema_meta"); got != 0 {
 				t.Fatalf("schema_version = %d, want 0 (bootstrap committed, step rolled back)", got)
 			}
-			if e.Name == "sqlite" {
-				if got := scalar[int32](t, db, "PRAGMA application_id"); got != 0x61623200 {
-					t.Fatalf("application_id = %#x", got)
-				}
-			}
 			if got := tableCount(t, e, db, "probe"); got != 0 {
 				t.Fatal("probe survived a rolled back step")
 			}
@@ -285,7 +244,7 @@ func TestOpenRejectsInvalidMeta(t *testing.T) {
 		_ = s.Close()
 		db := rawDB(t, e, rawDSN)
 
-		for _, bad := range []string{otherEngine(e), "mysql", ""} {
+		for _, bad := range []string{"sqlite", "mysql", ""} {
 			execAll(t, db, "UPDATE schema_meta SET engine = '"+bad+"'")
 			if _, err := reopen(sqlstore.Options{}); !errors.Is(err, ab2store.ErrSchemaInvalid) {
 				t.Fatalf("engine %q: err = %v, want ErrSchemaInvalid", bad, err)
@@ -520,12 +479,8 @@ func TestMigrationTablesCoverSchemaFile(t *testing.T) {
 				}
 			}
 		}
-		// 30 CREATE TABLE statements in each engine's 0001_initial.sql, plus
-		// SQLite's CREATE VIRTUAL TABLE messages_fts.
-		want := 30
-		if e.Name == "sqlite" {
-			want = 31
-		}
+		// 30 CREATE TABLE statements in 0001_initial.sql.
+		const want = 30
 		if total != want {
 			t.Errorf("Tables lists %d tables, want %d", total, want)
 		}

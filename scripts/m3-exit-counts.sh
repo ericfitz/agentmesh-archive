@@ -2,9 +2,11 @@
 # Counts the Milestone 3 exit evidence in a `go test -v` log of
 # ./internal/conformance/bus/ and exits 1 unless every count is as required.
 #   usage: m3-exit-counts.sh <log>
-# Prints fail=, matrix_sqlite=, matrix_postgres=, search_agree= and
-# concurrent_send= lines. Required: fail=0, both matrix counts 52 (26 sub-cases
-# x refusal and success per engine), search_agree=2, concurrent_send=2.
+# Prints fail=, matrix_postgres=, search_agree= and concurrent_send= lines.
+# Required: fail=0, matrix_postgres=52 (26 sub-cases x refusal and success),
+# search_agree=1, concurrent_send=1. Postgres is the only engine: a log with a
+# `/sqlite` subtest is refused (exit 1, `unexpected engine sqlite`), so a stale
+# log cannot pass.
 set -euo pipefail
 
 if [ "$#" -ne 1 ]; then
@@ -25,16 +27,19 @@ fi
 count() { grep -Ec -- "$1" "$log" || true; }
 
 fail=$(count '^[[:space:]]+--- FAIL')
-matrix_sqlite=$(count '^[[:space:]]+--- PASS: TestACLMatrix/sqlite/.*/(refusal|success) \([0-9.]+s\)$')
+sqlite=$(count '^[[:space:]]*--- (PASS|FAIL|SKIP): [^ ]*/sqlite(/| \()')
 matrix_postgres=$(count '^[[:space:]]+--- PASS: TestACLMatrix/postgres/.*/(refusal|success) \([0-9.]+s\)$')
-search_agree=$(count '^[[:space:]]+--- PASS: TestSearchMatchesAgreeAcrossEngines/(sqlite|postgres) \([0-9.]+s\)$')
-concurrent_send=$(count '^[[:space:]]+--- PASS: TestSendConcurrentSeqOrder/(sqlite|postgres) \([0-9.]+s\)$')
+search_agree=$(count '^[[:space:]]+--- PASS: TestSearchMatchesAgreeAcrossEngines/postgres \([0-9.]+s\)$')
+concurrent_send=$(count '^[[:space:]]+--- PASS: TestSendConcurrentSeqOrder/postgres \([0-9.]+s\)$')
 
 echo "fail=$fail"
-echo "matrix_sqlite=$matrix_sqlite"
 echo "matrix_postgres=$matrix_postgres"
 echo "search_agree=$search_agree"
 echo "concurrent_send=$concurrent_send"
 
-[ "$fail" -eq 0 ] && [ "$matrix_sqlite" -eq 52 ] && [ "$matrix_postgres" -eq 52 ] &&
-	[ "$search_agree" -eq 2 ] && [ "$concurrent_send" -eq 2 ]
+if [ "$sqlite" -ne 0 ]; then
+	echo "m3-exit-counts: unexpected engine sqlite ($sqlite subtest lines): the suites run on Postgres only" >&2
+	exit 1
+fi
+[ "$fail" -eq 0 ] && [ "$matrix_postgres" -eq 52 ] &&
+	[ "$search_agree" -eq 1 ] && [ "$concurrent_send" -eq 1 ]

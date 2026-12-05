@@ -164,9 +164,7 @@ func TestLeaseAndNotices(t *testing.T) {
 }
 
 // TestTxRetriesInjectedSerializationFailure: fn returns SQLSTATE 40001 on its
-// first call and nil after. Postgres recognizes it and re-runs; the SQLite
-// dialect does not recognize pgx errors, so fn runs once and the raw error
-// comes back unwrapped.
+// first call and nil after. Postgres recognizes it and re-runs.
 func TestTxRetriesInjectedSerializationFailure(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
 		s, _, _ := openStore(t, e, sqlstore.Options{})
@@ -178,16 +176,8 @@ func TestTxRetriesInjectedSerializationFailure(t *testing.T) {
 			}
 			return nil
 		})
-		switch e.Name {
-		case "postgres":
-			if err != nil || calls != 2 {
-				t.Fatalf("postgres: err = %v, calls = %d; want nil, 2", err, calls)
-			}
-		default:
-			var pe *pgconn.PgError
-			if !errors.As(err, &pe) || errors.Is(err, ab2store.ErrRetryable) || calls != 1 {
-				t.Fatalf("%s: err = %v, calls = %d; want the raw PgError, unwrapped, after 1 run", e.Name, err, calls)
-			}
+		if err != nil || calls != 2 {
+			t.Fatalf("postgres: err = %v, calls = %d; want nil, 2", err, calls)
 		}
 	})
 }
@@ -222,8 +212,7 @@ func (b *barrier) wait() bool {
 // postgres two barriers, each released only on each fn's first run, hold both
 // transactions after both reads (both snapshots predate both writes) and again
 // after both writes and before either fn returns, so the SSI failure can only
-// come from COMMIT; every write statement must return nil. On sqlite B blocks
-// at BEGIN IMMEDIATE until A commits (a barrier inside fn would deadlock).
+// come from COMMIT; every write statement must return nil.
 func TestTxSerializationFailureAtCommitIsRetried(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
 		a, reopen, _ := openStore(t, e, sqlstore.Options{})
@@ -231,7 +220,6 @@ func TestTxSerializationFailureAtCommitIsRetried(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		barriers := e.Name == "postgres"
 		afterReads, afterWrites := newBarrier(2), newBarrier(2)
 
 		var mu sync.Mutex
@@ -246,7 +234,7 @@ func TestTxSerializationFailureAtCommitIsRetried(t *testing.T) {
 				if err != nil {
 					return err
 				}
-				if barriers && first && !afterReads.wait() {
+				if first && !afterReads.wait() {
 					return errors.New("barrier after reads timed out")
 				}
 				werr := tx.SetNotice(ctx, ab2store.Notice{Kind: writeKey, Message: fmt.Sprintf("saw=%v", saw), SetAt: 1})
@@ -255,7 +243,7 @@ func TestTxSerializationFailureAtCommitIsRetried(t *testing.T) {
 					writeErrs = append(writeErrs, werr)
 				}
 				mu.Unlock()
-				if barriers && first && !afterWrites.wait() {
+				if first && !afterWrites.wait() {
 					return errors.New("barrier after writes timed out")
 				}
 				return werr
@@ -282,10 +270,7 @@ func TestTxSerializationFailureAtCommitIsRetried(t *testing.T) {
 		if len(writeErrs) != 2 {
 			t.Fatalf("recorded %d first-run writes, want 2", len(writeErrs))
 		}
-		wantRuns := int32(2)
-		if barriers {
-			wantRuns = 3 // exactly one loser re-ran its fn
-		}
+		const wantRuns = int32(3) // exactly one loser re-ran its fn
 		if got := runs.Load(); got != wantRuns {
 			t.Fatalf("fn ran %d times in total, want %d", got, wantRuns)
 		}
@@ -312,10 +297,7 @@ func TestTxGivesUpAfterAttempts(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
 		s, _, _ := openStore(t, e, sqlstore.Options{})
 		// Decision (Eric, 2026-10-21): Gate 0 item 3
-		wantDefault := 1
-		if e.Name == "postgres" {
-			wantDefault = 5
-		}
+		const wantDefault = 5
 		if got := s.(*sqlstore.Store).Attempts(); got != wantDefault {
 			t.Errorf("default Attempts = %d, want %d", got, wantDefault)
 		}
@@ -326,15 +308,8 @@ func TestTxGivesUpAfterAttempts(t *testing.T) {
 			calls++
 			return &pgconn.PgError{Code: "40001"}
 		})
-		if e.Name == "postgres" {
-			if !errors.Is(err, ab2store.ErrRetryable) || calls != 2 {
-				t.Fatalf("postgres: err = %v, calls = %d; want ErrRetryable after 2 runs", err, calls)
-			}
-			return
-		}
-		var pe *pgconn.PgError
-		if !errors.As(err, &pe) || errors.Is(err, ab2store.ErrRetryable) || calls != 1 {
-			t.Fatalf("sqlite: err = %v, calls = %d; want the raw error after 1 run", err, calls)
+		if !errors.Is(err, ab2store.ErrRetryable) || calls != 2 {
+			t.Fatalf("postgres: err = %v, calls = %d; want ErrRetryable after 2 runs", err, calls)
 		}
 	})
 }
@@ -369,10 +344,10 @@ func TestTxNonRetryableErrorPassesThrough(t *testing.T) {
 // function (core.FromStore). A serialization failure converted that way is
 // still retried (the no-500 rule: it used to surface as `internal`), and one
 // that outlasts the attempts ends as unavailable, never internal. Postgres
-// only: SQLite raises no serialization failure (a test never skips, so it
-// takes the Postgres engine directly, as TestPostgresOpenRefusesNonUTF8Ctype).
+// only, so it takes the Postgres engine directly, as
+// TestPostgresOpenRefusesNonUTF8Ctype.
 func TestTxRetriesAFailureConvertedInsideFn(t *testing.T) {
-	e := dbtest.Engines()[1]
+	e := dbtest.Engines()[0]
 	if e.Name != "postgres" {
 		t.Fatalf("engine %q is not postgres", e.Name)
 	}

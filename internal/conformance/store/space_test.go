@@ -47,9 +47,6 @@ func TestUsageGrowsWithData(t *testing.T) {
 		if after.DiskBytes <= 0 {
 			t.Fatalf("DiskBytes = %d, want > 0", after.DiskBytes)
 		}
-		if e.Name == "sqlite" && after.DiskBytes < after.Bytes {
-			t.Fatalf("DiskBytes %d < Bytes %d on sqlite", after.DiskBytes, after.Bytes)
-		}
 		if e.Name == "postgres" {
 			// The growth is the 200 messages plus the channel and its ACL rows
 			// appendKiB creates: Bytes is the raw sum(size_bytes) over every
@@ -99,15 +96,6 @@ func TestUsageIgnoresBloat(t *testing.T) {
 			return tx.DeleteMessages(ctx, seqs)
 		})
 		u1 := mustUsage(t, s)
-		if e.Name == "sqlite" {
-			if u1.Bytes >= u0.Bytes {
-				t.Fatalf("sqlite Bytes %d -> %d, want a fall", u0.Bytes, u1.Bytes)
-			}
-			if u1.DiskBytes != u0.DiskBytes {
-				t.Fatalf("sqlite DiskBytes %d -> %d, want unchanged before Reclaim", u0.DiskBytes, u1.DiskBytes)
-			}
-			return
-		}
 		if u1.Bytes != u0.Bytes-d {
 			t.Fatalf("Bytes %d, want %d - %d = %d", u1.Bytes, u0.Bytes, d, u0.Bytes-d)
 		}
@@ -171,33 +159,16 @@ func BenchmarkUsageLogical(b *testing.B) {
 
 func TestReclaimRunsOutsideTransactions(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
-		s, _, rawDSN := openStore(t, e, sqlstore.Options{})
+		s, _, _ := openStore(t, e, sqlstore.Options{})
 		seqs := appendKiB(t, s, 200)
 		peak := mustUsage(t, s)
 		mustTx(t, s, func(ctx context.Context, tx ab2store.Tx) error { return tx.DeleteMessages(ctx, seqs) })
-		var db *sql.DB
-		var pagesBefore, freeBefore int
-		if e.Name == "sqlite" {
-			db = rawDB(t, e, rawDSN)
-			pagesBefore = scalar[int](t, db, "PRAGMA page_count")
-			freeBefore = scalar[int](t, db, "PRAGMA freelist_count")
-			if freeBefore == 0 {
-				t.Fatal("precondition: no free pages after the delete")
-			}
-		}
 		if err := s.Reclaim(context.Background()); err != nil {
 			t.Fatalf("Reclaim: %v", err)
 		}
-		if e.Name == "sqlite" {
-			// Reclaim truncates up to 256 free pages from the file.
-			want := min(freeBefore, 256)
-			if got := pagesBefore - scalar[int](t, db, "PRAGMA page_count"); got != want {
-				t.Fatalf("Reclaim removed %d pages, want %d (freelist was %d)", got, want, freeBefore)
-			}
-			// The freelist subtraction lowers Bytes even before pages are truncated.
-			if got := mustUsage(t, s); got.Bytes >= peak.Bytes {
-				t.Fatalf("Usage.Bytes after delete+Reclaim = %d, peak %d", got.Bytes, peak.Bytes)
-			}
+		// Bytes is the logical sum, so the delete lowers it with or without a vacuum.
+		if got := mustUsage(t, s); got.Bytes >= peak.Bytes {
+			t.Fatalf("Usage.Bytes after delete+Reclaim = %d, peak %d", got.Bytes, peak.Bytes)
 		}
 	})
 }

@@ -16,7 +16,6 @@ import (
 	"github.com/ericfitz/agentmesh/internal/dbtest"
 	ab2store "github.com/ericfitz/agentmesh/internal/store"
 	"github.com/ericfitz/agentmesh/internal/store/postgres"
-	"github.com/ericfitz/agentmesh/internal/store/sqlite"
 	"github.com/ericfitz/agentmesh/internal/store/sqlstore"
 )
 
@@ -30,21 +29,20 @@ var sweepOnce sync.Once
 
 // migrationsFor returns a fresh copy of the engine's production migration set.
 func migrationsFor(e dbtest.Engine) []sqlstore.Migration {
-	if e.Name == "postgres" {
-		return postgres.Migrations()
+	if e.Name != "postgres" {
+		panic("conformance/store: unknown engine " + e.Name)
 	}
-	return sqlite.Migrations()
+	return postgres.Migrations()
 }
 
 // isolate prepares a fresh, isolated, never-opened database on e and opens
-// nothing. sqlite: the path filepath.Join(t.TempDir(), "agentmesh.db") (no
-// file exists yet). postgres: a schema t_<unix seconds>_<8 hex> created on
+// nothing. A schema t_<unix seconds>_<8 hex> created on
 // e.Open(t), with DROP SCHEMA ... CASCADE registered in t.Cleanup before any
 // store is opened (so cleanup's LIFO order closes stores first), after the
 // once-per-process sweep of leftovers. reopen opens that database through the
 // engine's own Open and registers Close in t.Cleanup; it may be called any
 // number of times, including zero, and defaults opts.Now to fixedNow. rawDSN
-// returns the path or the schema-scoped DSN for a plain *sql.DB (never print
+// returns the schema-scoped DSN for a plain *sql.DB (never print
 // it).
 func isolate(t testing.TB, e dbtest.Engine) (reopen func(opts sqlstore.Options) (ab2store.Store, error), rawDSN func() string) {
 	t.Helper()
@@ -61,12 +59,6 @@ func isolate(t testing.TB, e dbtest.Engine) (reopen func(opts sqlstore.Options) 
 		return s, err
 	}
 	switch e.Name {
-	case "sqlite":
-		path := e.DSN(t)
-		return func(o sqlstore.Options) (ab2store.Store, error) {
-				return register(sqlite.Open(context.Background(), path, sqlite.Options{Store: withNow(o)}))
-			},
-			func() string { return path }
 	case "postgres":
 		base := e.DSN(t)
 		db := e.Open(t)
@@ -158,8 +150,7 @@ func staleSchemas(ctx context.Context, db *sql.DB, now time.Time) ([]string, err
 
 // sweepStaleSchemas drops every test schema older than one hour and returns
 // how many it dropped, so a killed run's leftovers disappear on the next run;
-// schemas younger than an hour (an overlapping run's) are never touched. On
-// sqlite it is a no-op returning 0.
+// schemas younger than an hour (an overlapping run's) are never touched.
 func sweepStaleSchemas(ctx context.Context, e dbtest.Engine, db *sql.DB, now time.Time) (int, error) {
 	if e.Name != "postgres" {
 		return 0, nil
@@ -181,14 +172,6 @@ func sweepStaleSchemas(ctx context.Context, e dbtest.Engine, db *sql.DB, now tim
 func TestHelpersSweepStaleSchemas(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
 		ctx := context.Background()
-		if e.Name != "postgres" {
-			db := e.Open(t)
-			n, err := sweepStaleSchemas(ctx, e, db, time.Now())
-			if err != nil || n != 0 {
-				t.Fatalf("sqlite sweep = %d, %v; want 0, nil", n, err)
-			}
-			return
-		}
 		db := e.Open(t)
 		now := time.Now()
 		stale := fmt.Sprintf("t_%d_%s", now.Add(-2*time.Hour).Unix(), "deadbeef")
@@ -249,10 +232,7 @@ func scalar[T any](t *testing.T, db *sql.DB, q string) T {
 // tableCount reports how many tables named name exist in the isolated database.
 func tableCount(t *testing.T, e dbtest.Engine, db *sql.DB, name string) int {
 	t.Helper()
-	if e.Name == "postgres" {
-		return scalar[int](t, db, "SELECT count(*) FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = '"+name+"'")
-	}
-	return scalar[int](t, db, "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = '"+name+"'")
+	return scalar[int](t, db, "SELECT count(*) FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = '"+name+"'")
 }
 
 func execAll(t *testing.T, db *sql.DB, stmts ...string) {

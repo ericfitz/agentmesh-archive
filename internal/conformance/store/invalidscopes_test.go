@@ -40,7 +40,7 @@ func invalidScopeFixture(t *testing.T, e dbtest.Engine, opts sqlstore.Options) (
 	})
 	db := rawDB(t, e, rawDSN)
 	for _, q := range []string{
-		"UPDATE identities SET is_admin = " + map[string]string{"sqlite": "1", "postgres": "TRUE"}[e.Name] + ", scope = 'job1' WHERE name = 'root'",
+		"UPDATE identities SET is_admin = TRUE, scope = 'job1' WHERE name = 'root'",
 		"UPDATE identities SET scope = 'job1' WHERE name = 'eric@corp.example'",
 	} {
 		if _, err := db.Exec(q); err != nil {

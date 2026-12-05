@@ -557,19 +557,11 @@ func TestTaskChargesOncePerCommit(t *testing.T) {
 			return err
 		}
 		want := 2
-		if e.Name == "sqlite" {
-			// The fault surfaces unretried; nothing committed or charged.
-			codeOf(t, create(), ab2bus.CodeUnavailable)
-		} else if err := create(); err != nil {
+		if err := create(); err != nil {
 			t.Fatalf("postgres retries the fault: %v", err)
 		}
 		if err := create(); err != nil {
 			t.Fatalf("second: %v", err)
-		}
-		if e.Name == "sqlite" {
-			if err := create(); err != nil {
-				t.Fatalf("third on sqlite: %v", err)
-			}
 		}
 		codeOf(t, create(), ab2bus.CodeRateLimited)
 		sums, err := pat.List(ctx, ab2bus.TaskListInput{Channel: "work"})

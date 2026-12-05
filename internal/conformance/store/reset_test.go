@@ -96,11 +96,6 @@ func TestResetDataWipesDataKeepsRegistry(t *testing.T) {
 		wipe()
 
 		requireCounts(t, db, 0, dataTables...)
-		if e.Name == "sqlite" {
-			if got := scalar[int](t, db, "SELECT count(*) FROM messages_fts WHERE messages_fts MATCH '"+resetWord+"'"); got != 0 {
-				t.Errorf("messages_fts ghost hits = %d, want 0", got)
-			}
-		}
 		mustRead(t, s, func(ctx context.Context, tx ab2store.Tx) error {
 			got, err := tx.SearchText(ctx, search.Parse(resetWord), []int64{chID}, ab2store.SearchFilter{}, 10)
 			if err != nil || len(got) != 0 {

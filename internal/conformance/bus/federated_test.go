@@ -40,10 +40,7 @@ func TestFederatedEndToEnd(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		storeFlag := "-sqlite"
-		if e.Name == "postgres" {
-			storeFlag = "-postgres"
-		}
+		const storeFlag = "-postgres"
 		setIssuers := "issuers=" + string(issuersJSON)
 
 		// The host commands run before the server starts (a nil environ: the

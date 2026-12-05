@@ -8,17 +8,9 @@ import (
 )
 
 func TestEnginesOrderAndDrivers(t *testing.T) {
-	want := []Engine{{"sqlite", "sqlite"}, {"postgres", "pgx"}}
+	want := []Engine{{"postgres", "pgx"}}
 	if got := Engines(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v", got)
-	}
-}
-
-func TestSQLiteOpensInTempDir(t *testing.T) {
-	db := Engine{"sqlite", "sqlite"}.Open(t)
-	var n int
-	if err := db.QueryRow("SELECT 1").Scan(&n); err != nil || n != 1 {
-		t.Fatalf("got %d %v", n, err)
 	}
 }
 
@@ -44,7 +36,7 @@ func TestOpenDBRejectsMalformedDSN(t *testing.T) {
 }
 
 func TestEngineRejectsUnknown(t *testing.T) {
-	for _, e := range []Engine{{"mysql", "mysql"}, {"sqlite", "pgx"}, {"postgres", "sqlite"}, {"", ""}} {
+	for _, e := range []Engine{{"mysql", "mysql"}, {"sqlite", "sqlite"}, {"sqlite", "pgx"}, {"postgres", "sqlite"}, {"", ""}} {
 		err := e.validate()
 		if err == nil || !strings.HasPrefix(err.Error(), "dbtest: unknown engine") {
 			t.Fatalf("%v: validate got %v", e, err)
@@ -61,7 +53,7 @@ func TestEngineRejectsUnknown(t *testing.T) {
 	}
 }
 
-func TestForEachEngineRunsBothInOrder(t *testing.T) {
+func TestForEachEngineRunsTheEngine(t *testing.T) {
 	var got []Engine
 	var names []string
 	t.Run("group", func(t *testing.T) {
@@ -70,10 +62,10 @@ func TestForEachEngineRunsBothInOrder(t *testing.T) {
 			names = append(names, t.Name())
 		})
 	})
-	if !reflect.DeepEqual(got, Engines()) || len(names) != 2 {
+	if !reflect.DeepEqual(got, Engines()) || len(names) != 1 {
 		t.Fatalf("got %v", got)
 	}
-	if !strings.HasSuffix(names[0], "/sqlite") || !strings.HasSuffix(names[1], "/postgres") {
+	if !strings.HasSuffix(names[0], "/postgres") {
 		t.Fatalf("names %v", names)
 	}
 }

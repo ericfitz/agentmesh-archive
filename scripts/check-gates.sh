@@ -50,7 +50,6 @@ check_unreachable() {
 		return
 	fi
 	has "$log" '--- FAIL: TestScaffold/postgres' || { fail "$name" "log lacks '--- FAIL: TestScaffold/postgres'"; return; }
-	has "$log" '--- PASS: TestScaffold/sqlite' || { fail "$name" "log lacks '--- PASS: TestScaffold/sqlite'"; return; }
 	has "$log" 'postgres from AGENTMESH_TEST_POSTGRES_DSN is unreachable' || { fail "$name" "log lacks the unreachable text"; return; }
 	if has "$log" '--- SKIP'; then
 		fail "$name" "log contains '--- SKIP'"

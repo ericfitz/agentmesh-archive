@@ -52,11 +52,7 @@ type rawTrust struct {
 
 func openRawTrust(t *testing.T, e dbtest.Engine, dsn string) *rawTrust {
 	t.Helper()
-	conn := dsn
-	if e.Name == "sqlite" {
-		conn = "file:" + dsn + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)"
-	}
-	db, err := sql.Open(e.Driver, conn)
+	db, err := sql.Open(e.Driver, dsn)
 	if err != nil {
 		t.Fatalf("raw handle: %v", err)
 	}
@@ -209,10 +205,7 @@ func TestRestore(t *testing.T) {
 		start()
 		defer stopServer()
 
-		storeFlag := "-sqlite"
-		if e.Name == "postgres" {
-			storeFlag = "-postgres"
-		}
+		const storeFlag = "-postgres"
 		admin := func(args ...string) (int, string, string) {
 			var so, se bytes.Buffer
 			code := cmd.RunAdmin(ctx, append([]string{storeFlag, dsn}, append(sets, args...)...), nil, &so, &se)

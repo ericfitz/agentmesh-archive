@@ -76,7 +76,7 @@
 # `uncovered` in the BLOCKS table (they mutate with sed or awk directly, or only add probe
 # files, so they have no anchor text that must be unique): block_skip_in_wiring,
 # block_gen_edited, block_gen_stray, block_gen_spec_edited, block_ci_gate_negative, block_ci_sim,
-# block_search_postgres_phrase and block_search_sqlite_prefix (the sed mutations of
+# block_search_postgres_phrase (the sed mutation of
 # search_mutation_block), block_inproc_crosses_the_wire, block_deps_rule_fires,
 # block_transport_check_fires, block_m5_deps_rule_fires, block_m6_exit_script_fires,
 # block_m8_exit_script_fires, block_tui_hint_mutation, block_slackbridge_catchup_before_drain,
@@ -154,7 +154,7 @@ fi
 #   internal/gen, make generate-check (api/openapi.yaml and the two oapi-codegen configs); gen-spec-hand-edited
 #   internal/gen/spec/spec.go; ci-gate-negative-fires scripts/ci-gate-negative.sh and the text of internal/dbtest;
 #   ci-sim-fails-and-cleans-up scripts/ci-sim.sh and a probe in internal/gen; search-postgres-phrase
-#   internal/store/postgres/postgres.go (sed), search-sqlite-prefix internal/store/sqlite/sqlite.go (sed), both read
+#   internal/store/postgres/postgres.go (sed), read
 #   by internal/conformance/store; inproc-crosses-the-wire internal/bus/remote/messages.go (sed), internal/conformance/bus;
 #   deps-rule-fires, m5-, m6-, m8-, m10- and m11-deps/exit-script blocks the scripts/mN-exit-checks.sh they run (probe
 #   files, SKILL.md for m6, internal/tui/doc.go, run_linux_test.go and internal/cli/tui.go for m8); transport-check-fires
@@ -169,7 +169,6 @@ BLOCKS=(
 	"ci-gate-negative-fires block_ci_gate_negative uncovered host"
 	"ci-sim-fails-and-cleans-up block_ci_sim uncovered host"
 	"search-postgres-phrase block_search_postgres_phrase uncovered server"
-	"search-sqlite-prefix block_search_sqlite_prefix uncovered server"
 	"acl-check-removed block_acl_check_removed covered server"
 	"pending-batch-wakes block_pending_batch_wakes covered server"
 	"inproc-crosses-the-wire block_inproc_crosses_the_wire uncovered server"
@@ -181,7 +180,6 @@ BLOCKS=(
 	"m7-deps-rule-fires block_m7_deps_rule_fires covered server"
 	"notify-append-removed block_notify_append_removed covered server"
 	"advisory-lock-ignored block_advisory_lock_ignored covered server"
-	"sqlite-lease-ignored block_sqlite_lease_ignored covered server"
 	"assertion-replay-ignored block_assertion_replay_ignored covered server"
 	"m6-exit-script-fires block_m6_exit_script_fires uncovered server"
 	"replaced-exit-code-ignored block_replaced_exit_ignored covered server"
@@ -714,13 +712,12 @@ block_ci_sim() {
 	revert
 }
 
-# search_mutation_block LABEL FILE SED_EXPR PROOF_PATTERN BROKEN_ENGINE OTHER_ENGINE:
-# mutate one engine's search translation in the worktree and require the
-# corpus test to FAIL on that engine and PASS on the other (the suite is
-# load-bearing per engine). Uses the ambient AGENTMESH_TEST_POSTGRES_DSN
+# search_mutation_block LABEL FILE SED_EXPR PROOF_PATTERN BROKEN_ENGINE:
+# mutate the engine's search translation in the worktree and require the
+# corpus test to FAIL on that engine (the suite is load-bearing). Uses the ambient AGENTMESH_TEST_POSTGRES_DSN
 # (testcontainers when unset), like make test-conformance.
 search_mutation_block() {
-	local label="$1" file="$2" expr="$3" proof="$4" broken="$5" other="$6"
+	local label="$1" file="$2" expr="$3" proof="$4" broken="$5"
 	local log="$tmp/$1.log" f="$wt/$2" t=TestSearchTextMatchesAgreeAcrossEngines
 	begin
 	sed "$expr" "$f" >"$tmp/x" && cp "$tmp/x" "$f"
@@ -729,7 +726,6 @@ search_mutation_block() {
 	else
 		(cd "$wt" && go test -count=1 -p 1 -v -run "^${t}\$" ./internal/conformance/store/ >"$log" 2>&1) || true
 		grep -qF -- "--- FAIL: $t/$broken" "$log" || problem "$label" "log lacks '--- FAIL: $t/$broken': $(tail -n 3 "$log" | tr '\n' ' ')"
-		grep -qF -- "--- PASS: $t/$other" "$log" || problem "$label" "log lacks '--- PASS: $t/$other'"
 	fi
 	finish "$label"
 	revert
@@ -740,14 +736,7 @@ search_mutation_block() {
 # commit:e159e8c match rows the phrase query rejects.
 block_search_postgres_phrase() {
 	search_mutation_block search-postgres-phrase internal/store/postgres/postgres.go \
-		's/phraseto_tsquery/plainto_tsquery/g' plainto_tsquery postgres sqlite
-}
-
-# --- 8. search-sqlite-prefix ------------------------------------------------------------
-# Without the FTS5 "*" suffix, e159* and commit:e159* return nothing.
-block_search_sqlite_prefix() {
-	search_mutation_block search-sqlite-prefix internal/store/sqlite/sqlite.go \
-		's/ftsPrefix = "\*"/ftsPrefix = ""/' 'ftsPrefix = ""' sqlite postgres
+		's/phraseto_tsquery/plainto_tsquery/g' plainto_tsquery postgres
 }
 
 # mutate_block LABEL FILE FROM TO TEST WANT...: replace the exact text FROM with
@@ -784,7 +773,7 @@ mutate_block() {
 block_acl_check_removed() {
 	mutate_block acl-check-removed internal/core/delivery/receive.go \
 		'if !readable[sub.ChannelID] {' 'if false {' TestACLMatrix \
-		'--- FAIL: TestACLMatrix/sqlite' '--- FAIL: TestACLMatrix/postgres'
+		'--- FAIL: TestACLMatrix/postgres'
 }
 
 # --- 10. pending-batch-wakes ------------------------------------------------------------
@@ -793,7 +782,7 @@ block_pending_batch_wakes() {
 	mutate_block pending-batch-wakes internal/core/delivery/peek.go \
 		'floor := max(c.CursorSeq, c.PendingEndSeq, after)' 'floor := max(c.CursorSeq, after)' \
 		TestWatchIgnoresPendingBatch \
-		'--- FAIL: TestWatchIgnoresPendingBatch/sqlite' '--- FAIL: TestWatchIgnoresPendingBatch/postgres'
+		'--- FAIL: TestWatchIgnoresPendingBatch/postgres'
 }
 
 # --- 11. inproc-crosses-the-wire -----------------------------------------------------
@@ -812,11 +801,9 @@ block_inproc_crosses_the_wire() {
 		else
 			log="$tmp/b11a.log"
 			(cd "$wt" && AGENTMESH_BUS_TRANSPORT=inproc go test -count=1 -p 1 -v -run "^${t}\$" ./internal/conformance/bus/ >"$log" 2>&1) || true
-			grep -qF -- "--- FAIL: $t/sqlite" "$log" || problem "$label" "inproc log lacks '--- FAIL: $t/sqlite': $(tail -n 3 "$log" | tr '\n' ' ')"
 			grep -qF -- "--- FAIL: $t/postgres" "$log" || problem "$label" "inproc log lacks '--- FAIL: $t/postgres'"
 			log="$tmp/b11b.log"
 			(cd "$wt" && AGENTMESH_BUS_TRANSPORT=local go test -count=1 -p 1 -v -run "^${t}\$" ./internal/conformance/bus/ >"$log" 2>&1) || true
-			grep -qF -- "--- PASS: $t/sqlite" "$log" || problem "$label" "local log lacks '--- PASS: $t/sqlite': $(tail -n 3 "$log" | tr '\n' ' ')"
 			grep -qF -- "--- PASS: $t/postgres" "$log" || problem "$label" "local log lacks '--- PASS: $t/postgres'"
 			if grep -qF -- '--- FAIL' "$log"; then problem "$label" "local run has a FAIL: the mutation must be invisible to the local path"; fi
 		fi
@@ -871,6 +858,50 @@ block_deps_rule_fires() {
 	revert
 }
 
+# Postgres-only log forms of the three suite exit scripts (ADR 0030 plan 3 Task 25, ruling 14): a synthetic log
+# of Postgres subtests passes, and the same log with one `/sqlite` subtest line is refused with
+# `unexpected engine sqlite` (exit 1), so a stale log from before the engine went cannot pass.
+# synth_leaves FILE TEST PARENT COUNT: COUNT passing leaf lines of TEST/PARENT.
+synth_leaves() {
+	local f="$1" t="$2" parent="$3" n="$4" i
+	printf -- '--- PASS: %s (1.00s)\n    --- PASS: %s/%s (1.00s)\n' "$t" "$t" "$parent" >>"$f"
+	for ((i = 1; i <= n; i++)); do printf '        --- PASS: %s/%s/leaf-%d (0.00s)\n' "$t" "$parent" "$i" >>"$f"; done
+}
+
+# exit_log_forms LABEL SCRIPT LOG_BUILDER: LOG_BUILDER FILE writes the Postgres-only log.
+exit_log_forms() {
+	local label="$1" script="$2" builder="$3" good="$tmp/$1.good.log" bad="$tmp/$1.bad.log" rc=0
+	if anchors_only; then return 0; fi
+	: >"$good"
+	"$builder" "$good"
+	cp "$good" "$bad"
+	printf '    --- PASS: TestACLMatrix/sqlite/leaf (0.00s)\n' >>"$bad"
+	bash "$wt/scripts/$script" "$good" >"$tmp/$label.good.out" 2>&1 || rc=$?
+	if [ "$rc" -ne 0 ]; then problem "$label" "$script on a Postgres-only log: exit $rc, expected 0: $(tail -n 3 "$tmp/$label.good.out" | tr '\n' ' ')"; fi
+	rc=0
+	bash "$wt/scripts/$script" "$bad" >"$tmp/$label.bad.out" 2>&1 || rc=$?
+	if [ "$rc" -ne 1 ]; then problem "$label" "$script on a log with a /sqlite subtest: exit $rc, expected 1"; fi
+	grep -qF 'unexpected engine sqlite' "$tmp/$label.bad.out" || problem "$label" "$script on a log with a /sqlite subtest: output lacks 'unexpected engine sqlite': $(tail -n 3 "$tmp/$label.bad.out" | tr '\n' ' ')"
+}
+
+m3_synth_log() {
+	local f="$1" i
+	printf -- '--- PASS: TestACLMatrix (1.00s)\n' >>"$f"
+	for ((i = 1; i <= 26; i++)); do
+		printf '    --- PASS: TestACLMatrix/postgres/case-%d/refusal (0.00s)\n    --- PASS: TestACLMatrix/postgres/case-%d/success (0.00s)\n' "$i" "$i" >>"$f"
+	done
+	printf '    --- PASS: TestSearchMatchesAgreeAcrossEngines/postgres (0.00s)\n    --- PASS: TestSendConcurrentSeqOrder/postgres (0.00s)\n' >>"$f"
+	printf 'PASS\nok  \tgithub.com/ericfitz/agentmesh/internal/conformance/bus\t1.000s\n' >>"$f"
+}
+m5_synth_log() { synth_leaves "$1" TestAuthEndToEnd postgres 12; }
+m7_synth_log() {
+	local f="$1"
+	synth_leaves "$f" TestReplicasWake postgres 6
+	synth_leaves "$f" TestReplicasMaintenanceExclusive postgres 2
+	synth_leaves "$f" TestReplicasTrust postgres 4
+	synth_leaves "$f" TestReplicasHumanMessages postgres 2
+}
+
 # --- 16. m5-deps-rule-fires ------------------------------------------------------------
 # Docker-free. The Milestone 5 import rule: a forbidden in-module subpackage is
 # caught only by the prefix match, a third-party import under internal/auth
@@ -889,6 +920,8 @@ block_m5_deps_rule_fires() {
 	else
 		problem "$label" "clean tree: expected exit 0: $(tail -n 3 "$log" | tr '\n' ' ')"
 	fi
+	exit_log_forms "$label" m5-exit-checks.sh m5_synth_log
+	exit_log_forms "$label" m3-exit-counts.sh m3_synth_log
 	finish "$label"
 	revert
 }
@@ -1073,6 +1106,7 @@ block_m7_deps_rule_fires() {
 			problem "$label" "clean tree: expected exit 0: $(tail -n 3 "$log" | tr '\n' ' ')"
 		fi
 	fi
+	exit_log_forms "$label" m7-exit-checks.sh m7_synth_log
 	finish "$label"
 	revert
 }
@@ -1095,7 +1129,7 @@ block_transport_check_fires() {
 }
 
 # --- 14 and 15. the Milestone 5 exit's negative halves -----------------------------------
-# Docker-free: both run only the SQLite half of the exit test. The anchor text
+# Both run the Postgres exit test (testcontainers unless AGENTMESH_TEST_POSTGRES_DSN names a server). The anchor text
 # must occur exactly once in its file (whole-string count, see anchor_once). A break must fail the
 # named subtest.
 mutate_auth_block() {
@@ -1112,7 +1146,7 @@ mutate_auth_block() {
 		if ! grep -qF -- "$to" "$f"; then
 			problem "$label" "mutation changed nothing ($to absent from $file)"
 		else
-			(cd "$wt" && go test -count=1 -p 1 -v -run '^TestAuthEndToEnd$/sqlite' ./internal/conformance/bus/ >"$log" 2>&1) || true
+			(cd "$wt" && go test -count=1 -p 1 -v -run '^TestAuthEndToEnd$/postgres' ./internal/conformance/bus/ >"$log" 2>&1) || true
 			grep -qF -- "--- FAIL: $want" "$log" || problem "$label" "log lacks '--- FAIL: $want': $(tail -n 3 "$log" | tr '\n' ' ')"
 		fi
 	fi
@@ -1126,7 +1160,7 @@ block_bearer_signature_ignored() {
 	mutate_auth_block bearer-signature-ignored internal/auth/token/issuer.go \
 		'if err := tok.Claims(key.Public, &c, &pc); err != nil {' \
 		'if err := tok.UnsafeClaimsWithoutVerification(&c, &pc); err != nil || key.KID == "" {' \
-		TestAuthEndToEnd/sqlite/forged-bearer-refused
+		TestAuthEndToEnd/postgres/forged-bearer-refused
 }
 
 # 15. An administrator check that lets everyone through. The one rule table
@@ -1136,15 +1170,14 @@ block_bearer_signature_ignored() {
 block_admin_flag_ignored() {
 	mutate_auth_block admin-flag-ignored internal/core/access/decide.go \
 		'if !p.Admin {' 'if false {' \
-		TestAuthEndToEnd/sqlite/admin-refused-as-non-admin
+		TestAuthEndToEnd/postgres/admin-refused-as-non-admin
 }
 
 # --- 18 to 21. the Milestone 7 exit's negative halves ----------------------------------
 # The anchor text must occur exactly once in its file (whole-string count, see anchor_once). Each
 # mutation must fail the named subtest of the replicas exit test; a block may
 # also fail other leaves of the same run (NotifyControl shares notifySQL).
-# Blocks 18 and 19 run the Postgres half under testcontainers (Docker, which
-# the self-test job has); blocks 20 and 21 run the SQLite half only.
+# Every block runs the Postgres half (testcontainers, Docker, which the self-test job has).
 mutate_replicas_block() {
 	local label="$1" file="$2" from="$3" to="$4" runre="$5" want="$6"
 	local log="$tmp/$label.log" f="$wt/$file" content
@@ -1186,25 +1219,17 @@ block_advisory_lock_ignored() {
 		'^TestReplicasMaintenanceExclusive$/postgres' TestReplicasMaintenanceExclusive/postgres/one-holder
 }
 
-# 20. A SQLite lease that is always granted.
-block_sqlite_lease_ignored() {
-	mutate_replicas_block sqlite-lease-ignored internal/store/sqlstore/lock.go \
-		'held, err = t.TryLease(ctx, name, owner, now, until)' \
-		'held, err = true, error(nil)' \
-		'^TestReplicasMaintenanceExclusive$/sqlite' TestReplicasMaintenanceExclusive/sqlite/one-holder
-}
-
 # 21. A token endpoint that discards the conflict on the shared assertion
 # table: the second replica mints from the same assertion.
 block_assertion_replay_ignored() {
 	mutate_replicas_block assertion-replay-ignored internal/server/auth_handlers.go \
 		'return tx.PutAssertionJTI(ctx, p.Identity, p.JTI, keepUntil)' \
 		'_ = tx.PutAssertionJTI(ctx, p.Identity, p.JTI, keepUntil); return nil' \
-		'^TestReplicasWake$/sqlite' TestReplicasWake/sqlite/assertion-single-use-across-replicas
+		'^TestReplicasWake$/postgres' TestReplicasWake/postgres/assertion-single-use-across-replicas
 }
 
 # --- 27 and 28. the Slack bridge's duplicate guards (issue 16 item 86) -----------------
-# Docker-free: the SQLite half of TestSlackBridgeState. Each mutation must fail
+# The Postgres half of TestSlackBridgeState (testcontainers). Each mutation must fail
 # the named subtest.
 # 27. A record that writes the map row without asking whether an overlapping
 # runner already did: the subtest's hook plants the other runner's row between
@@ -1213,7 +1238,7 @@ block_slackbridge_overlap_row() {
 	mutate_replicas_block slackbridge-overlap-row internal/slackbridge/outbound.go \
 		'_, err := tx.BridgeMessageBySeq(ctx, b.ID, seq)' \
 		'_, err := tx.BridgeMessageBySeq(ctx, b.ID, seq); err = store.ErrNotFound' \
-		'^TestSlackBridgeState$/sqlite/overlap-row-already-written' TestSlackBridgeState/sqlite/overlap-row-already-written
+		'^TestSlackBridgeState$/postgres/overlap-row-already-written' TestSlackBridgeState/postgres/overlap-row-already-written
 }
 
 # 28. A runner that drains before it catches up: the catch-up that follows
@@ -1223,13 +1248,13 @@ block_slackbridge_overlap_row() {
 # appears in the worker.
 block_slackbridge_catchup_before_drain() {
 	local label=slackbridge-catchup-before-drain log="$tmp/b28.log" f="$wt/internal/slackbridge/runner.go"
-	local want=TestSlackBridgeState/sqlite/crash-repair-before-drain
+	local want=TestSlackBridgeState/postgres/crash-repair-before-drain
 	begin
 	awk '/Catch-up first: it repairs/ { armed = 1 } armed && /s\.CatchUp\(ctx\)/ { sub(/s\.CatchUp\(ctx\)/, "error(nil)"); armed = 0 } { print }' "$f" >"$tmp/x" && cp "$tmp/x" "$f"
 	if [ "$(grep -c 's\.CatchUp(ctx)' "$f" || true)" -ne 1 ] || [ "$(grep -c 'err := error(nil); err != nil' "$f" || true)" -ne 1 ]; then
 		problem "$label" "mutation changed nothing (the runner's first CatchUp is still there)"
 	else
-		(cd "$wt" && go test -count=1 -p 1 -v -run '^TestSlackBridgeState$/sqlite/crash-repair-before-drain' ./internal/conformance/bus/ >"$log" 2>&1) || true
+		(cd "$wt" && go test -count=1 -p 1 -v -run '^TestSlackBridgeState$/postgres/crash-repair-before-drain' ./internal/conformance/bus/ >"$log" 2>&1) || true
 		grep -qF -- "--- FAIL: $want" "$log" || problem "$label" "log lacks '--- FAIL: $want': $(tail -n 3 "$log" | tr '\n' ' ')"
 	fi
 	finish "$label"
@@ -1618,7 +1643,6 @@ block_eviction_message_floor_removed() {
 		'		MessageBefore:      now - MessageFloorHours*msPerHour,' \
 		'		MessageBefore:      now + 1,' \
 		TestMaintenanceEvictionFloors \
-		'--- FAIL: TestMaintenanceEvictionFloors/sqlite' \
 		'--- FAIL: TestMaintenanceEvictionFloors/postgres'
 }
 
@@ -1663,7 +1687,7 @@ block_agent_status_rules_fire() {
 	mutate_unit_block status-core-check-skipped internal/core/statuses/statuses.go \
 		'if err := s.Access.Require(ctx, tx, p, access.Identity{Name: p.Name}, access.SetStatus); err != nil {' \
 		'if err := error(nil); err != nil {' \
-		./internal/conformance/bus/ '^TestAgentStatusAccess$/sqlite' TestAgentStatusAccess/sqlite/human_set_refused
+		./internal/conformance/bus/ '^TestAgentStatusAccess$/postgres' TestAgentStatusAccess/postgres/human_set_refused
 }
 
 # --- 33. m10-deps-rule-fires ----------------------------------------------------------
@@ -1993,12 +2017,10 @@ block_spec_bounds_fire() {
 		./internal/server/ '^TestSpecBounds$' "$sub" 'description lacks the unit'
 	AGENTMESH_BUS_TRANSPORT=local mutate_block core-check-removed internal/core/rules/status.go \
 		'if utf8.RuneCountInString(s) > MaxLineRunes {' 'if utf8.RuneCountInString(s) > MaxLineRunes*4 {' \
-		TestOverBoundRefused '--- FAIL: TestOverBoundRefused/sqlite/send_subject_runes' \
-		'--- FAIL: TestOverBoundRefused/postgres/send_subject_runes'
+		TestOverBoundRefused '--- FAIL: TestOverBoundRefused/postgres/send_subject_runes'
 	AGENTMESH_BUS_TRANSPORT=local mutate_block tags-dedupe-restored internal/core/rules/tags.go \
 		$'	if len(tags) > MaxTags {\n		return nil, bus.Errorf(bus.CodeValidation, false, capFmt, MaxTags)\n	}\n' '' \
-		TestOverBoundRefused '--- FAIL: TestOverBoundRefused/sqlite/send_tags_duplicates' \
-		'--- FAIL: TestOverBoundRefused/postgres/send_tags_duplicates'
+		TestOverBoundRefused '--- FAIL: TestOverBoundRefused/postgres/send_tags_duplicates'
 	mutate_spec_block validator-bound-loosened '    SendRequest:' \
 		'maxLength: 200' 'maxLength: 100000' \
 		./internal/server/ '^TestValidatorRefusesOverBound$' TestValidatorRefusesOverBound/schemas/SendRequest.subject \
@@ -2375,10 +2397,10 @@ block_trust_gates_fire() {
 		./internal/pki/ '^TestRevocationByKey$' TestRevocationByKey
 	mutate_unit_block bundle-only-when-lower internal/core/trust.go \
 		'*client != b.TrustNumber {' '*client < b.TrustNumber {' \
-		./internal/conformance/bus/ '^TestRestore$/^sqlite$/^bundle-after-restore$' TestRestore/sqlite/bundle-after-restore
+		./internal/conformance/bus/ '^TestRestore$/^postgres$/^bundle-after-restore$' TestRestore/postgres/bundle-after-restore
 	mutate_unit_block trust-number-counter internal/store/sqlstore/trust.go \
 		'next := max(now, stored+1)' 'next := stored + 1' \
-		./internal/conformance/store/ '^TestTrustNumber$/^sqlite$' TestTrustNumber/sqlite
+		./internal/conformance/store/ '^TestTrustNumber$/^postgres$' TestTrustNumber/postgres
 	mutate_unit_block ca-sign-name-unchecked internal/pki/rootca/rootca.go \
 		'if taken && !sameInstallation {' 'if false {' \
 		./internal/pki/rootca/ '^TestSignNameTaken$' TestSignNameTaken

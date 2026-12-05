@@ -64,10 +64,7 @@ type replica struct {
 func startReplica(t *testing.T, ctx context.Context, name string, e dbtest.Engine, dsn string, extra ...string) *replica {
 	t.Helper()
 	r := &replica{name: name, done: make(chan int, 1)}
-	storeFlag := "-sqlite"
-	if e.Name == "postgres" {
-		storeFlag = "-postgres"
-	}
+	const storeFlag = "-postgres"
 	args := []string{"-listen", "127.0.0.1:0", storeFlag, dsn, "-registration", "open",
 		"-set", "issuer=" + replicaIssuer, "-set", "watch_merge_seconds=1", "-set", "watch_max_seconds=5",
 		"-set", "shutdown_delay_seconds=0"} // these tests cancel and expect Run back within 5 s
@@ -196,12 +193,8 @@ type watchOutcome struct {
 
 // TestReplicasWake is the Milestone 7 exit criterion (spec section 10): two
 // `agentmesh-server` replicas over one database deliver and wake correctly.
-// The leaves that need a NOTIFY (3 and 5) exist on postgres only: two servers
-// over one SQLite file share no hints (Milestone 4 choice 14), so on sqlite
-// they could only wait for nothing to happen, which no defect can fail. That
-// limitation stays pinned by Milestone 4's TestWatchWakesAcrossProcesses and
-// TestWatchReplacedAcrossProcesses; local multi-process mode is the Milestone
-// 6 client's polling. Block notify-append-removed of
+// The leaves that need a NOTIFY (3 and 5) cross the servers through the
+// Postgres doorbell. Block notify-append-removed of
 // scripts/check-gates-selftest.sh breaks this test.
 func TestReplicasWake(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
@@ -320,37 +313,33 @@ func TestReplicasWake(t *testing.T) {
 		// merge window: the NOTIFY crossed the servers. A timeout (5 s) is
 		// distinguishable from a wake by the bound.
 		var firstWatch string
-		if e.Name == "postgres" {
-			t.Run("wake-crosses-servers", func(t *testing.T) {
-				out := make(chan watchOutcome, 1)
-				go func() {
-					res, err := patBusA.Watch(ctx, ab2bus.WatchInput{Session: session.ID, Timeout: 5 * time.Second})
-					out <- watchOutcome{res, err, time.Now()}
-				}()
-				firstWatch = waitWatchRegistered(t, ctx, st, session.ID, "")
-				time.Sleep(300 * time.Millisecond)
-				sent := send("hello")
-				select {
-				case o := <-out:
-					if o.err != nil {
-						t.Fatalf("watch on A: %v", o.err)
-					}
-					if !o.res.Woke || o.res.Count != 1 || fmt.Sprint(o.res.Channels) != "[dev]" {
-						t.Fatalf("watch on A = %+v, want woke count 1 channels [dev]", o.res)
-					}
-					// 4 s, not watch_merge_seconds + 1 s: loaded Windows runners
-					// woke 1.6 s late elsewhere. Still under the 5 s watch timeout
-					// (= watch_max_seconds), so a timeout cannot pass.
-					if d := o.at.Sub(sent); d > 4*time.Second {
-						t.Fatalf("watch on A woke %v after the send, want within 4 s", d)
-					}
-				case <-time.After(10 * time.Second):
-					t.Fatal("watch on A did not return")
+		t.Run("wake-crosses-servers", func(t *testing.T) {
+			out := make(chan watchOutcome, 1)
+			go func() {
+				res, err := patBusA.Watch(ctx, ab2bus.WatchInput{Session: session.ID, Timeout: 5 * time.Second})
+				out <- watchOutcome{res, err, time.Now()}
+			}()
+			firstWatch = waitWatchRegistered(t, ctx, st, session.ID, "")
+			time.Sleep(300 * time.Millisecond)
+			sent := send("hello")
+			select {
+			case o := <-out:
+				if o.err != nil {
+					t.Fatalf("watch on A: %v", o.err)
 				}
-			})
-		} else {
-			send("hello") // sqlite has no wake leaf; leaf 4 still has its message
-		}
+				if !o.res.Woke || o.res.Count != 1 || fmt.Sprint(o.res.Channels) != "[dev]" {
+					t.Fatalf("watch on A = %+v, want woke count 1 channels [dev]", o.res)
+				}
+				// 4 s, not watch_merge_seconds + 1 s: loaded Windows runners
+				// woke 1.6 s late elsewhere. Still under the 5 s watch timeout
+				// (= watch_max_seconds), so a timeout cannot pass.
+				if d := o.at.Sub(sent); d > 4*time.Second {
+					t.Fatalf("watch on A woke %v after the send, want within 4 s", d)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("watch on A did not return")
+			}
+		})
 
 		// (4) Delivery goes through the shared database: the cursor and the
 		// acked mark live there, not in either process.
@@ -374,30 +363,28 @@ func TestReplicasWake(t *testing.T) {
 
 		// (5) A watch armed on B replaces the one armed on A (Gate 0 item 1,
 		// Decision (Eric, 2026-10-21)); the control NOTIFY crosses servers.
-		if e.Name == "postgres" {
-			t.Run("watch-replaced-across-servers", func(t *testing.T) {
-				out := make(chan watchOutcome, 1)
-				go func() {
-					res, err := patBusA.Watch(ctx, ab2bus.WatchInput{Session: session.ID, Timeout: 5 * time.Second})
-					out <- watchOutcome{res, err, time.Now()}
-				}()
-				waitWatchRegistered(t, ctx, st, session.ID, firstWatch)
-				time.Sleep(300 * time.Millisecond)
-				armed := time.Now()
-				go func() { _, _ = patBusB.Watch(ctx, ab2bus.WatchInput{Session: session.ID, Timeout: time.Second}) }()
-				select {
-				case o := <-out:
-					codeOf(t, o.err, ab2bus.CodeReplaced)
-					// 3 s, not 1.5: loaded Windows runners. A's watch runs to
-					// its 5 s timeout unless the control NOTIFY arrives.
-					if d := o.at.Sub(armed); d > 3*time.Second {
-						t.Fatalf("A's watch was replaced %v after B armed, want within 3 s", d)
-					}
-				case <-time.After(12 * time.Second):
-					t.Fatal("A's watch did not return")
+		t.Run("watch-replaced-across-servers", func(t *testing.T) {
+			out := make(chan watchOutcome, 1)
+			go func() {
+				res, err := patBusA.Watch(ctx, ab2bus.WatchInput{Session: session.ID, Timeout: 5 * time.Second})
+				out <- watchOutcome{res, err, time.Now()}
+			}()
+			waitWatchRegistered(t, ctx, st, session.ID, firstWatch)
+			time.Sleep(300 * time.Millisecond)
+			armed := time.Now()
+			go func() { _, _ = patBusB.Watch(ctx, ab2bus.WatchInput{Session: session.ID, Timeout: time.Second}) }()
+			select {
+			case o := <-out:
+				codeOf(t, o.err, ab2bus.CodeReplaced)
+				// 3 s, not 1.5: loaded Windows runners. A's watch runs to
+				// its 5 s timeout unless the control NOTIFY arrives.
+				if d := o.at.Sub(armed); d > 3*time.Second {
+					t.Fatalf("A's watch was replaced %v after B armed, want within 3 s", d)
 				}
-			})
-		}
+			case <-time.After(12 * time.Second):
+				t.Fatal("A's watch did not return")
+			}
+		})
 
 		stop()
 	})
@@ -419,8 +406,8 @@ type serveInstance struct {
 
 // TestReplicasMaintenanceExclusive: two Serve instances over one database,
 // started together, and exactly one runs the maintenance jobs (Decisions 49
-// and 68); when it stops, the other takes over. Blocks advisory-lock-ignored
-// and sqlite-lease-ignored of scripts/check-gates-selftest.sh break it.
+// and 68); when it stops, the other takes over. Block advisory-lock-ignored
+// of scripts/check-gates-selftest.sh breaks it.
 func TestReplicasMaintenanceExclusive(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
 		s1, reopen, dsn := openStoreDSN(t, e)
@@ -605,8 +592,8 @@ func bearerKID(t *testing.T, raw string) string {
 // A forced renewal always revokes (Ruling 6) every unexpired leaf of the
 // configured key but the new one, the other replica's included, so each API
 // caller exchanges again afterwards and the other replica issues a leaf of its
-// own. The leaves are counted by scripts/m7-exit-checks.sh (3 on SQLite, 4 on
-// Postgres, where a watch can wake across the servers).
+// own. The leaves are counted by scripts/m7-exit-checks.sh (4 on Postgres,
+// where a watch can wake across the servers).
 func TestReplicasTrust(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
 		ctx, cancel := context.WithCancel(context.Background())
@@ -636,10 +623,7 @@ func TestReplicasTrust(t *testing.T) {
 		}
 		defer stop()
 
-		storeFlag := "-sqlite"
-		if e.Name == "postgres" {
-			storeFlag = "-postgres"
-		}
+		const storeFlag = "-postgres"
 		admin := func(args ...string) (int, string, string) {
 			var so, se bytes.Buffer
 			code := cmd.RunAdmin(ctx, append([]string{storeFlag, dsn}, args...), nil, &so, &se)
@@ -892,48 +876,45 @@ func TestReplicasTrust(t *testing.T) {
 
 		// (4) A watch armed on B with the number it holds wakes (count 0, a
 		// different number) within 5 seconds of a forced renewal through A: the
-		// doorbell crossed the servers. Postgres only, as the cross-server leaves
-		// of TestReplicasWake: two servers over one SQLite file share no hints.
-		if e.Name == "postgres" {
-			t.Run("watch-wakes-across-replicas", func(t *testing.T) {
-				_, busB := loginEventually(b, root)
-				busA := humanRoot(a)
-				sess, err := busB.Open(ctx, ab2bus.OpenSessionInput{})
-				if err != nil {
-					t.Fatalf("Open through B: %v", err)
+		// doorbell crossed the servers.
+		t.Run("watch-wakes-across-replicas", func(t *testing.T) {
+			_, busB := loginEventually(b, root)
+			busA := humanRoot(a)
+			sess, err := busB.Open(ctx, ab2bus.OpenSessionInput{})
+			if err != nil {
+				t.Fatalf("Open through B: %v", err)
+			}
+			defer func() { _ = busB.Close(context.Background(), ab2bus.CloseSessionInput{Session: sess.ID}) }()
+			if sess.TrustNumber == nil {
+				t.Fatal("the session of B carries no trust number")
+			}
+			num := *sess.TrustNumber
+			out := make(chan watchOutcome, 1)
+			go func() {
+				res, err := busB.Watch(ctx, ab2bus.WatchInput{Session: sess.ID, Timeout: 5 * time.Second, TrustNumber: &num})
+				out <- watchOutcome{res, err, time.Now()}
+			}()
+			waitWatchRegistered(t, ctx, rst, sess.ID, "")
+			time.Sleep(300 * time.Millisecond)
+			renewed := time.Now()
+			if _, err := busA.RotateSigningKey(ctx, ab2bus.RotateSigningKeyInput{}); err != nil {
+				t.Fatalf("RotateSigningKey through A: %v", err)
+			}
+			select {
+			case o := <-out:
+				if o.err != nil {
+					t.Fatalf("watch on B: %v", o.err)
 				}
-				defer func() { _ = busB.Close(context.Background(), ab2bus.CloseSessionInput{Session: sess.ID}) }()
-				if sess.TrustNumber == nil {
-					t.Fatal("the session of B carries no trust number")
+				if !o.res.Woke || o.res.Count != 0 || o.res.TrustNumber == nil || *o.res.TrustNumber == num {
+					t.Fatalf("watch on B = %+v (held number %d), want woke, count 0 and another number", o.res, num)
 				}
-				num := *sess.TrustNumber
-				out := make(chan watchOutcome, 1)
-				go func() {
-					res, err := busB.Watch(ctx, ab2bus.WatchInput{Session: sess.ID, Timeout: 5 * time.Second, TrustNumber: &num})
-					out <- watchOutcome{res, err, time.Now()}
-				}()
-				waitWatchRegistered(t, ctx, rst, sess.ID, "")
-				time.Sleep(300 * time.Millisecond)
-				renewed := time.Now()
-				if _, err := busA.RotateSigningKey(ctx, ab2bus.RotateSigningKeyInput{}); err != nil {
-					t.Fatalf("RotateSigningKey through A: %v", err)
+				if d := o.at.Sub(renewed); d > 5*time.Second {
+					t.Fatalf("watch on B woke %v after the renewal, want within 5 s", d)
 				}
-				select {
-				case o := <-out:
-					if o.err != nil {
-						t.Fatalf("watch on B: %v", o.err)
-					}
-					if !o.res.Woke || o.res.Count != 0 || o.res.TrustNumber == nil || *o.res.TrustNumber == num {
-						t.Fatalf("watch on B = %+v (held number %d), want woke, count 0 and another number", o.res, num)
-					}
-					if d := o.at.Sub(renewed); d > 5*time.Second {
-						t.Fatalf("watch on B woke %v after the renewal, want within 5 s", d)
-					}
-				case <-time.After(12 * time.Second):
-					t.Fatal("watch on B did not return")
-				}
-			})
-		}
+			case <-time.After(12 * time.Second):
+				t.Fatal("watch on B did not return")
+			}
+		})
 		stop()
 	})
 }
@@ -1005,10 +986,7 @@ func TestReplicasHumanMessages(t *testing.T) {
 			}
 		}
 		defer stop()
-		storeFlag := "-sqlite"
-		if e.Name == "postgres" {
-			storeFlag = "-postgres"
-		}
+		const storeFlag = "-postgres"
 		loginEventually := func(r *replica, w *replicaWho) (string, *remote.Bus) {
 			t.Helper()
 			deadline := time.Now().Add(30 * time.Second)

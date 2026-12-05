@@ -70,10 +70,8 @@ func (h *harness) rawExec(query string, args ...any) {
 		h.t.Fatal(err)
 	}
 	defer func() { _ = db.Close() }()
-	if h.e.Name == "postgres" {
-		for i := 1; strings.Contains(query, "?"); i++ {
-			query = strings.Replace(query, "?", "$"+strconv.Itoa(i), 1)
-		}
+	for i := 1; strings.Contains(query, "?"); i++ {
+		query = strings.Replace(query, "?", "$"+strconv.Itoa(i), 1)
 	}
 	if _, err := db.Exec(query, args...); err != nil {
 		h.t.Fatalf("%s: %v", query, err)

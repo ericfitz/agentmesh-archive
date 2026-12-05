@@ -1,7 +1,7 @@
-// Package dbtest hands both database engines to the test suites. SQLite lives
-// in a temp file; Postgres comes from AGENTMESH_TEST_POSTGRES_DSN or, when it
-// is unset or empty, from a testcontainers container started once per test
-// binary. Nothing here skips: an unreachable engine is a test failure.
+// Package dbtest hands the database engine to the test suites. Postgres, the
+// only engine, comes from AGENTMESH_TEST_POSTGRES_DSN or, when it is unset or
+// empty, from a testcontainers container started once per test binary.
+// Nothing here skips: an unreachable engine is a test failure.
 package dbtest
 
 import (
@@ -9,14 +9,12 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	_ "github.com/jackc/pgx/v5/stdlib" // registers the "pgx" driver
-	_ "modernc.org/sqlite"             // registers the "sqlite" driver
 )
 
 const (
@@ -27,13 +25,13 @@ const (
 
 // Engine is one database engine the suites run against.
 type Engine struct {
-	Name   string // "sqlite" or "postgres"; also the subtest name
-	Driver string // database/sql driver name: "sqlite" or "pgx"
+	Name   string // "postgres"; also the subtest name
+	Driver string // database/sql driver name: "pgx"
 }
 
 // Engines returns the only valid engines, in run order.
 func Engines() []Engine {
-	return []Engine{{"sqlite", "sqlite"}, {"postgres", "pgx"}}
+	return []Engine{{"postgres", "pgx"}}
 }
 
 func (e Engine) validate() error {
@@ -42,7 +40,7 @@ func (e Engine) validate() error {
 			return nil
 		}
 	}
-	return fmt.Errorf("dbtest: unknown engine name %q with driver %q (want sqlite/sqlite or postgres/pgx)", e.Name, e.Driver)
+	return fmt.Errorf("dbtest: unknown engine name %q with driver %q (want postgres/pgx)", e.Name, e.Driver)
 }
 
 // DSN returns the data source name for the engine. It fails the test on error
@@ -60,9 +58,6 @@ func (e Engine) DSN(t testing.TB) string {
 func (e Engine) dsn(t testing.TB) (dsn, from string, err error) {
 	if err := e.validate(); err != nil {
 		return "", "", err
-	}
-	if e.Name == "sqlite" {
-		return filepath.Join(t.TempDir(), "agentmesh.db"), "temp file", nil
 	}
 	return defaultPostgres.resolve(context.Background())
 }
@@ -120,18 +115,12 @@ func openDB(ctx context.Context, e Engine, dsn, from string) (*sql.DB, error) {
 	}
 	db, err := sql.Open(e.Driver, dsn)
 	if err != nil {
-		if e.Name == "sqlite" {
-			return nil, fmt.Errorf("sqlite: %w", err)
-		}
 		return nil, fmt.Errorf("postgres from %s could not be opened (check %s): %w", from, PostgresDSNEnv, err)
 	}
 	pctx, cancel := context.WithTimeout(ctx, pingTimeout)
 	defer cancel()
 	if err := db.PingContext(pctx); err != nil {
 		_ = db.Close()
-		if e.Name == "sqlite" {
-			return nil, fmt.Errorf("sqlite: %w", err)
-		}
 		return nil, fmt.Errorf("postgres from %s is unreachable (set %s to a reachable server, or unset it to use testcontainers): %w", from, PostgresDSNEnv, err)
 	}
 	return db, nil

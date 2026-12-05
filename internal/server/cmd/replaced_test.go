@@ -18,6 +18,7 @@ import (
 	"github.com/ericfitz/agentmesh/internal/core/identities"
 	"github.com/ericfitz/agentmesh/internal/core/messaging"
 	"github.com/ericfitz/agentmesh/internal/core/notify"
+	"github.com/ericfitz/agentmesh/internal/core/notify/pgnotify"
 	"github.com/ericfitz/agentmesh/internal/gen"
 	"github.com/ericfitz/agentmesh/internal/pgtest"
 	"github.com/ericfitz/agentmesh/internal/server"
@@ -36,7 +37,7 @@ func (headerAuth) Authenticate(r *http.Request) (server.Authenticated, error) {
 }
 
 // TestHelperProcess is the re-exec target of startHelper: a server over the
-// Postgres schema named by AGENTMESH_HELPER_DSN with the polling notifier. In a
+// Postgres schema named by AGENTMESH_HELPER_DSN with the pgnotify listener. In a
 // process without AGENTMESH_HELPER_SERVER=1 it returns at once.
 func TestHelperProcess(t *testing.T) {
 	if os.Getenv("AGENTMESH_HELPER_SERVER") != "1" {
@@ -50,6 +51,10 @@ func TestHelperProcess(t *testing.T) {
 	cfg := core.Defaults()
 	cfg.WatchMergeSeconds = 0
 	ctx, cancel := context.WithCancel(context.Background())
+	// The notifier Run wires for a Postgres store: hints from the other process
+	// arrive over LISTEN/NOTIFY.
+	listener := pgnotify.New(ctx, os.Getenv("AGENTMESH_HELPER_DSN"), pgnotify.Options{})
+	defer listener.Close()
 	go func() { // exit when the parent closes our stdin
 		_, _ = io.Copy(io.Discard, os.Stdin)
 		cancel()
@@ -59,7 +64,7 @@ func TestHelperProcess(t *testing.T) {
 		Registration: identities.ModeOpen,
 		Store:        s,
 		Auth:         headerAuth{},
-		Notifier:     notify.NewPolling(100 * time.Millisecond),
+		Notifier:     listener,
 		Cfg:          &cfg,
 		Ready:        func(a net.Addr) { fmt.Printf("listening %s\n", a) },
 	})
@@ -228,7 +233,8 @@ func TestWatchReplacedAcrossProcesses(t *testing.T) {
 }
 
 // A send from another process (here the test process, with a memory notifier
-// whose hints cannot reach the helper) wakes a polling watcher.
+// whose hints cannot reach the helper) wakes the helper's watcher through the
+// Postgres NOTIFY its listener hears.
 func TestWatchWakesAcrossProcesses(t *testing.T) {
 	db := pgtest.DSN(t)
 	seedIdentities(t, db, "pat", "sam")
@@ -259,9 +265,8 @@ func TestWatchWakesAcrossProcesses(t *testing.T) {
 	if o.resp.JSON200 == nil || o.resp.JSON200.Count != 1 || len(o.resp.JSON200.Channels) != 1 || o.resp.JSON200.Channels[0] != "dev" {
 		t.Fatalf("watch: status %d body %s, want 200 count 1 channels [dev]", o.resp.StatusCode(), o.resp.Body)
 	}
-	// 3 s, not 1: the 100 ms poll woke 1.6 s late on a loaded Windows runner
-	// (windows.yml, 2026-10-24). Still under the watch's 5 s timeout, so only
-	// the polling wake passes.
+	// 3 s, not 1, for a loaded runner. Still under the watch's 5 s timeout, so
+	// only a wake from the NOTIFY passes.
 	if d := o.at.Sub(sent); d > 3*time.Second {
 		t.Fatalf("watch woke %v after the send, want within 3 s", d)
 	}

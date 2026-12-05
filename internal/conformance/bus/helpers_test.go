@@ -16,7 +16,6 @@ import (
 	"github.com/ericfitz/agentmesh/internal/dbtest"
 	ab2store "github.com/ericfitz/agentmesh/internal/store"
 	"github.com/ericfitz/agentmesh/internal/store/postgres"
-	"github.com/ericfitz/agentmesh/internal/store/sqlite"
 	"github.com/ericfitz/agentmesh/internal/store/sqlstore"
 	"github.com/ericfitz/agentmesh/internal/trusttest"
 )
@@ -76,13 +75,12 @@ func sweepStale(ctx context.Context, db *sql.DB, now time.Time) (int, error) {
 	return dropped, nil
 }
 
-// openStore prepares a fresh isolated database on e and opens it. sqlite: a
-// new file under t.TempDir(). postgres: a schema b_<unix seconds>_<8 hex>
+// openStore prepares a fresh isolated database on e and opens it: a schema b_<unix seconds>_<8 hex>
 // created on e.Open(t) and dropped in t.Cleanup after every store has been
 // closed (cleanups run last in, first out), after the once-per-process sweep
 // when AGENTMESH_TEST_POSTGRES_DSN names a developer's own server (a
 // testcontainer is discarded). reopen opens another handle on the same
-// database (a second Store over the same file or schema); every handle is
+// database (a second Store over the same schema); every handle is
 // closed at cleanup.
 func openStore(t *testing.T, e dbtest.Engine) (s ab2store.Store, reopen func() (ab2store.Store, error)) {
 	t.Helper()
@@ -90,9 +88,9 @@ func openStore(t *testing.T, e dbtest.Engine) (s ab2store.Store, reopen func() (
 	return s, reopen
 }
 
-// openStoreDSN is openStore that also returns the DSN it opened: the SQLite
-// file path, or the schema-scoped Postgres DSN. A test that starts the real
-// server command over the same database passes it as -sqlite or -postgres.
+// openStoreDSN is openStore that also returns the DSN it opened: the
+// schema-scoped Postgres DSN. A test that starts the real server command over
+// the same database passes it as -postgres.
 func openStoreDSN(t *testing.T, e dbtest.Engine) (s ab2store.Store, reopen func() (ab2store.Store, error), dsn string) {
 	t.Helper()
 	opts := sqlstore.Options{Now: func() int64 { return fixedNowMs }}
@@ -103,12 +101,6 @@ func openStoreDSN(t *testing.T, e dbtest.Engine) (s ab2store.Store, reopen func(
 		return s, err
 	}
 	switch e.Name {
-	case "sqlite":
-		path := e.DSN(t)
-		dsn = path
-		reopen = func() (ab2store.Store, error) {
-			return register(sqlite.Open(context.Background(), path, sqlite.Options{Store: opts}))
-		}
 	case "postgres":
 		base := e.DSN(t)
 		db := e.Open(t)

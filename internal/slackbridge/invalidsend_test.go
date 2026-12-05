@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -12,10 +11,10 @@ import (
 	"github.com/ericfitz/agentmesh/internal/bus"
 	"github.com/ericfitz/agentmesh/internal/core"
 	"github.com/ericfitz/agentmesh/internal/core/identities"
+	"github.com/ericfitz/agentmesh/internal/pgtest"
 	"github.com/ericfitz/agentmesh/internal/slackapi"
 	"github.com/ericfitz/agentmesh/internal/slackapi/slackfake"
 	"github.com/ericfitz/agentmesh/internal/store"
-	"github.com/ericfitz/agentmesh/internal/store/sqlite"
 	"github.com/ericfitz/agentmesh/internal/testkit"
 )
 
@@ -108,11 +107,7 @@ func bridgeState(t *testing.T, st store.Store, b store.Bridge, m slackapi.Messag
 func invalidSendFixture(t *testing.T, signer core.Signer) (store.Store, store.Bridge, *Service, *testkit.LockedBuffer, slackapi.Message) {
 	t.Helper()
 	ctx := context.Background()
-	st, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), "ab.db"), sqlite.Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
+	st := pgtest.Open(t)
 	c, err := core.New(st, core.Defaults(), core.Options{Now: time.Now, Trust: fixedTrust{}, Signer: signer})
 	if err != nil {
 		t.Fatal(err)

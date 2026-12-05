@@ -321,7 +321,7 @@ var enumValues = map[string]any{
 	"bus.HealthStatus":          bus.HealthOK,
 	"gen.HealthTier":            gen.HealthTier(bus.TierAdmin),
 	"bus.HealthTier":            bus.TierAdmin,
-	"Health.Store.Engine":       "sqlite",
+	"Health.Store.Engine":       "postgres",
 	"gen.HealthEmbeddingsState": gen.HealthEmbeddingsState(bus.EmbeddingsOK),
 	"bus.EmbeddingState":        bus.EmbeddingsOK,
 	"gen.HealthMaintenanceLock": gen.HealthMaintenanceLock(bus.LockHeld),

@@ -27,9 +27,11 @@ import (
 	"github.com/ericfitz/agentmesh/internal/core/signingkeys"
 	"github.com/ericfitz/agentmesh/internal/fileacl"
 	"github.com/ericfitz/agentmesh/internal/keyprovider"
+	"github.com/ericfitz/agentmesh/internal/pgtest"
 	"github.com/ericfitz/agentmesh/internal/pki"
 	"github.com/ericfitz/agentmesh/internal/pki/rootca"
 	"github.com/ericfitz/agentmesh/internal/store"
+	"github.com/ericfitz/agentmesh/internal/store/postgres"
 	"github.com/ericfitz/agentmesh/internal/store/sqlite"
 )
 
@@ -304,6 +306,37 @@ func SQLiteFixture(t testing.TB, path string) *Fixture {
 		t.Fatalf("trusttest: close: %v", err)
 	}
 	sqliteSets[path] = f
+	return f
+}
+
+var (
+	storeMu   sync.Mutex
+	storeSets = map[string]*Fixture{}
+)
+
+// StoreSets makes a fixture on the real clock, installs its intermediate into
+// the Postgres schema dsn names (opened through pgtest, closed at the end of the
+// test) and returns the three settings as arguments, for a test that starts a
+// server over that schema. A second call for the same dsn returns the first
+// call's settings, so a restart over one schema keeps one root. A dsn is per
+// test (pgtest.DSN), so the cache never outlives the fixture it names.
+func StoreSets(t testing.TB, dsn string) []string {
+	t.Helper()
+	return StoreFixture(t, dsn).Sets()
+}
+
+// StoreFixture is the fixture StoreSets made for dsn (made and installed by
+// the first call), for a test that also signs bearers with a leaf of it.
+func StoreFixture(t testing.TB, dsn string) *Fixture {
+	t.Helper()
+	storeMu.Lock()
+	defer storeMu.Unlock()
+	if f, ok := storeSets[dsn]; ok {
+		return f
+	}
+	f := New(t, time.Time{})
+	f.InstallStore(t, pgtest.OpenDSN(t, dsn, postgres.Options{}))
+	storeSets[dsn] = f
 	return f
 }
 

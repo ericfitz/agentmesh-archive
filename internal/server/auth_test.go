@@ -645,7 +645,7 @@ func TestTokenReplayInsideLeeway(t *testing.T) {
 // twice.
 func TestTokenReplayIsShared(t *testing.T) {
 	e1 := newEnv(t, envOptions{issuer: true, registration: identities.ModeOpen})
-	e2 := newEnv(t, envOptions{issuer: true, registration: identities.ModeOpen, dbPath: e1.dbPath, fixture: e1.fx})
+	e2 := newEnv(t, envOptions{issuer: true, registration: identities.ModeOpen, dsn: e1.dsn, fixture: e1.fx})
 	pat := genKey(t, keys.EdDSA)
 	e1.mustRegister("pat", pat)
 	a := e1.assertionFor("pat", pat, "http://inproc/v1/auth/token", 0)

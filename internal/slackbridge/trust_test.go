@@ -2,14 +2,13 @@ package slackbridge
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/ericfitz/agentmesh/internal/bus"
 	"github.com/ericfitz/agentmesh/internal/core"
+	"github.com/ericfitz/agentmesh/internal/pgtest"
 	"github.com/ericfitz/agentmesh/internal/store"
-	"github.com/ericfitz/agentmesh/internal/store/sqlite"
 )
 
 // TestTrustDropsAnAgentWithWrite: the inbound path rejects an agent identity
@@ -19,11 +18,7 @@ import (
 // fixed text "not a human identity".
 func TestTrustDropsAnAgentWithWrite(t *testing.T) {
 	ctx := context.Background()
-	st, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), "ab.db"), sqlite.Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
+	st := pgtest.Open(t)
 	c, err := core.New(st, core.Defaults(), core.Options{Now: time.Now})
 	if err != nil {
 		t.Fatal(err)

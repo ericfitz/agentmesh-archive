@@ -60,7 +60,7 @@ func TestHealthIdentityAndAdminTiers(t *testing.T) {
 		t.Fatalf("%v %v", r, err)
 	}
 	h := r.JSON200
-	if h.Tier != "identity" || h.Store == nil || h.Store.Engine != "sqlite" || h.Store.SchemaVersion <= 0 ||
+	if h.Tier != "identity" || h.Store == nil || h.Store.Engine != "postgres" || h.Store.SchemaVersion <= 0 ||
 		h.Embeddings == nil || h.Embeddings.State != "off" || h.Embeddings.Model != nil {
 		t.Fatalf("identity tier: %+v", h)
 	}
@@ -73,7 +73,7 @@ func TestHealthIdentityAndAdminTiers(t *testing.T) {
 		t.Fatalf("%v %v", r, err)
 	}
 	h = r.JSON200
-	if h.Tier != "admin" || h.Storage == nil || h.Storage.Bytes <= 0 || h.Notices == nil || len(*h.Notices) != 0 ||
+	if h.Tier != "admin" || h.Storage == nil || h.Notices == nil || len(*h.Notices) != 0 ||
 		h.Maintenance == nil || h.Maintenance.Lock != "unknown" || h.Maintenance.Jobs == nil || len(h.Maintenance.Jobs) != 0 {
 		t.Fatalf("admin tier: %+v", h)
 	}
@@ -131,7 +131,7 @@ func TestHealthStoreDownIs503(t *testing.T) {
 	if p.Code != "unavailable" || !p.Retryable {
 		t.Fatalf("status %d problem %+v", r.StatusCode(), p)
 	}
-	if p.Detail == nil || *p.Detail != "store unreachable" || strings.Contains(*p.Detail, e.dbPath) {
+	if p.Detail == nil || *p.Detail != "store unreachable" || strings.Contains(*p.Detail, e.dsn) {
 		t.Fatalf("detail = %v", p.Detail)
 	}
 }

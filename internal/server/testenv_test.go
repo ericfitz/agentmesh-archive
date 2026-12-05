@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"net/http"
-	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -14,8 +13,9 @@ import (
 	"github.com/ericfitz/agentmesh/internal/core/notify"
 	"github.com/ericfitz/agentmesh/internal/core/signingkeys"
 	"github.com/ericfitz/agentmesh/internal/gen"
+	"github.com/ericfitz/agentmesh/internal/pgtest"
 	"github.com/ericfitz/agentmesh/internal/store"
-	"github.com/ericfitz/agentmesh/internal/store/sqlite"
+	"github.com/ericfitz/agentmesh/internal/store/postgres"
 	"github.com/ericfitz/agentmesh/internal/trusttest"
 )
 
@@ -53,7 +53,7 @@ func (fakeEmbedder) Embed(_ context.Context, texts []string) ([][]float32, error
 	return out, nil
 }
 
-// env is one Core over a fresh SQLite file, with the clock steered by the test.
+// env is one Core over a fresh Postgres schema, with the clock steered by the test.
 type env struct {
 	t        *testing.T
 	store    store.Store
@@ -65,7 +65,7 @@ type env struct {
 	fx       *trusttest.Fixture   // the certificate fixture behind issuer (nil without one)
 	mgr      *signingkeys.Manager // the leaf manager that is issuer's key source
 	opts     Options              // Registration, Issuer and External for New
-	dbPath   string
+	dsn      string
 
 	once sync.Once
 	h    http.Handler
@@ -82,9 +82,9 @@ type envOptions struct {
 	registration identities.Mode
 	external     []*token.External // Options.External (the discovery list)
 
-	// dbPath opens this SQLite file instead of a fresh one, so two envs
+	// dsn opens this Postgres schema instead of a fresh one, so two envs
 	// model two replicas over one database.
-	dbPath string
+	dsn string
 	// fixture is the certificate fixture of the issuer, for an env over another env's dbPath (its
 	// replica, which must share the trust material); nil: a new one.
 	fixture *trusttest.Fixture
@@ -92,16 +92,12 @@ type envOptions struct {
 
 func newEnv(t *testing.T, o envOptions) *env {
 	t.Helper()
-	path := o.dbPath
-	if path == "" {
-		path = filepath.Join(t.TempDir(), "ab2.db")
+	dsn := o.dsn
+	if dsn == "" {
+		dsn = pgtest.DSN(t)
 	}
-	s, err := sqlite.Open(context.Background(), path, sqlite.Options{})
-	if err != nil {
-		t.Fatalf("sqlite.Open: %v", err)
-	}
-	t.Cleanup(func() { _ = s.Close() })
-	e := &env{t: t, store: s, clock: &fakeClock{t: time.UnixMilli(fixedNowMs)}, auth: o.auth, dbPath: path}
+	s := pgtest.OpenDSN(t, dsn, postgres.Options{})
+	e := &env{t: t, store: s, clock: &fakeClock{t: time.UnixMilli(fixedNowMs)}, auth: o.auth, dsn: dsn}
 	if e.auth == nil {
 		e.auth = InProcess{}
 	}

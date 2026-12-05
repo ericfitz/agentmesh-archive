@@ -1,27 +1,21 @@
 package postgres_test
 
 import (
-	"slices"
 	"testing"
 
 	"github.com/ericfitz/agentmesh/internal/store/postgres"
-	"github.com/ericfitz/agentmesh/internal/store/sqlite"
-	"github.com/ericfitz/agentmesh/internal/store/sqlstore"
 )
 
-// TestMigrationSetsAlign: one migration set per engine, numbered in step
-// (Decisions 34 and 53). It lives here because sqlstore cannot import the
-// engines that import it.
-func TestMigrationSetsAlign(t *testing.T) {
-	versions := func(ms []sqlstore.Migration) []int {
-		var v []int
-		for _, m := range ms {
-			v = append(v, m.Version)
-		}
-		return v
+// TestMigrationsAreNumberedFromOne: the migration set is numbered 1, 2, 3 and
+// so on with no gap (Decisions 34 and 53); Postgres is the only engine.
+func TestMigrationsAreNumberedFromOne(t *testing.T) {
+	ms := postgres.Migrations()
+	if len(ms) == 0 {
+		t.Fatal("no migrations")
 	}
-	pg, lite := versions(postgres.Migrations()), versions(sqlite.Migrations())
-	if len(pg) == 0 || !slices.Equal(pg, lite) {
-		t.Fatalf("postgres versions %v, sqlite versions %v", pg, lite)
+	for i, m := range ms {
+		if m.Version != i+1 {
+			t.Fatalf("migration %d has version %d, want %d", i, m.Version, i+1)
+		}
 	}
 }

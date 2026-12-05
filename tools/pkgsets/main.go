@@ -2,9 +2,10 @@
 //
 //	pkgsets server-only [-dirs]
 //	pkgsets native [-goos G] [-dirs]
+//	pkgsets affected [-goos G]   (changed paths on standard input, one per line; prints `native|linux|suite <import path> code|inputs`)
 //	pkgsets check   (client packages native, nativeDespite not stale, scripts/pre-push.sh SERVER_ONLY_DIRS current)
 //
-// Exit 0; 1 a violation (check); 2 usage, a go list failure or an empty set.
+// Exit 0; 1 a violation (check), or a .go file, go.mod or go.sum in the input of affected and no line printed; 2 usage, a go list failure or an empty set.
 package main
 
 import (
@@ -41,11 +42,22 @@ var readPrePush = func() (string, error) {
 	return string(b), err
 }
 
+// stdin is where affected reads the changed paths (a variable so tests can replace it).
+var stdin io.Reader = os.Stdin
+
+// hostGOOS is the -goos default: GOOS from the environment, else the running system.
+func hostGOOS() string {
+	if g := os.Getenv("GOOS"); g != "" {
+		return g
+	}
+	return runtime.GOOS
+}
+
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr, goList)) }
 
 func run(args []string, stdout, stderr io.Writer, ls lister) int {
 	usage := func(msg string) int {
-		_, _ = fmt.Fprintf(stderr, "pkgsets: %s\nusage: pkgsets server-only [-dirs] | native [-goos G] [-dirs] | check\n", msg)
+		_, _ = fmt.Fprintf(stderr, "pkgsets: %s\nusage: pkgsets server-only [-dirs] | native [-goos G] [-dirs] | affected [-goos G] | check\n", msg)
 		return 2
 	}
 	if len(args) == 0 {
@@ -54,15 +66,15 @@ func run(args []string, stdout, stderr io.Writer, ls lister) int {
 	fs := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	dirs := new(bool)
-	if args[0] != "check" {
+	if args[0] != "check" && args[0] != "affected" {
 		dirs = fs.Bool("dirs", false, "print ./relative/dir in place of import paths")
 	}
 	var goos *string
-	if args[0] == "native" {
+	if args[0] == "native" || args[0] == "affected" {
 		goos = fs.String("goos", "", "the system (default: go env GOOS)")
 	}
 	switch args[0] {
-	case "server-only", "native", "check":
+	case "server-only", "native", "affected", "check":
 	default:
 		return usage("unknown command " + args[0])
 	}
@@ -83,10 +95,7 @@ func run(args []string, stdout, stderr io.Writer, ls lister) int {
 	case "native":
 		g := *goos
 		if g == "" {
-			g = os.Getenv("GOOS")
-			if g == "" {
-				g = runtime.GOOS
-			}
+			g = hostGOOS()
 		}
 		if !validGOOS[g] {
 			return usage("unsupported -goos " + g)
@@ -96,6 +105,28 @@ func run(args []string, stdout, stderr io.Writer, ls lister) int {
 			return fail(err)
 		}
 		printAll(stdout, format(p, *dirs))
+	case "affected":
+		g := *goos
+		if g == "" {
+			g = hostGOOS()
+		}
+		if !validGOOS[g] {
+			return usage("unsupported -goos " + g)
+		}
+		in, err := io.ReadAll(stdin)
+		if err != nil {
+			return fail(err)
+		}
+		paths := strings.Split(string(in), "\n")
+		lines, err := affected(ls, g, paths)
+		if err != nil {
+			return fail(err)
+		}
+		if len(lines) == 0 && needsPackage(paths) {
+			_, _ = fmt.Fprintf(stderr, "pkgsets: a .go file, go.mod or go.sum changed and no package is affected: %s\n", strings.Join(goInputs(paths), ", "))
+			return 1
+		}
+		printAll(stdout, lines)
 	case "check":
 		v, err := check(ls)
 		if err != nil {

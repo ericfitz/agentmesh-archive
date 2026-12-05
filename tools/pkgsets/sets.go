@@ -184,6 +184,11 @@ func native(ls lister, goos string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	return nativeOf(sets, only, goos)
+}
+
+// nativeOf is native over link sets and the server-only list the caller already holds.
+func nativeOf(sets map[string][]string, only []string, goos string) ([]string, error) {
 	onlySet := setOf(only)
 	var out []string
 	for p, links := range sets {

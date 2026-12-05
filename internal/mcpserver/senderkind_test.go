@@ -5,7 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ericfitz/agentmesh/internal/bus"
 	"github.com/ericfitz/agentmesh/internal/mcpserver"
 )
 
@@ -30,26 +29,6 @@ func TestToolDescriptionsNameHumanSender(t *testing.T) {
 	}
 	if seen != 2 {
 		t.Fatalf("saw %d of receive and history", seen)
-	}
-}
-
-// TestReceiveCarriesSenderKind stays on local mode (ADR 0030 plan 3 ruling 4):
-// a human's unsigned message reaches an agent only there; a server profile
-// delivers a human message signed, which needs servertest to sign a human in
-// (no OIDC provider yet).
-func TestReceiveCarriesSenderKind(t *testing.T) {
-	e := newTestEnv(t)
-	r := startServer(t, e, newFakeTable(), "test-client", withLocal)
-	sid := str(r.must(t, "register", nil), "session")
-	r.must(t, "subscribe", map[string]any{"channel": "general"})
-	eric := humanConn(t, e, "eric@corp.example")
-	if _, err := eric.Bus.Send(context.Background(), bus.SendInput{Channel: "general", Content: "steer"}); err != nil {
-		t.Fatal(err)
-	}
-	got := r.must(t, "receive", map[string]any{"session": sid})
-	msgs := arr(got, "messages")
-	if len(msgs) != 1 || str(msgs[0].(map[string]any), "sender_kind") != "human" {
-		t.Fatalf("receive: %v", got)
 	}
 }
 

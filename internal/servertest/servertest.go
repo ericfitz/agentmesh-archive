@@ -55,8 +55,8 @@ type Server struct {
 	URL   string      // http://127.0.0.1:<port>
 	DSN   string      // the schema-scoped DSN
 	Store store.Store // a handle on the server's database
-	// Core is a second core over Store with the same Config and clock (plan
-	// ruling 3); it has no trust source and serves no requests. Its writes do
+	// Core is a second core over Store with the same Config, clock, trust
+	// source and signer (plan ruling 3); it serves no requests. Its writes do
 	// not wake the serving core's watchers: the two cores have separate
 	// in-process notifiers (Start does not share Options.Notifier with this
 	// core), so a wake needs a write through the wire.
@@ -163,7 +163,10 @@ func Start(t testing.TB, o Options) *Server {
 	// Registered after the stores' closes, so it runs before them.
 	t.Cleanup(stop)
 
-	c2, err := core.New(testStore, *cfg, core.Options{Now: now})
+	// The manager is the trust source and the signer, as in Serve, so a write
+	// through Core under core.WithCaller (a human claim) is signed like a
+	// request's.
+	c2, err := core.New(testStore, *cfg, core.Options{Now: now, Trust: mgr, Signer: mgr})
 	if err != nil {
 		t.Fatalf("servertest: second core: %v", err)
 	}

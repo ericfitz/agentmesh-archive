@@ -1,17 +1,14 @@
 package mcpserver_test
 
 import (
-	"context"
 	"testing"
 
-	"github.com/ericfitz/agentmesh/internal/client/localmode"
-	"github.com/ericfitz/agentmesh/internal/store"
 	"github.com/ericfitz/agentmesh/internal/version"
 )
 
 func TestHealthTool(t *testing.T) {
-	e := newTestEnv(t)
-	r := startServer(t, e, newFakeTable(), "test-client")
+	e := newServerEnv(t)
+	r := startServer(t, e.testEnv, newFakeTable(), "test-client")
 	r.must(t, "register", nil)
 
 	got := r.must(t, "health", nil)
@@ -21,7 +18,7 @@ func TestHealthTool(t *testing.T) {
 	if got["protocol_version"] != version.Protocol {
 		t.Errorf("protocol_version = %v, want %q", got["protocol_version"], version.Protocol)
 	}
-	if st, _ := got["store"].(map[string]any); st["engine"] != "sqlite" {
+	if st, _ := got["store"].(map[string]any); st["engine"] != "postgres" {
 		t.Errorf("store = %v", got["store"])
 	}
 	if em, _ := got["embeddings"].(map[string]any); em["state"] != "off" {
@@ -34,12 +31,7 @@ func TestHealthTool(t *testing.T) {
 	}
 
 	// Flag the identity administrator through the same database.
-	c := e.conn(t, "pat")
-	if err := localmode.Core(c).Store.Tx(context.Background(), func(ctx context.Context, tx store.Tx) error {
-		return tx.SetAdmin(ctx, "pat", true)
-	}); err != nil {
-		t.Fatal(err)
-	}
+	e.srv.MakeAdmin(t, "pat", true)
 	got = r.must(t, "health", nil)
 	if got["tier"] != "admin" {
 		t.Fatalf("admin tier: %v", got)

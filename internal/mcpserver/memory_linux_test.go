@@ -12,8 +12,8 @@ import (
 // Decision 20: agents never receive memory channels.
 
 func TestSubscribeRefusesMemoryChannel(t *testing.T) {
-	e := newTestEnv(t)
-	r := startServer(t, e, newFakeTable(), "test-client")
+	e := newServerEnv(t)
+	r := startServer(t, e.testEnv, newFakeTable(), "test-client")
 	r.must(t, "register", nil)
 	r.must(t, "create_channel", map[string]any{"name": "mem", "kind": "memory"})
 	be := r.failure(t, "subscribe", map[string]any{"channel": "mem"}, bus.CodeValidation)
@@ -36,7 +36,7 @@ func hasPending(pending []bus.PendingChannel, ch string) bool {
 }
 
 func TestRegisterHidesMemorySubscriptions(t *testing.T) {
-	e := newTestEnv(t)
+	e := newServerEnv(t)
 	ctx := context.Background()
 	pat := e.conn(t, "pat")
 	if _, err := pat.Bus.CreateChannel(ctx, bus.CreateChannelInput{Name: "mem", Kind: bus.KindMemory}); err != nil {
@@ -46,7 +46,7 @@ func TestRegisterHidesMemorySubscriptions(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.subscribeRaw(t, "pat", "mem")
-	r := startServer(t, e, newFakeTable(), "test-client")
+	r := startServer(t, e.testEnv, newFakeTable(), "test-client")
 	reg := r.must(t, "register", nil)
 	for _, p := range arr(reg, "pending") {
 		if str(p.(map[string]any), "channel") == "mem" {
@@ -63,9 +63,9 @@ func TestRegisterHidesMemorySubscriptions(t *testing.T) {
 }
 
 func TestReceiveFiltersTagMatchedMemoryAndAcks(t *testing.T) {
-	e := newTestEnv(t)
+	e := newServerEnv(t)
 	ctx := context.Background()
-	r := startServer(t, e, newFakeTable(), "test-client")
+	r := startServer(t, e.testEnv, newFakeTable(), "test-client")
 	sid := str(r.must(t, "register", nil), "session")
 	r.must(t, "create_channel", map[string]any{"name": "mem", "kind": "memory"})
 	r.must(t, "subscribe", map[string]any{"tags": []any{"env:prod"}})
@@ -88,9 +88,9 @@ func TestReceiveFiltersTagMatchedMemoryAndAcks(t *testing.T) {
 }
 
 func TestReceiveWithOnlyMemoryPendingStillAcks(t *testing.T) {
-	e := newTestEnv(t)
+	e := newServerEnv(t)
 	ctx := context.Background()
-	r := startServer(t, e, newFakeTable(), "test-client")
+	r := startServer(t, e.testEnv, newFakeTable(), "test-client")
 	sid := str(r.must(t, "register", nil), "session")
 	r.must(t, "create_channel", map[string]any{"name": "mem", "kind": "memory"})
 	r.must(t, "subscribe", map[string]any{"tags": []any{"x"}})
@@ -116,7 +116,7 @@ func TestReceiveWithOnlyMemoryPendingStillAcks(t *testing.T) {
 // The server drops memory channels for an agent whatever the path (decision
 // 20, access Deliver); a human's delivery is TestAgentNotDeliveredMemory's.
 func TestBusDropsMemoryForAgentObservers(t *testing.T) {
-	e := newTestEnv(t)
+	e := newServerEnv(t)
 	ctx := context.Background()
 	pat := e.conn(t, "pat")
 	if _, err := pat.Bus.CreateChannel(ctx, bus.CreateChannelInput{Name: "mem", Kind: bus.KindMemory}); err != nil {
@@ -138,9 +138,9 @@ func TestBusDropsMemoryForAgentObservers(t *testing.T) {
 }
 
 func TestReceiveWaitSecondsSkipsMemoryOnlyWakes(t *testing.T) {
-	e := newTestEnv(t)
+	e := newServerEnv(t)
 	ctx := context.Background()
-	r := startServer(t, e, newFakeTable(), "test-client")
+	r := startServer(t, e.testEnv, newFakeTable(), "test-client")
 	sid := str(r.must(t, "register", nil), "session")
 	r.must(t, "create_channel", map[string]any{"name": "mem", "kind": "memory"})
 	r.must(t, "subscribe", map[string]any{"tags": []any{"x"}})

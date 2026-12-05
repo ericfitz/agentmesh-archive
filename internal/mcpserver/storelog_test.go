@@ -9,9 +9,12 @@ import (
 	"github.com/ericfitz/agentmesh/internal/storetest"
 )
 
+func init() { helperLocal = localOpener() }
+
 // TestRunStoreLogsToMCPLog (issue #20): in agentmesh mcp the Store's
 // read-normalization error goes to <data dir>/logs/mcp-<pid>.log, never to
-// stderr.
+// stderr. It stays on local mode (ADR 0030 plan 3 ruling 4): the Store is in
+// the client's process only there; a server's Store logs in the server.
 func TestRunStoreLogsToMCPLog(t *testing.T) {
 	e := newTestEnv(t)
 	// pat (the profile's identity) is an administrator holding a scope: every

@@ -9,7 +9,6 @@ import (
 
 	"github.com/ericfitz/agentmesh/internal/bus"
 	"github.com/ericfitz/agentmesh/internal/client"
-	"github.com/ericfitz/agentmesh/internal/client/localmode"
 	"github.com/ericfitz/agentmesh/internal/mcpserver"
 )
 
@@ -63,7 +62,7 @@ func (p *provBus) calls() (recv, watch int) {
 func provServer(t *testing.T, p *provBus) (*running, string) {
 	t.Helper()
 	e := newTestEnv(t)
-	real := localmode.Opener(localmode.Options{Config: pinned()})
+	real := localOpener()
 	e.Environ = append(e.Environ, "AGENTMESH_IDENTITY=pat")
 	r := startServer(t, e, newFakeTable(), "test-client", func(o *mcpserver.Options) {
 		o.Client.Local = func(ctx context.Context, co client.Options, res client.Resolved) (*client.Conn, error) {

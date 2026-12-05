@@ -14,12 +14,10 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/ericfitz/agentmesh/internal/bus"
-	"github.com/ericfitz/agentmesh/internal/client"
-	"github.com/ericfitz/agentmesh/internal/client/localmode"
-	"github.com/ericfitz/agentmesh/internal/core/maintenance"
 	"github.com/ericfitz/agentmesh/internal/filelock"
 	"github.com/ericfitz/agentmesh/internal/mcpserver"
 	"github.com/ericfitz/agentmesh/internal/procs"
+	"github.com/ericfitz/agentmesh/internal/servertest"
 	"github.com/ericfitz/agentmesh/internal/sessionstate"
 )
 
@@ -29,9 +27,9 @@ func TestRegisterResumesAfterRestart(t *testing.T) {
 		clean bool
 	}{{"crash", false}, {"clean", true}} {
 		t.Run(tc.name, func(t *testing.T) {
-			e := newTestEnv(t)
+			e := newServerEnv(t)
 			tbl := newFakeTable()
-			first := startServer(t, e, tbl, "claude-code")
+			first := startServer(t, e.testEnv, tbl, "claude-code")
 			reg := first.must(t, "register", nil)
 			sid := str(reg, "session")
 			if tc.clean {
@@ -45,7 +43,7 @@ func TestRegisterResumesAfterRestart(t *testing.T) {
 			}
 			tbl.kill(42)
 
-			second := startServer(t, e, tbl, "claude-code", func(o *mcpserver.Options) { o.Self = 43 })
+			second := startServer(t, e.testEnv, tbl, "claude-code", func(o *mcpserver.Options) { o.Self = 43 })
 			// With a hint it is a new session; the primary file is untouched.
 			hinted := second.must(t, "register", map[string]any{"hint": "other"})
 			if hinted["resumed"] != false || str(hinted, "session") == sid {
@@ -73,7 +71,7 @@ func TestRegisterResumesAfterRestart(t *testing.T) {
 }
 
 func TestRegisterIgnoresOtherHarnessAndLiveServers(t *testing.T) {
-	e := newTestEnv(t)
+	e := newServerEnv(t)
 	tbl := newFakeTable()
 	tbl.set(20, 1, 9, "codex")
 	tbl.set(52, 20, 3, "agentmesh")
@@ -89,14 +87,14 @@ func TestRegisterIgnoresOtherHarnessAndLiveServers(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	r := startServer(t, e, tbl, "claude-code")
+	r := startServer(t, e.testEnv, tbl, "claude-code")
 	got := r.must(t, "register", nil)
 	if got["resumed"] != false || str(got, "session") == s.ID {
 		t.Fatalf("resumed another harness's session: %v", got)
 	}
 	// A second MCP server under the same harness while the first is alive
 	// starts its own primary session.
-	r2 := startServer(t, e, tbl, "claude-code", func(o *mcpserver.Options) { o.Self = 43 })
+	r2 := startServer(t, e.testEnv, tbl, "claude-code", func(o *mcpserver.Options) { o.Self = 43 })
 	got2 := r2.must(t, "register", nil)
 	if got2["resumed"] != false || str(got2, "session") == str(got, "session") {
 		t.Fatalf("second server: %v", got2)
@@ -109,7 +107,7 @@ func TestRegisterIgnoresOtherHarnessAndLiveServers(t *testing.T) {
 }
 
 func TestRegisterResumesEarliestOfSeveralDeadPrimaries(t *testing.T) {
-	e := newTestEnv(t)
+	e := newServerEnv(t)
 	tbl := newFakeTable()
 	c := e.conn(t, "pat")
 	ctx := context.Background()
@@ -131,7 +129,7 @@ func TestRegisterResumesEarliestOfSeveralDeadPrimaries(t *testing.T) {
 	}
 	write(ids[1], 200, 98) // written first, opened later
 	write(ids[0], 100, 99)
-	r := startServer(t, e, tbl, "claude-code")
+	r := startServer(t, e.testEnv, tbl, "claude-code")
 	got := r.must(t, "register", nil)
 	if got["resumed"] != true || str(got, "session") != ids[0].ID {
 		t.Fatalf("want the earliest opened_at (%s), got %v", ids[0].ID, got)
@@ -143,7 +141,7 @@ func TestRegisterResumesEarliestOfSeveralDeadPrimaries(t *testing.T) {
 }
 
 func TestRegisterWithResumeTokenAndStaleFiles(t *testing.T) {
-	e := newTestEnv(t)
+	e := newServerEnv(t)
 	tbl := newFakeTable()
 	c := e.conn(t, "pat")
 	ctx := context.Background()
@@ -151,7 +149,7 @@ func TestRegisterWithResumeTokenAndStaleFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := startServer(t, e, tbl, "claude-code")
+	r := startServer(t, e.testEnv, tbl, "claude-code")
 	got := r.must(t, "register", map[string]any{"resume_token": s.ResumeToken})
 	if got["resumed"] != true || str(got, "session") != s.ID {
 		t.Fatalf("explicit resume: %v", got)
@@ -178,7 +176,7 @@ func TestRegisterWithResumeTokenAndStaleFiles(t *testing.T) {
 	}
 	tbl.set(20, 1, 9, "codex")
 	tbl.set(53, 20, 4, "agentmesh")
-	r2 := startServer(t, e, tbl, "codex", func(o *mcpserver.Options) { o.Self = 53 })
+	r2 := startServer(t, e.testEnv, tbl, "codex", func(o *mcpserver.Options) { o.Self = 53 })
 	got2 := r2.must(t, "register", nil)
 	if got2["resumed"] != false || str(got2, "session") == closed.ID {
 		t.Fatalf("register over a closed primary: %v", got2)
@@ -205,21 +203,19 @@ func (c *clock) advance(d time.Duration) {
 }
 
 func TestRegisterPastRetention(t *testing.T) {
-	e := newTestEnv(t)
 	tbl := newFakeTable()
 	clk := &clock{t: time.Now()}
-	cfg := pinned()
+	cfg := servertest.Pinned()
 	cfg.SessionRetentionHours = 1
-	tune := func(o *client.Options) { o.Local = localmode.Opener(localmode.Options{Config: cfg}); o.Now = clk.now }
-	first := startServer(t, e, tbl, "claude-code", func(o *mcpserver.Options) { tune(&o.Client) })
+	e := newServerEnv(t, servertest.Options{Config: cfg, Now: clk.now})
+	first := startServer(t, e.testEnv, tbl, "claude-code")
 	sid := str(first.must(t, "register", nil), "session")
 	tbl.kill(42)
 
 	clk.advance(2 * time.Hour)
-	c := e.conn(t, "pat", tune)
-	maintenance.New(localmode.Core(c)).Tick(context.Background())
+	e.srv.Tick(context.Background())
 
-	second := startServer(t, e, tbl, "claude-code", func(o *mcpserver.Options) { tune(&o.Client); o.Self = 43 })
+	second := startServer(t, e.testEnv, tbl, "claude-code", func(o *mcpserver.Options) { o.Self = 43 })
 	got := second.must(t, "register", nil)
 	if got["resumed"] != false || str(got, "session") == sid {
 		t.Fatalf("register past retention: %v", got)
@@ -234,13 +230,12 @@ func TestRegisterPastRetention(t *testing.T) {
 }
 
 func TestSessionLapsedResumesOnce(t *testing.T) {
-	e := newTestEnv(t)
 	tbl := newFakeTable()
 	clk := &clock{t: time.Now()}
-	cfg := pinned()
-	tune := func(o *client.Options) { o.Local = localmode.Opener(localmode.Options{Config: cfg}); o.Now = clk.now }
-	r := startServer(t, e, tbl, "claude-code", func(o *mcpserver.Options) { tune(&o.Client) })
-	sam := e.conn(t, "sam", tune)
+	cfg := servertest.Pinned()
+	e := newServerEnv(t, servertest.Options{Config: cfg, Now: clk.now})
+	r := startServer(t, e.testEnv, tbl, "claude-code")
+	sam := e.conn(t, "sam")
 	ctx := context.Background()
 
 	sid := str(r.must(t, "register", nil), "session")
@@ -251,7 +246,7 @@ func TestSessionLapsedResumesOnce(t *testing.T) {
 	clk.advance(time.Duration(cfg.SessionLeaseSeconds+cfg.LeaseSkewSeconds+60) * time.Second)
 
 	// The bus alone answers session_lapsed...
-	pat := e.conn(t, "pat", tune)
+	pat := e.conn(t, "pat")
 	if _, err := pat.Bus.Receive(ctx, bus.ReceiveInput{Session: sid}); bus.CodeOf(err) != bus.CodeSessionLapsed {
 		t.Fatalf("direct receive on a lapsed session: %v", err)
 	}
@@ -276,18 +271,17 @@ func TestSessionLapsedResumesOnce(t *testing.T) {
 }
 
 func TestSessionOfAnEarlierServerIsFoundFromItsFile(t *testing.T) {
-	e := newTestEnv(t)
 	tbl := newFakeTable()
 	clk := &clock{t: time.Now()}
-	cfg := pinned()
-	tune := func(o *client.Options) { o.Local = localmode.Opener(localmode.Options{Config: cfg}); o.Now = clk.now }
-	first := startServer(t, e, tbl, "claude-code", func(o *mcpserver.Options) { tune(&o.Client) })
+	cfg := servertest.Pinned()
+	e := newServerEnv(t, servertest.Options{Config: cfg, Now: clk.now})
+	first := startServer(t, e.testEnv, tbl, "claude-code")
 	sid := str(first.must(t, "register", nil), "session")
 	tbl.kill(42)
 	clk.advance(time.Duration(cfg.SessionLeaseSeconds+cfg.LeaseSkewSeconds+60) * time.Second)
 
 	// The model still holds the id; the restarted server has not registered.
-	second := startServer(t, e, tbl, "claude-code", func(o *mcpserver.Options) { tune(&o.Client); o.Self = 43 })
+	second := startServer(t, e.testEnv, tbl, "claude-code", func(o *mcpserver.Options) { o.Self = 43 })
 	got := second.must(t, "receive", map[string]any{"session": sid})
 	if _, ok := got["messages"]; !ok {
 		t.Fatalf("receive: %v", got)
@@ -301,17 +295,15 @@ func TestSessionOfAnEarlierServerIsFoundFromItsFile(t *testing.T) {
 func TestSweptSessionIsReplacedOnUse(t *testing.T) {
 	for _, tool := range []string{"receive", "send"} {
 		t.Run(tool, func(t *testing.T) {
-			e := newTestEnv(t)
 			tbl := newFakeTable()
 			clk := &clock{t: time.Now()}
-			cfg := pinned()
+			cfg := servertest.Pinned()
 			cfg.SessionRetentionHours = 1
-			tune := func(o *client.Options) { o.Local = localmode.Opener(localmode.Options{Config: cfg}); o.Now = clk.now }
-			r := startServer(t, e, tbl, "claude-code", func(o *mcpserver.Options) { tune(&o.Client) })
+			e := newServerEnv(t, servertest.Options{Config: cfg, Now: clk.now})
+			r := startServer(t, e.testEnv, tbl, "claude-code")
 			sid := str(r.must(t, "register", nil), "session")
 			clk.advance(2 * time.Hour)
-			c := e.conn(t, "pat", tune)
-			maintenance.New(localmode.Core(c)).Tick(context.Background())
+			e.srv.Tick(context.Background())
 
 			args := map[string]any{"session": sid}
 			if tool == "send" {
@@ -343,8 +335,8 @@ func TestSweptSessionIsReplacedOnUse(t *testing.T) {
 // A not_found that is not about the session (a send to a missing channel)
 // leaves the session and its file alone.
 func TestNotFoundOnALiveSessionIsPassedThrough(t *testing.T) {
-	e := newTestEnv(t)
-	r := startServer(t, e, newFakeTable(), "claude-code")
+	e := newServerEnv(t)
+	r := startServer(t, e.testEnv, newFakeTable(), "claude-code")
 	sid := str(r.must(t, "register", nil), "session")
 	r.mustFail(t, "send", map[string]any{"session": sid, "channel": "nosuch", "content": "x"}, bus.CodeNotFound)
 	files, err := sessionstate.List(e.DataDir)
@@ -359,8 +351,8 @@ func TestNotFoundOnALiveSessionIsPassedThrough(t *testing.T) {
 // close_session of the primary session frees the primary mark: the next
 // register without a hint is the harness's primary session again.
 func TestCloseSessionFreesPrimary(t *testing.T) {
-	e := newTestEnv(t)
-	r := startServer(t, e, newFakeTable(), "claude-code")
+	e := newServerEnv(t)
+	r := startServer(t, e.testEnv, newFakeTable(), "claude-code")
 	sid := str(r.must(t, "register", nil), "session")
 	r.must(t, "close_session", map[string]any{"session": sid})
 	nid := str(r.must(t, "register", nil), "session")
@@ -373,8 +365,8 @@ func TestCloseSessionFreesPrimary(t *testing.T) {
 // Overlapping restarts: register runs under the sessions directory lock, so
 // a register waits while another process holds it.
 func TestRegisterWaitsForTheDirectoryLock(t *testing.T) {
-	e := newTestEnv(t)
-	r := startServer(t, e, newFakeTable(), "claude-code")
+	e := newServerEnv(t)
+	r := startServer(t, e.testEnv, newFakeTable(), "claude-code")
 	if err := os.MkdirAll(sessionstate.Dir(e.DataDir), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -410,13 +402,13 @@ func TestRegisterWaitsForTheDirectoryLock(t *testing.T) {
 // Two servers restarting at once under one harness: exactly one resumes the
 // dead primary session.
 func TestOverlappingRestartsResumeOnce(t *testing.T) {
-	e := newTestEnv(t)
+	e := newServerEnv(t)
 	tbl := newFakeTable()
-	first := startServer(t, e, tbl, "claude-code")
+	first := startServer(t, e.testEnv, tbl, "claude-code")
 	sid := str(first.must(t, "register", nil), "session")
 	tbl.kill(42)
-	a := startServer(t, e, tbl, "claude-code", func(o *mcpserver.Options) { o.Self = 43 })
-	b := startServer(t, e, tbl, "claude-code", func(o *mcpserver.Options) { o.Self = 44 })
+	a := startServer(t, e.testEnv, tbl, "claude-code", func(o *mcpserver.Options) { o.Self = 43 })
+	b := startServer(t, e.testEnv, tbl, "claude-code", func(o *mcpserver.Options) { o.Self = 44 })
 	var wg sync.WaitGroup
 	res := make([]string, 2)
 	for i, s := range []*running{a, b} {
@@ -448,16 +440,14 @@ func TestOverlappingRestartsResumeOnce(t *testing.T) {
 // close_session of a session swept past retention removes its file and
 // opens nothing in its place.
 func TestCloseSweptSession(t *testing.T) {
-	e := newTestEnv(t)
 	clk := &clock{t: time.Now()}
-	cfg := pinned()
+	cfg := servertest.Pinned()
 	cfg.SessionRetentionHours = 1
-	tune := func(o *client.Options) { o.Local = localmode.Opener(localmode.Options{Config: cfg}); o.Now = clk.now }
-	r := startServer(t, e, newFakeTable(), "claude-code", func(o *mcpserver.Options) { tune(&o.Client) })
+	e := newServerEnv(t, servertest.Options{Config: cfg, Now: clk.now})
+	r := startServer(t, e.testEnv, newFakeTable(), "claude-code")
 	sid := str(r.must(t, "register", nil), "session")
 	clk.advance(2 * time.Hour)
-	c := e.conn(t, "pat", tune)
-	maintenance.New(localmode.Core(c)).Tick(context.Background())
+	e.srv.Tick(context.Background())
 	r.mustFail(t, "close_session", map[string]any{"session": sid}, bus.CodeNotFound)
 	files, err := sessionstate.List(e.DataDir)
 	if err != nil || len(files) != 0 {
@@ -470,8 +460,8 @@ func TestCloseSweptSession(t *testing.T) {
 // over that primary session (resumed, same id), and the harness keeps exactly
 // one primary state file.
 func TestHintlessRegisterAgainResumesOwnPrimary(t *testing.T) {
-	e := newTestEnv(t)
-	r := startServer(t, e, newFakeTable(), "claude-code")
+	e := newServerEnv(t)
+	r := startServer(t, e.testEnv, newFakeTable(), "claude-code")
 	first := r.must(t, "register", nil)
 	sid := str(first, "session")
 	for i := 0; i < 2; i++ {
@@ -506,8 +496,8 @@ func TestHintlessRegisterAgainResumesOwnPrimary(t *testing.T) {
 // When the held primary was closed elsewhere, a hintless register replaces it
 // with a fresh session that is primary.
 func TestHintlessRegisterAfterPrimaryClosedElsewhere(t *testing.T) {
-	e := newTestEnv(t)
-	r := startServer(t, e, newFakeTable(), "claude-code")
+	e := newServerEnv(t)
+	r := startServer(t, e.testEnv, newFakeTable(), "claude-code")
 	sid := str(r.must(t, "register", nil), "session")
 	if err := e.conn(t, "pat").Bus.Close(context.Background(), bus.CloseSessionInput{Session: sid}); err != nil {
 		t.Fatal(err)
@@ -540,9 +530,9 @@ func seedDelivery(t *testing.T, dir, sid string) sessionstate.Delivery {
 }
 
 func TestRegisterKeepsDelivery(t *testing.T) {
-	e := newTestEnv(t)
+	e := newServerEnv(t)
 	tbl := newFakeTable()
-	first := startServer(t, e, tbl, "claude-code")
+	first := startServer(t, e.testEnv, tbl, "claude-code")
 	reg := first.must(t, "register", nil)
 	sid := str(reg, "session")
 	want := seedDelivery(t, e.DataDir, sid)
@@ -558,7 +548,7 @@ func TestRegisterKeepsDelivery(t *testing.T) {
 	check("register again")
 	// A restarted server resumes the session and rewrites the file.
 	tbl.kill(42)
-	second := startServer(t, e, tbl, "claude-code", func(o *mcpserver.Options) { o.Self = 43 })
+	second := startServer(t, e.testEnv, tbl, "claude-code", func(o *mcpserver.Options) { o.Self = 43 })
 	got := second.must(t, "register", nil)
 	if got["resumed"] != true || str(got, "session") != sid {
 		t.Fatalf("resume: %v", got)
@@ -570,14 +560,14 @@ func TestRegisterKeepsDelivery(t *testing.T) {
 }
 
 func TestResumeKeepsDelivery(t *testing.T) {
-	e := newTestEnv(t)
+	e := newServerEnv(t)
 	tbl := newFakeTable()
 	c := e.conn(t, "pat")
 	s, err := c.Bus.Open(context.Background(), bus.OpenSessionInput{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := startServer(t, e, tbl, "claude-code")
+	r := startServer(t, e.testEnv, tbl, "claude-code")
 	r.must(t, "register", map[string]any{"resume_token": s.ResumeToken})
 	want := seedDelivery(t, e.DataDir, s.ID)
 	// An explicit resume again rewrites the file with a new resume token.
@@ -589,19 +579,17 @@ func TestResumeKeepsDelivery(t *testing.T) {
 }
 
 func TestLapsedSessionStartsEmpty(t *testing.T) {
-	e := newTestEnv(t)
 	tbl := newFakeTable()
 	clk := &clock{t: time.Now()}
-	cfg := pinned()
+	cfg := servertest.Pinned()
 	cfg.SessionRetentionHours = 1
-	tune := func(o *client.Options) { o.Local = localmode.Opener(localmode.Options{Config: cfg}); o.Now = clk.now }
-	r := startServer(t, e, tbl, "claude-code", func(o *mcpserver.Options) { tune(&o.Client) })
+	e := newServerEnv(t, servertest.Options{Config: cfg, Now: clk.now})
+	r := startServer(t, e.testEnv, tbl, "claude-code")
 	sid := str(r.must(t, "register", nil), "session")
 	old, _ := sessionstate.Read(e.DataDir, sid)
 	seedDelivery(t, e.DataDir, sid)
 	clk.advance(2 * time.Hour)
-	c := e.conn(t, "pat", tune)
-	maintenance.New(localmode.Core(c)).Tick(context.Background())
+	e.srv.Tick(context.Background())
 	_ = r.failure(t, "receive", map[string]any{"session": sid}, bus.CodeSessionLapsed)
 	files, err := sessionstate.List(e.DataDir)
 	if err != nil || len(files) != 1 || files[0].Session == sid {
@@ -650,11 +638,10 @@ func TestRegisterAfterStateFileLossTakesNewOpenTime(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			e := newTestEnv(t)
 			tbl := newFakeTable()
 			clk := &clock{t: time.Now()}
-			tune := func(o *client.Options) { o.Now = clk.now }
-			r := startServer(t, e, tbl, "claude-code", func(o *mcpserver.Options) { tune(&o.Client) })
+			e := newServerEnv(t, servertest.Options{Now: clk.now})
+			r := startServer(t, e.testEnv, tbl, "claude-code")
 			sid := str(r.must(t, "register", nil), "session")
 			seedDelivery(t, e.DataDir, sid)
 			before, err := sessionstate.Read(e.DataDir, sid)

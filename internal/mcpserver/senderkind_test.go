@@ -6,30 +6,8 @@ import (
 	"testing"
 
 	"github.com/ericfitz/agentmesh/internal/bus"
-	"github.com/ericfitz/agentmesh/internal/client"
-	"github.com/ericfitz/agentmesh/internal/client/localmode"
 	"github.com/ericfitz/agentmesh/internal/mcpserver"
-	"github.com/ericfitz/agentmesh/internal/store"
 )
-
-// humanConn creates the human identity email directly in the Store (there is
-// no sign-in path in a local profile) and opens it with a live session.
-func humanConn(t *testing.T, e *testEnv, email string) *client.Conn {
-	t.Helper()
-	ctx := context.Background()
-	boot := e.conn(t, "boot") // opening a Conn creates its identity as an agent, so create the human first
-	now := localmode.Core(boot).NowMs()
-	if err := localmode.Core(boot).Store.Tx(ctx, func(ctx context.Context, tx store.Tx) error {
-		return tx.CreateHuman(ctx, store.HumanBinding{Identity: email, ClaimType: store.ClaimEmail, Value: email}, now)
-	}); err != nil {
-		t.Fatal(err)
-	}
-	c := e.conn(t, email)
-	if _, err := c.Bus.Open(ctx, bus.OpenSessionInput{}); err != nil {
-		t.Fatal(err)
-	}
-	return c
-}
 
 func TestToolDescriptionsNameHumanSender(t *testing.T) {
 	e := newTestEnv(t)
@@ -55,25 +33,13 @@ func TestToolDescriptionsNameHumanSender(t *testing.T) {
 	}
 }
 
-func TestDiscoverShowsKind(t *testing.T) {
-	e := newTestEnv(t)
-	r := startServer(t, e, newFakeTable(), "test-client")
-	r.must(t, "register", nil)
-	humanConn(t, e, "eric@corp.example")
-	d := r.must(t, "discover", nil)
-	kinds := map[string]string{}
-	for _, x := range arr(d, "identities") {
-		m := x.(map[string]any)
-		kinds[str(m, "name")] = str(m, "kind")
-	}
-	if kinds["eric@corp.example"] != "human" || kinds["pat"] != "agent" {
-		t.Fatalf("discover kinds = %v", kinds)
-	}
-}
-
+// TestReceiveCarriesSenderKind stays on local mode (ADR 0030 plan 3 ruling 4):
+// a human's unsigned message reaches an agent only there; a server profile
+// delivers a human message signed, which needs servertest to sign a human in
+// (no OIDC provider yet).
 func TestReceiveCarriesSenderKind(t *testing.T) {
 	e := newTestEnv(t)
-	r := startServer(t, e, newFakeTable(), "test-client")
+	r := startServer(t, e, newFakeTable(), "test-client", withLocal)
 	sid := str(r.must(t, "register", nil), "session")
 	r.must(t, "subscribe", map[string]any{"channel": "general"})
 	eric := humanConn(t, e, "eric@corp.example")

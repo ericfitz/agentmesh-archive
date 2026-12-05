@@ -10,8 +10,8 @@ import (
 
 // open note: agent-status 9
 func TestSetStatusDefaultsToOwnSession(t *testing.T) {
-	e := newTestEnv(t)
-	r := startServer(t, e, newFakeTable(), "claude-code")
+	e := newServerEnv(t)
+	r := startServer(t, e.testEnv, newFakeTable(), "claude-code")
 	be := r.failure(t, "set_status", map[string]any{"tag": "planning", "text": "x"}, bus.CodeValidation)
 	if want := "set_status needs a session: call register first, or pass session"; be.Message != want {
 		t.Fatalf("message = %q, want %q", be.Message, want)
@@ -34,8 +34,8 @@ func TestSetStatusDefaultsToOwnSession(t *testing.T) {
 }
 
 func TestSetStatusUnknownTagFromServer(t *testing.T) {
-	e := newTestEnv(t)
-	r := startServer(t, e, newFakeTable(), "claude-code")
+	e := newServerEnv(t)
+	r := startServer(t, e.testEnv, newFakeTable(), "claude-code")
 	r.must(t, "register", nil)
 	be := r.failure(t, "set_status", map[string]any{"tag": "bogus", "text": "x"}, bus.CodeValidation)
 	// The tool's input schema enum on the tag refuses it first (issue #65);
@@ -46,8 +46,8 @@ func TestSetStatusUnknownTagFromServer(t *testing.T) {
 }
 
 func TestDiscoverCarriesStatus(t *testing.T) {
-	e := newTestEnv(t)
-	r := startServer(t, e, newFakeTable(), "claude-code")
+	e := newServerEnv(t)
+	r := startServer(t, e.testEnv, newFakeTable(), "claude-code")
 	r.must(t, "register", nil)
 	// sam is live but has set nothing; pat sets a status.
 	sam := e.conn(t, "sam")
@@ -82,14 +82,14 @@ func TestDiscoverCarriesStatus(t *testing.T) {
 }
 
 func TestSetStatusUnparks(t *testing.T) {
-	e := newTestEnv(t)
-	r := startServer(t, e, newFakeTable(), "claude-code")
+	e := newServerEnv(t)
+	r := startServer(t, e.testEnv, newFakeTable(), "claude-code")
 	sid := str(r.must(t, "register", nil), "session")
 	if err := sessionstate.SetParked(e.DataDir, sid, true); err != nil {
 		t.Fatal(err)
 	}
 	r.must(t, "set_status", map[string]any{"tag": "idle", "text": "parked"})
-	if parkedOf(t, e, sid) {
+	if parkedOf(t, e.testEnv, sid) {
 		t.Fatal("set_status left the session parked")
 	}
 }

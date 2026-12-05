@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Simulates ci.yml's verify job locally: Chainguard Postgres 18 on host port 5433, then make verify through AGENTMESH_TEST_POSTGRES_DSN.
+# Simulates ci.yml's verify job locally: Chainguard Postgres 18 on host port 5433, then make verify FULL=1 through AGENTMESH_TEST_POSTGRES_DSN.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 NAME="${CI_SIM_NAME:-agentmesh-ci-sim}"

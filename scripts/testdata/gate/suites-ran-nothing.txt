@@ -29,8 +29,6 @@ verify: log: <log>/suites.log (last 20 lines)
 suites: the container did not pass suites (exit 1; log: <log>/container.log; last 20 lines follow)
 ?   	github.com/ericfitz/agentmesh/internal/conformance/bus	[no test files]
 tests: no ok line for github.com/ericfitz/agentmesh/internal/conformance/bus, which has test files (the run tested nothing there)
-verify: suites FAILED
-verify: FAILED suites
 verify: FAILED suites
 --- calls
 go run ./tools/pkgsets plan -gate verify -old-makefile <old-makefile>

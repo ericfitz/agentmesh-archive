@@ -1,0 +1,5 @@
+exit 2
+--- output
+verify: --full (FULL=1) takes every tracked path as the change and no base (BASE=HEAD)
+--- calls
+--- log directory: absent

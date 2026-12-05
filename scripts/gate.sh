@@ -387,6 +387,9 @@ step_lint() {
 	return 0
 }
 
+# drop_step_lines: the container's own step lines are in its log only; the walk prints each step's line once.
+drop_step_lines() { awk '!/^verify: (tests|suites) (ok|FAILED)/ && !/^verify: FAILED (tests|suites)$/ { print; fflush() }'; }
+
 # ensure_container: the push tier's one container call on a host that is not Linux, for `tests` and `suites`
 # together (made once: the answer is the file $WORK/container.rc and the log $LOGDIR/container.log, because a
 # --stream step runs in a subshell and keeps no variable).
@@ -401,14 +404,13 @@ ensure_container() {
 		for p in ${SUITES[@]+"${SUITES[@]}"}; do cargs+=("suite=$p"); done
 	fi
 	if ! command -v "${AGENTMESH_DOCKER:-docker}" >/dev/null 2>&1; then
-		echo "tests: Docker (${AGENTMESH_DOCKER:-docker}) is not installed or not on PATH, and the push tier runs the tests of the affected packages in the Linux container" | tee -a "$clog"
+		echo "tests: Docker (${AGENTMESH_DOCKER:-docker}) is not installed or not on PATH, and the push tier runs the tests of the affected packages in the Linux container" >>"$clog"
 		echo 1 >"$WORK/container.rc"
 		return 0
 	fi
 	if [ "$STREAM" = 1 ]; then
 		# the container's own step lines stay in the log only: the walk prints each step's line once
-		bash scripts/verify-linux.sh --tree -- bash scripts/gate.sh tests "${cargs[@]}" 2>&1 | tee -a "$clog" |
-			awk '!/^verify: (tests|suites) (ok|FAILED)/ && !/^verify: FAILED (tests|suites)$/ { print; fflush() }'
+		bash scripts/verify-linux.sh --tree -- bash scripts/gate.sh tests "${cargs[@]}" 2>&1 | tee -a "$clog" | drop_step_lines
 		rc=${PIPESTATUS[0]}
 	else
 		bash scripts/verify-linux.sh --tree -- bash scripts/gate.sh tests "${cargs[@]}" >>"$clog" 2>&1 || rc=$?
@@ -422,7 +424,7 @@ container_result() {
 	ensure_container
 	if grep -q "^verify: $1 ok" "$clog"; then return 0; fi
 	echo "$1: the container did not pass $1 (exit $(cat "$WORK/container.rc"); log: $clog; last 20 lines follow)"
-	tail -n 20 "$clog"
+	tail -n 20 "$clog" | drop_step_lines
 	return 1
 }
 
@@ -469,6 +471,16 @@ step_suites() {
 	fi
 	container_result suites || return 1
 	return 0
+}
+
+# step_deploy_e2e: make deploy-e2e, which must run its test (a skip, or a run that selected no test, is not a pass).
+step_deploy_e2e() {
+	local out="$WORK/deploy-e2e.out"
+	run_capture "$out" make deploy-e2e || return $?
+	if grep -qE -e '--- SKIP|\[no tests to run\]' "$out"; then
+		echo "deploy-e2e: the output holds a skip or \"no tests to run\": the test did not run, which is not a pass"
+		return 1
+	fi
 }
 
 step_words() { # a command string of the plan, split on spaces (no shell syntax in the table's Run strings)
@@ -530,6 +542,7 @@ for l in "${STEPS[@]}"; do
 			rc=1
 		fi
 		;;
+	"make deploy-e2e") run_step "$name" step_deploy_e2e || rc=$? ;;
 	*) run_step "$name" step_words "$cmd" || rc=$? ;;
 	esac
 	if [ "$rc" -ne 0 ]; then

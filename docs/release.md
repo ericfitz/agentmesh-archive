@@ -1,6 +1,6 @@
 # Releasing agentmesh
 
-The runbook for cutting a release. The tooling is a port of agentbus 1.x's, under the agentmesh names (spec 6.1, Decisions 32, 33, 61 and 87), and everything the automated checks can prove is under `make verify`. The steps that need the maintainer's keys, accounts and Mac are marked below; they are Milestone 9 Tasks 9 and 10.
+The runbook for cutting a release. The tooling is a port of agentbus 1.x's, under the agentmesh names (spec 6.1, Decisions 32, 33, 61 and 87), and everything the automated checks can prove is under `make verify FULL=1`. The steps that need the maintainer's keys, accounts and Mac are marked below; they are Milestone 9 Tasks 9 and 10.
 
 ## What a release is
 
@@ -56,7 +56,7 @@ The Docker image is separate: `.github/workflows/publish-image.yml` builds and p
 1. **Pre-release checks on `main`:**
 
    ```sh
-   make verify && make release-lint && make release-install-check && bash scripts/m9-exit-checks.sh
+   make verify FULL=1 && make release-lint && make release-install-check && bash scripts/m9-exit-checks.sh
    ```
 
    and in the Windows VM `powershell -ExecutionPolicy Bypass -File release\test-windows.ps1` (Go and Git for Windows on `PATH`; `SKIP (pwsh not installed)` is allowed for the PowerShell 7 row). Optionally `AGENTMESH_BREW_STYLE=1 bash release/test-render.sh` also runs `brew style` over the rendered formula (needs the network; unset skips it, any other value fails).
@@ -68,7 +68,7 @@ The Docker image is separate: `.github/workflows/publish-image.yml` builds and p
    release/release.sh vX.Y.Z --windows-signing=on|off --no-publish
    ```
 
-   Right after it checks out the tag, `release.sh` runs `preflight` against the tag's commit, before anything is built or published: `make verify`, `make verify-linux COMMIT=<sha>`, `make windows-test COMMIT=<sha>`, `make release-check`, `make release-lint`, `make release-install-check`, `go test -tags awskms,gcpkms,azurekms,hashivault ./internal/server/cmd/ ./internal/keyprovider/...`, `make pen-check`, `make docker-smoke` and `scripts/m9-exit-checks.sh`, in that order. `make vet-tags` is not a step of its own: `make verify` runs it through `vet-cross`. The first failure stops the run with `error: preflight: <command> failed; log <path>`; logs are under the local CI state directory (`logs/release-preflight/<sha>/`). A pass is recorded per commit (`passes/release-preflight/<sha>`), so a rerun of the same commit prints `preflight: already passed for <sha>` and skips it. Two runs of the same commit at once share the log directory and truncate each other's logs (each step truncates its log as it starts), and both may run every step; the pass record is written by whichever finishes last, and writing it twice is harmless. A failed run leaves only its logs (no pass record), so the next run of that commit starts from the first step and overwrites them. `release.sh <tag> --windows-signing=... --no-publish` runs the whole preflight too; only `release/test-pipeline.sh` stubs it. There is no skip flag; `gates-selftest` is not a step.
+   Right after it checks out the tag, `release.sh` runs `preflight` against the tag's commit, before anything is built or published: `make verify FULL=1`, `make verify-linux COMMIT=<sha>`, `make windows-test COMMIT=<sha>`, `make release-check`, `make release-lint`, `make release-install-check`, `go test -tags awskms,gcpkms,azurekms,hashivault ./internal/server/cmd/ ./internal/keyprovider/...`, `make pen-check`, `make docker-smoke` and `scripts/m9-exit-checks.sh`, in that order. `make vet-tags` is not a step of its own: `make verify` runs it through `vet-cross`. The first failure stops the run with `error: preflight: <command> failed; log <path>`; logs are under the local CI state directory (`logs/release-preflight/<sha>/`). A pass is recorded per commit (`passes/release-preflight/<sha>`), so a rerun of the same commit prints `preflight: already passed for <sha>` and skips it. Two runs of the same commit at once share the log directory and truncate each other's logs (each step truncates its log as it starts), and both may run every step; the pass record is written by whichever finishes last, and writing it twice is harmless. A failed run leaves only its logs (no pass record), so the next run of that commit starts from the first step and overwrites them. `release.sh <tag> --windows-signing=... --no-publish` runs the whole preflight too; only `release/test-pipeline.sh` stubs it. There is no skip flag; `gates-selftest` is not a step.
 
    `release.sh` checks its tools, the signing key against the committed public key, that the tag exists locally and on `origin` and names the same object in both, that the workflow and `release/build-archive.sh` are in the tag, that the installers have an embedded key, and (for `on`) the seven variables. It builds from the tag in a throwaway `git worktree`, whatever `HEAD` is. `--windows-signing=on|off` is required: signing is billed monthly, so it is chosen per release.
 

@@ -94,7 +94,7 @@ release-lint: ## actionlint over the workflows and shellcheck over release/, scr
 	shellcheck -s sh install.sh
 release-install-check: ## The installer matrix in Docker (RELEASE_INSTALL_ARGS=--quick for one image; not part of verify; a dispatch-only ci.yml job)
 	bash release/test-install.sh $(RELEASE_INSTALL_ARGS)
-verify:      ## The push gate: the commit rows then the push rows of tools/pkgsets/gates.go that the change from BASE (default: merge-base with origin/main; working tree, staged and untracked files in) selects, the rest "skipped: not applicable"; FULL=1 runs every step on every package (the release preflight, ci.yml, scripts/ci-sim.sh) and needs no base. LIST=1 prints the selection and runs nothing; VERBOSE=1 streams each step (FULL=1 always does). Needs Docker (scripts/gate.sh verify)
+verify:      ## The push gate: the commit rows then the push rows of tools/pkgsets/gates.go that the change from BASE (default: merge-base with origin/main; working tree, staged and untracked files in) selects, the rest "skipped: not applicable"; FULL=1 runs every step on every package (the release preflight, ci.yml, scripts/ci-sim.sh) and needs no base. LIST=1 prints the selection and runs nothing; VERBOSE=1 streams each step (FULL=1 always does). Docker is needed by the steps that use it (the container tests and suites on a host that is not Linux, check-gates, deploy-e2e) and always under FULL=1 (scripts/gate.sh verify)
 	bash scripts/gate.sh verify $(if $(BASE),--base $(BASE)) $(if $(filter 1,$(FULL)),--full) $(if $(filter 1,$(LIST)),--list) $(if $(filter 1,$(VERBOSE)),--stream)
 
 cats-run:    ## One CATS campaign against a throwaway server (needs cats and Java; not part of verify)

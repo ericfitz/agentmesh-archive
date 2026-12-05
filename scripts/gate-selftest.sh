@@ -98,6 +98,7 @@ EOF
 cat >"$FAKEBIN/make" <<'EOF'
 #!/usr/bin/env bash
 printf 'make %s\n' "$*" >>"$CALLS"
+if [ "${1:-}" = deploy-e2e ] && [ -n "${FAKE_DEPLOY_OUT:-}" ]; then echo "$FAKE_DEPLOY_OUT"; fi
 exit 0
 EOF
 cat >"$FAKEBIN/docker" <<'EOF'
@@ -568,7 +569,48 @@ post_stream-container-lines-once() {
 	printf 'lines "verify: suites ok": %s\n' "$(grep -c '^verify: suites ok' "$W/out-$name")"
 }
 
-CASES="nothing-changed docs-only docs-ops-only client-change server-change both-lists linux-host-union untracked-go-file staged-only base-override base-not-a-commit no-merge-base uncovered-path plan-fails tests-selected-but-empty tests-ran-nothing tests-fail-native tests-fail-container tests-missing-ok-container tests-go-list-fails plan-empty plan-unknown-kind base-starts-with-dash docker-missing-for-linux-list step-fails-fast skipped-step-format old-makefile-reaches-plan list-runs-nothing stream-copies-output tag-not-in-table verify-docs-only verify-client-change verify-server-change verify-dockerfile verify-one-harness verify-full verify-full-no-origin verify-nothing-changed verify-no-merge-base suites-ran-nothing verify-ok-last-line tests-mode-in-container push-tier-runs-client-package-on-linux full-streams-step-output verify-linux-host stream-container-lines-once"
+# deploy-e2e must run its test: a skip or "no tests to run" fails the step.
+case_deploy-e2e-skipped() {
+	GMODE=verify
+	echo 'FROM scratch' >Dockerfile
+	export FAKE_DEPLOY_OUT='--- SKIP: TestDeployEndToEnd (0.00s)'
+	vplan "$PLAN" deploy-e2e
+}
+
+case_deploy-e2e-no-tests() {
+	GMODE=verify
+	echo 'FROM scratch' >Dockerfile
+	export FAKE_DEPLOY_OUT='testing: warning: no tests to run
+ok  	github.com/ericfitz/agentmesh/internal/deploy	0.01s [no tests to run]'
+	vplan "$PLAN" deploy-e2e
+}
+
+case_verify-full-with-base() {
+	GMODE=verify
+	ARGS=(--full --base HEAD)
+	echo more >>docs/a.md
+}
+
+case_verify-docker-missing() {
+	GMODE=verify
+	echo '// x' >>internal/core/access/decide.go
+	export AGENTMESH_DOCKER=docker-is-not-installed
+	vplan "$PLAN" tests
+	printf 'linux %s code\n' "$LINUX_A" >>"$PLAN"
+	echo "$LINUX_A" >"$TESTPKGS"
+}
+
+# The container's tests phase fails (no native package: the host runs nothing, the inner go test fails).
+case_verify-container-tests-fail() {
+	GMODE=verify
+	echo '// x' >>internal/core/access/decide.go
+	export FAKE_GOTEST_EXIT=1
+	vplan "$PLAN" tests
+	printf 'linux %s code\n' "$LINUX_A" >>"$PLAN"
+	echo "$LINUX_A" >"$TESTPKGS"
+}
+
+CASES="nothing-changed docs-only docs-ops-only client-change server-change both-lists linux-host-union untracked-go-file staged-only base-override base-not-a-commit no-merge-base uncovered-path plan-fails tests-selected-but-empty tests-ran-nothing tests-fail-native tests-fail-container tests-missing-ok-container tests-go-list-fails plan-empty plan-unknown-kind base-starts-with-dash docker-missing-for-linux-list step-fails-fast skipped-step-format old-makefile-reaches-plan list-runs-nothing stream-copies-output tag-not-in-table verify-docs-only verify-client-change verify-server-change verify-dockerfile verify-one-harness verify-full verify-full-no-origin verify-nothing-changed verify-no-merge-base suites-ran-nothing verify-ok-last-line tests-mode-in-container push-tier-runs-client-package-on-linux full-streams-step-output verify-linux-host stream-container-lines-once deploy-e2e-skipped deploy-e2e-no-tests verify-full-with-base verify-docker-missing verify-container-tests-fail"
 
 # ---- the runner
 

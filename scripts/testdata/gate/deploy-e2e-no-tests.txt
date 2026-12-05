@@ -1,0 +1,40 @@
+exit 1
+--- output
+verify: hooks-check skipped: not applicable
+verify: build skipped: not applicable
+verify: build-mcponly skipped: not applicable
+verify: build-deploy skipped: not applicable
+verify: build-server skipped: not applicable
+verify: build-all skipped: not applicable
+verify: vet-tagged skipped: not applicable
+verify: fmt-check skipped: not applicable
+verify: vet skipped: not applicable
+verify: lint skipped: not applicable
+verify: tidy-check skipped: not applicable
+verify: generate-check skipped: not applicable
+verify: m10 skipped: not applicable
+verify: m11 skipped: not applicable
+verify: m5 skipped: not applicable
+verify: m6 skipped: not applicable
+verify: m4 skipped: not applicable
+verify: m7 skipped: not applicable
+verify: m8 skipped: not applicable
+verify: platform-check skipped: not applicable
+verify: anchors-check skipped: not applicable
+verify: spec-lint skipped: not applicable
+verify: gate-selftest skipped: not applicable
+verify: tests skipped: not applicable
+verify: suites skipped: not applicable
+verify: check-gates skipped: not applicable
+verify: deploy-e2e FAILED
+verify: log: <log>/deploy-e2e.log (last 20 lines)
+testing: warning: no tests to run
+ok  	github.com/ericfitz/agentmesh/internal/deploy	0.01s [no tests to run]
+deploy-e2e: the output holds a skip or "no tests to run": the test did not run, which is not a pass
+verify: FAILED deploy-e2e
+--- calls
+go run ./tools/pkgsets plan -gate verify -old-makefile <old-makefile>
+  stdin: Dockerfile
+  old Makefile: base makefile|
+make deploy-e2e
+--- log directory: present

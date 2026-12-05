@@ -156,5 +156,5 @@ non-number is exit 2; the cleanup then needs at most 10 s plus the 120 s hard st
 ## Tests
 
 `make windows-test-selftest` runs the script against a fake `vmrun` and a fake
-`security` (`scripts/testdata/windows-test/`). It is part of `make verify`. It needs no VM and no Keychain
+`security` (`scripts/testdata/windows-test/`). It is a row of `make verify` (selected by its paths; every run under `FULL=1`). It needs no VM and no Keychain
 item. `job.ps1` has no host test: it runs only in the guest.

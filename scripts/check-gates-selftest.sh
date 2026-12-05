@@ -859,6 +859,7 @@ block_deps_rule_fires() {
 	deps_probe "$label" cmd/agentmesh-server/probe_m4.go "$m/internal/bus/local" "deps_violation=$m/cmd/agentmesh-server imports $m/internal/bus/local"
 	deps_probe "$label" cmd/agentmesh-deploy/probe_m4.go "$m/internal/trusttest" "deps_violation=$m/cmd/agentmesh-deploy imports $m/internal/trusttest"
 	deps_probe "$label" cmd/agentmesh-mcponly/probe_m4.go "$m/internal/pgtest" "deps_violation=$m/cmd/agentmesh-mcponly imports $m/internal/pgtest"
+	deps_probe "$label" cmd/agentmesh-server/probe_m4.go "$m/internal/servertest" "deps_violation=$m/cmd/agentmesh-server imports $m/internal/servertest"
 	deps_probe "$label" cmd/agentmesh-deploy/probe_m4.go "$m/internal/bus/local" "deps_violation=$m/cmd/agentmesh-deploy imports $m/internal/bus/local"
 	if bash "$wt/scripts/m4-exit-checks.sh" --deps-only >"$log" 2>&1; then
 		grep -qF 'deps_ok=1' "$log" || problem "$label" "clean tree: exit 0 without deps_ok=1"

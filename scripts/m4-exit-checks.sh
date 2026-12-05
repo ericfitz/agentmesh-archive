@@ -27,6 +27,9 @@
 #       must not import internal/pgtest (test-only: a Postgres store per test,
 #       ADR 0030 Decision 9)
 #   . ./cmd/agentmesh-mcponly ./cmd/agentmesh-server ./cmd/agentmesh-deploy
+#       must not import internal/servertest (test-only: the server in the test
+#       process, ADR 0030 plan 3)
+#   . ./cmd/agentmesh-mcponly ./cmd/agentmesh-server ./cmd/agentmesh-deploy
 #       must not import internal/bus/local (test-only: the conformance suite's
 #       core-level transport; ADR 0030 Proposal 2)
 # Prints deps_ok=1 when nothing matched; otherwise one
@@ -85,6 +88,7 @@ import_check() {
 		check_deps "$p" internal/arazzotest
 		check_deps "$p" internal/trusttest
 		check_deps "$p" internal/pgtest
+		check_deps "$p" internal/servertest
 		check_deps "$p" internal/bus/local
 	done
 	if [ "$violations" -ne 0 ]; then

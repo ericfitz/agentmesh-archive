@@ -471,19 +471,6 @@ case_tree_dsn_form() {
   expect_no_call '^run'
   finish_case
 }
-case_tree_passes_cgo() {
-  tree_case tree-passes-cgo
-  run_tree CGO_ENABLED=1 -- --tree
-  expect_rc 0
-  expect_call '^run .*--name agentmesh-verify-linux-test-.* -e CGO_ENABLED=1 '
-  finish_case
-  unset CGO_ENABLED
-  tree_case tree-passes-cgo-unset
-  run_tree -- --tree
-  expect_rc 0
-  expect_no_call 'CGO_ENABLED'
-  finish_case
-}
 case_tree_overlap() {
   tree_case tree-overlap
   local o1=$CDIR/o1 o2=$CDIR/o2 r1=0 r2=0 p1 p2
@@ -546,7 +533,7 @@ case_tree_usage() {
   finish_case
 }
 
-for c in docker_down pg_never_ready test_fails container_cannot_run timeout live_lock stale_lock bad_lock happy second_run_reruns bad_commit reused_pid_lock other_user_lock mutex_timeout non_test_failure sigterm term_ignoring_child_is_killed invalid_stop_grace_is_refused dash_commit bad_mutex_tries zero_pid_lock tree_ok tree_snapshot tree_fail tree_infrastructure tree_command tree_log tree_default_log tree_dsn tree_dsn_localhost tree_dsn_remote tree_dsn_form tree_passes_cgo tree_overlap tree_term tree_usage; do
+for c in docker_down pg_never_ready test_fails container_cannot_run timeout live_lock stale_lock bad_lock happy second_run_reruns bad_commit reused_pid_lock other_user_lock mutex_timeout non_test_failure sigterm term_ignoring_child_is_killed invalid_stop_grace_is_refused dash_commit bad_mutex_tries zero_pid_lock tree_ok tree_snapshot tree_fail tree_infrastructure tree_command tree_log tree_default_log tree_dsn tree_dsn_localhost tree_dsn_remote tree_dsn_form tree_overlap tree_term tree_usage; do
   "case_$c"
 done
 

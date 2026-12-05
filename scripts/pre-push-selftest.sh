@@ -780,14 +780,25 @@ want=$(printf '%s\n' "windows-test $C0" "verify-linux $C0" "gates-selftest $C0" 
 finish
 
 setup_hook base-file-written-before-pass
+run_run AGENTMESH_PREPUSH_KILL_AFTER_BASE=1 -- "$TIPB" "$C0"
+[ "$RC" != 0 ] || fail "the killed run exited 0"
+[ "$(base_of verify-linux "$TIPB")" = "$C0" ] || fail "no base file was written before the kill: '$(base_of verify-linux "$TIPB")'"
+expect_no_pass verify-linux "$TIPB"
+run_hook <<<"refs/heads/feat $TIPB refs/heads/feat $C0"
+expect_rc 1
+expect_out "verify-linux at $TIPB: no pass recorded"
+: >"$CALLS"
+run_run -- "$TIPB" "$C0"
+expect_rc 0
+expect_out "verify-linux selected for $TIPB"
+expect_pass verify-linux "$TIPB"
+finish
+
+setup_hook base-file-and-pass-written-in-order
 run_run -- "$TIPG" "$C0"
 expect_rc 0
 for chk in verify-linux gates-selftest; do
   [ "$(base_of "$chk" "$TIPG")" = "$C0" ] || fail "$chk base file holds '$(base_of "$chk" "$TIPG")', want $C0"
-  [ -f "$STATE/passes/$chk/$TIPG.base" ] && [ -f "$STATE/passes/$chk/$TIPG" ] || continue
-  bm=$(hires_mtime "$STATE/passes/$chk/$TIPG.base")
-  pm=$(hires_mtime "$STATE/passes/$chk/$TIPG")
-  perl -e 'exit($ARGV[0] <= $ARGV[1] ? 0 : 1)' "$bm" "$pm" || fail "$chk: the base file ($bm) is newer than the pass file ($pm)"
 done
 finish
 

@@ -57,8 +57,7 @@
 # The checks, in this order: windows-test, verify-linux, gates-selftest. Each is scripts/<runner> TIP
 # with AGENTMESH_GATE_BASE=<base> in its environment (the base the checks were selected with; ADR 0030
 # decision 13, plan ruling 35): gates-selftest runs the blocks that base's change touches and verify-linux the
-# packages it affects; windows-test ignores the variable and runs the whole native set. Each is run as
-# scripts/<runner> TIP
+# packages it affects; windows-test ignores the variable and runs the whole native set.
 # (gates-selftest is scripts/check-gates-selftest.sh bounded at AGENTMESH_PREPUSH_GATES_TIMEOUT
 # seconds, default 5400; its log is <state>/logs/gates-selftest/<tip>/run.log). --run skips a check
 # whose pass <state>/passes/<check>/<tip> exists, records the pass of every check whose runner exits
@@ -74,7 +73,7 @@
 # Seams: AGENTMESH_PREPUSH_RUNNERS (a directory holding an executable <check> per check, replacing
 # the runners; the bound still applies), AGENTMESH_PREPUSH_GATES_TIMEOUT (whole seconds),
 # AGENTMESH_PREPUSH_STOP_GRACE (whole seconds, default 150: after a TERM to a runner at exit or on a
-# signal, the wait before a KILL; windows-test.sh's cleanup is its child grace, at most 10 s, plus a hard VM stop of up to 120 s: 130 s), AGENTMESH_DEV_STATE (state directory), AGENTMESH_PREPUSH_CLEARING_HOLD (test only: a path; the run
+# signal, the wait before a KILL; windows-test.sh's cleanup is its child grace, at most 10 s, plus a hard VM stop of up to 120 s: 130 s), AGENTMESH_DEV_STATE (state directory), AGENTMESH_PREPUSH_KILL_AFTER_BASE (test only: any value; the run kills itself after writing a base file and before the pass file), AGENTMESH_PREPUSH_CLEARING_HOLD (test only: a path; the run
 # touches <path>.held inside the stale-lock guard and waits, at most 30 s, for <path>.go).
 #
 # A pass of gates-selftest or verify-linux names its base: after the runner exits 0, --run writes the base to
@@ -376,7 +375,11 @@ record_selected_pass() {
   mkdir -p "$d" || return 1
   rm -f "$d/$2" || return 1
   case "$1" in
-    gates-selftest | verify-linux) printf '%s\n' "$3" >"$d/$2.base" || return 1 ;;
+    gates-selftest | verify-linux)
+      printf '%s\n' "$3" >"$d/$2.base" || return 1
+      # test seam: die between the base file and the pass file
+      [ -z "${AGENTMESH_PREPUSH_KILL_AFTER_BASE:-}" ] || kill -KILL $$
+      ;;
   esac
   devstate_record_pass "$1" "$2"
 }

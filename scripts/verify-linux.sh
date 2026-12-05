@@ -50,7 +50,8 @@
 # container's client before a KILL; 0 kills at once; a non-number is exit 2).
 #
 # State (Definition of Done D): a second run clears the commit's logs and recorded
-# pass first (and its base file, so a later full run is not read as a selected one) and reruns (the record is for the hook, not for this script). Runs
+# pass first (and its base file, so a later full run is not read as a selected one) and reruns (the record
+# is for the hook, not for this script). Runs
 # overlap safely (same commit: the second is refused, exit 2, naming the first's PID; a dead
 # holder's lock, or one whose PID a younger process reused, is cleared): names carry the PID,
 # and the Go module and build caches are the
@@ -211,7 +212,7 @@ if [ "$MODE" = commit ]; then
     command -v go >/dev/null || die 2 "go is not installed (AGENTMESH_GATE_BASE selects the packages through go run ./tools/pkgsets)"
     git -C "$ROOT" -c core.quotepath=off diff --no-renames --name-only "$BASE_SHA" "$SHA" >"$WORK/gate.paths" || die 2 "git diff $BASE_SHA $SHA failed"
     [ -f "$WORK/src/tools/pkgsets/main.go" ] || die 2 "$SHA has no tools/pkgsets: cannot select the packages of a change"
-    (cd "$WORK/src" && GOFLAGS=-buildvcs=false go run ./tools/pkgsets plan -gate tests <"$WORK/gate.paths" >"$WORK/gate.plan" 2>"$WORK/gate.plan.err") ||
+    (cd "$WORK/src" && GOFLAGS=-buildvcs=false go run ./tools/pkgsets plan -gate tests -goos linux <"$WORK/gate.paths" >"$WORK/gate.plan" 2>"$WORK/gate.plan.err") ||
       { cat "$WORK/gate.plan.err" >&2; die 2 "the plan of the change $BASE_SHA..$SHA failed"; }
     if awk '/^(native|linux|suite) / { f = 1 } END { exit !f }' "$WORK/gate.plan"; then
       CMD=(bash scripts/gate.sh tests --paths /gate.paths)

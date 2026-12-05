@@ -2562,16 +2562,19 @@ block_platform_selection_fires() {
 	fi
 	if ! anchors_only; then
 		# platform-check: the clean tree passes, a server-importing test in a client package fails it, and the same file named *_linux_test.go does not
-		local m=github.com/ericfitz/agentmesh probe="$wt/internal/mcpcli/probe_platform_test.go" want rc
+		local m=github.com/ericfitz/agentmesh probe="$wt/internal/mcpcli/probe_platform_test.go" want hits rc
 		rc=0
 		(cd "$wt" && go run ./tools/pkgsets check) >"$log" 2>&1 || rc=$?
 		{ [ "$rc" -eq 0 ] && grep -qF -- 'platform_ok=1' "$log"; } || problem "$label" "the clean tree: exit $rc, log lacks platform_ok=1: $(tail -n 3 "$log" | tr '\n' ' ')"
 		printf 'package mcpcli\n\nimport _ "%s/internal/server/config"\n' "$m" >"$probe"
-		want="platform_violation=$m/internal/mcpcli [windows] is linked by a client and its tests link $m/internal/server/config"
+		# The violation lists every server-only package the probe links, sorted, so
+		# match the line's prefix and then the probe's own import on that line.
+		want="platform_violation=$m/internal/mcpcli [windows] is linked by a client and its tests link "
 		rc=0
 		(cd "$wt" && go run ./tools/pkgsets check) >"$log" 2>&1 || rc=$?
 		[ "$rc" -eq 1 ] || problem "$label" "the probe test file: exit $rc, expected 1: $(tail -n 3 "$log" | tr '\n' ' ')"
-		grep -qF -- "$want" "$log" || problem "$label" "the probe test file: log lacks '$want': $(tail -n 3 "$log" | tr '\n' ' ')"
+		hits=$(grep -F -- "$want" "$log" || true)
+		grep -qE -- "[ ,]$m/internal/server/config(,|\$| )" <<<"$hits" || problem "$label" "the probe test file: no line '$want...' naming $m/internal/server/config: $(tail -n 3 "$log" | tr '\n' ' ')"
 		mv "$probe" "$wt/internal/mcpcli/probe_platform_linux_test.go"
 		rc=0
 		(cd "$wt" && go run ./tools/pkgsets check) >"$log" 2>&1 || rc=$?

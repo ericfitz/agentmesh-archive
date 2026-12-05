@@ -30,6 +30,7 @@
 # Seams: AGENTMESH_DOCKER (default docker), AGENTMESH_DEV_STATE (state dir),
 # AGENTMESH_VERIFY_LINUX_PG_TRIES (60 readiness polls), AGENTMESH_VERIFY_LINUX_POLL_SECONDS (1),
 # AGENTMESH_VERIFY_LINUX_RUN_TIMEOUT (3000 s for the test container), AGENTMESH_DEV_MUTEX_TRIES (50),
+# CGO_ENABLED (passed through to the test container when set; empty counts as unset),
 # AGENTMESH_STOP_GRACE (30, whole seconds: after a TERM, how long the cleanup waits for the test
 # container's client before a KILL; 0 kills at once; a non-number is exit 2).
 #
@@ -241,6 +242,9 @@ else
   # By name: the value stays in the docker client's environment, out of every argument.
   DSN_ARGS=(-e AGENTMESH_TEST_POSTGRES_DSN)
 fi
+# CGO_ENABLED reaches the container only when the caller set it (make test-race sets 1 for -race).
+CGO_ARGS=()
+if [ -n "${CGO_ENABLED:-}" ]; then CGO_ARGS=(-e "CGO_ENABLED=$CGO_ENABLED"); fi
 rc=0
 # In the background and waited for, so a SIGTERM reaches the trap at once instead of
 # after the container (issue #50 minor 2); cleanup stops the client and removes the containers.
@@ -260,7 +264,7 @@ fi
     "$DOCKER" run --name "$TESTC" --network "$NET" --platform linux/arm64 ${RUN_EXTRA[@]+"${RUN_EXTRA[@]}"} \
     -v "$WORK/src:/src:ro" -w /src \
     -v agentmesh-verify-linux-gomod:/go/pkg/mod -v agentmesh-verify-linux-gocache:/root/.cache/go-build \
-    "${DSN_ARGS[@]}" -e GOFLAGS=-buildvcs=false \
+    "${DSN_ARGS[@]}" ${CGO_ARGS[@]+"${CGO_ARGS[@]}"} -e GOFLAGS=-buildvcs=false \
     "$GO_IMAGE" "${CMD[@]}" >"$OUTPUT" 2>&1
 ) &
 CHILD=$!

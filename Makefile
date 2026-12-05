@@ -26,8 +26,8 @@ test-linux:  ## CMD (default: make test test-conformance) on the working tree in
 	bash scripts/verify-linux.sh --tree $(if $(CMD),-- $(CMD))
 test-server: ## Every test that runs on Linux only. On Linux: the conformance suites here (make test ran the rest). Elsewhere: make test-linux
 	@if [ "$$(go env GOHOSTOS)" = linux ]; then $(MAKE) test-conformance; else $(MAKE) test-linux; fi
-test-race:   ## Every package under the race detector, suites included (needs Postgres like verify)
-	go test -race -count=1 ./...
+test-race:   ## Every package under the race detector, suites included; on a host that is not Linux, in the Linux container (hand target, in no tier; run bound 7200 s unless AGENTMESH_VERIFY_LINUX_RUN_TIMEOUT is set)
+	@if [ "$$(go env GOHOSTOS)" = linux ]; then go test -race -count=1 -timeout 60m ./...; else CGO_ENABLED=1 AGENTMESH_VERIFY_LINUX_RUN_TIMEOUT=$${AGENTMESH_VERIFY_LINUX_RUN_TIMEOUT:-7200} bash scripts/verify-linux.sh --tree -- go test -race -count=1 -timeout 60m ./...; fi
 tidy-check:  ## go.mod and go.sum are tidy (part of verify; also a step of the dispatch-only ci.yml)
 	go mod tidy -diff
 generate:    ## Regenerate internal/gen from api/openapi.yaml with the pinned oapi-codegen

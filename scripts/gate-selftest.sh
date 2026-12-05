@@ -509,6 +509,17 @@ case_tests-mode-in-container() {
 }
 post_tests-mode-in-container() { printf 'container calls that run gate.sh tests: %s\n' "$(grep -c '^container: .*bash scripts/gate.sh tests ' "$CALLS")"; }
 
+# `tests --paths FILE` (scripts/verify-linux.sh with a base): the paths come from a file outside the repository and the
+# plan is computed in the inner call, on the tree's own graph.
+case_tests-mode-from-paths() {
+	GMODE=tests
+	printf 'internal/core/access/decide.go\ninternal/client/client.go\n' >"$W/paths-file"
+	ARGS=(--paths "$W/paths-file")
+	vplan "$PLAN" tests suites
+	printf 'native %s code\nlinux %s code\nlinux %s code\nsuite %s code\n' "$NATIVE_A" "$LINUX_A" "$NATIVE_A" "$SUITE_A" >>"$PLAN"
+	printf '%s\n%s\n%s\n' "$NATIVE_A" "$LINUX_A" "$SUITE_A" >"$TESTPKGS"
+}
+
 case_push-tier-runs-client-package-on-linux() {
 	GMODE=verify
 	echo '// x' >>internal/client/client.go
@@ -610,7 +621,7 @@ case_verify-container-tests-fail() {
 	echo "$LINUX_A" >"$TESTPKGS"
 }
 
-CASES="nothing-changed docs-only docs-ops-only client-change server-change both-lists linux-host-union untracked-go-file staged-only base-override base-not-a-commit no-merge-base uncovered-path plan-fails tests-selected-but-empty tests-ran-nothing tests-fail-native tests-fail-container tests-missing-ok-container tests-go-list-fails plan-empty plan-unknown-kind base-starts-with-dash docker-missing-for-linux-list step-fails-fast skipped-step-format old-makefile-reaches-plan list-runs-nothing stream-copies-output tag-not-in-table verify-docs-only verify-client-change verify-server-change verify-dockerfile verify-one-harness verify-full verify-full-no-origin verify-nothing-changed verify-no-merge-base suites-ran-nothing verify-ok-last-line tests-mode-in-container push-tier-runs-client-package-on-linux full-streams-step-output verify-linux-host stream-container-lines-once deploy-e2e-skipped deploy-e2e-no-tests verify-full-with-base verify-docker-missing verify-container-tests-fail"
+CASES="nothing-changed docs-only docs-ops-only client-change server-change both-lists linux-host-union untracked-go-file staged-only base-override base-not-a-commit no-merge-base uncovered-path plan-fails tests-selected-but-empty tests-ran-nothing tests-fail-native tests-fail-container tests-missing-ok-container tests-go-list-fails plan-empty plan-unknown-kind base-starts-with-dash docker-missing-for-linux-list step-fails-fast skipped-step-format old-makefile-reaches-plan list-runs-nothing stream-copies-output tag-not-in-table verify-docs-only verify-client-change verify-server-change verify-dockerfile verify-one-harness verify-full verify-full-no-origin verify-nothing-changed verify-no-merge-base suites-ran-nothing verify-ok-last-line tests-mode-in-container tests-mode-from-paths push-tier-runs-client-package-on-linux full-streams-step-output verify-linux-host stream-container-lines-once deploy-e2e-skipped deploy-e2e-no-tests verify-full-with-base verify-docker-missing verify-container-tests-fail"
 
 # ---- the runner
 

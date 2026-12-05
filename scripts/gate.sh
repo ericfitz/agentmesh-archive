@@ -33,6 +33,9 @@
 # `verify: <step> ok` line of the container's output (a missing line is a failure, not a pass). The package
 # and suite names go as arguments (a file in the snapshot would be an untracked path of the tree). A selected
 # `suites` step with no suite package, or with no `ok` line for a named suite, fails.
+# gate.sh tests --paths FILE: the same container side, with the changed paths read from FILE (one per line)
+# and the plan (`go run ./tools/pkgsets plan -gate tests`: every package the paths affect and every affected
+# suite) computed on this tree's own import graph (scripts/verify-linux.sh with AGENTMESH_GATE_BASE, Task 7.3).
 #
 # A step's output goes to <state dir>/logs/gate/<pid>/<step>.log only; --stream (VERBOSE=1 in make) also
 # copies it to standard output as it comes (tee). A failed step prints that path and the last 20 lines of the
@@ -63,7 +66,7 @@ BUS=$MODULE/internal/conformance/bus
 export CGO_ENABLED=0
 
 usage() {
-	echo "usage: gate.sh check [--base REV] [--list] [--stream] | verify [--base REV] [--full] [--list] [--stream] | tests test=PKG... suite=PKG..." >&2
+	echo "usage: gate.sh check [--base REV] [--list] [--stream] | verify [--base REV] [--full] [--list] [--stream] | tests test=PKG... suite=PKG... | tests --paths FILE" >&2
 	exit 2
 }
 
@@ -134,13 +137,58 @@ direct_suites() {
 if [ "$MODE" = tests ]; then
 	CT=()
 	CS=()
-	for a in "$@"; do
-		case "$a" in
-		test=?*) CT+=("${a#test=}") ;;
-		suite=?*) CS+=("${a#suite=}") ;;
+	PATHS_FILE=
+	while [ $# -gt 0 ]; do
+		case "$1" in
+		test=?*) CT+=("${1#test=}") ;;
+		suite=?*) CS+=("${1#suite=}") ;;
+		--paths)
+			[ $# -ge 2 ] && [ -z "$PATHS_FILE" ] || usage
+			PATHS_FILE=$2
+			shift
+			;;
 		*) usage ;;
 		esac
+		shift
 	done
+	if [ -n "$PATHS_FILE" ]; then
+		# the changed paths come from a file; the plan is computed here, on this tree's own import graph
+		[ "${#CT[@]}" -eq 0 ] && [ "${#CS[@]}" -eq 0 ] || usage
+		[ -f "$PATHS_FILE" ] || {
+			echo "verify: tests --paths: $PATHS_FILE is not a file"
+			echo "verify: FAILED tests"
+			exit 1
+		}
+		if ! go run ./tools/pkgsets plan -gate tests <"$PATHS_FILE" >"$WORK/paths.plan" 2>"$WORK/paths.plan.err"; then
+			cat "$WORK/paths.plan.err"
+			echo "verify: tests --paths: the plan failed"
+			echo "verify: FAILED tests"
+			exit 1
+		fi
+		SEL_T=0
+		SEL_S=0
+		while IFS= read -r l; do
+			case "$l" in
+			"run tests"$'\t'*) SEL_T=1 ;;
+			"run suites"$'\t'*) SEL_S=1 ;;
+			native\ * | linux\ *)
+				read -r _ pkg _ <<<"$l"
+				CT+=("$pkg")
+				;;
+			suite\ *)
+				read -r _ pkg _ <<<"$l"
+				CS+=("$pkg")
+				;;
+			esac
+		done <"$WORK/paths.plan"
+		[ "$SEL_S" = 1 ] || CS=()
+		[ "$SEL_T" = 1 ] || CT=()
+		if [ "${#CT[@]}" -gt 0 ]; then
+			u=("${CT[@]}")
+			CT=()
+			while IFS= read -r p; do CT+=("$p"); done < <(union "${u[@]}")
+		fi
+	fi
 	if [ $((${#CT[@]} + ${#CS[@]})) -eq 0 ]; then
 		echo "verify: tests mode was given no package (an empty selection is a failure, not a pass)"
 		echo "verify: FAILED tests"

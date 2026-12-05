@@ -55,11 +55,15 @@
 # A deleted .go file is read at BASE for its build line.
 #
 # The checks, in this order: windows-test, verify-linux, gates-selftest. Each is scripts/<runner> TIP
+# with AGENTMESH_GATE_BASE=<base> in its environment (the base the checks were selected with; ADR 0030
+# decision 13, plan ruling 35): gates-selftest runs the blocks that base's change touches and verify-linux the
+# packages it affects; windows-test ignores the variable and runs the whole native set. Each is run as
+# scripts/<runner> TIP
 # (gates-selftest is scripts/check-gates-selftest.sh bounded at AGENTMESH_PREPUSH_GATES_TIMEOUT
 # seconds, default 5400; its log is <state>/logs/gates-selftest/<tip>/run.log). --run skips a check
 # whose pass <state>/passes/<check>/<tip> exists, records the pass of every check whose runner exits
-# 0 (windows-test and verify-linux also record their own; recording twice is harmless) and runs every
-# selected check even after one failed: each failure is reported when it happens, one summary line
+# 0 (windows-test also records its own; recording twice is harmless; verify-linux, run with a base, does not)
+# and runs every selected check even after one failed: each failure is reported when it happens, one summary line
 # names them all after the last check.
 #
 # Exit codes. --run: 0 nothing selected, or every selected check passed or had a pass; 1 a check
@@ -73,8 +77,19 @@
 # signal, the wait before a KILL; windows-test.sh's cleanup is its child grace, at most 10 s, plus a hard VM stop of up to 120 s: 130 s), AGENTMESH_DEV_STATE (state directory), AGENTMESH_PREPUSH_CLEARING_HOLD (test only: a path; the run
 # touches <path>.held inside the stale-lock guard and waits, at most 30 s, for <path>.go).
 #
-# State (Definition of Done D): a second --run of a passed tip prints "already passed" for every
-# check and runs nothing; to force a rerun run the runner itself (make windows-test COMMIT=<sha>,
+# A pass of gates-selftest or verify-linux names its base: after the runner exits 0, --run writes the base to
+# <state>/passes/<check>/<tip>.base first and the pass file second (windows-test has no base file). A pass
+# counts (in the hook and in --run's "already passed") when its file exists and either there is no base file (a
+# full run, or a pass from before the base was recorded) or the base file holds the base in question; otherwise
+# the hook prints `<check> at <tip>: the recorded pass is for base <recorded>, this push needs <base>` and the
+# make pre-push-checks line, and --run runs the check again and replaces the base file. A base file with no
+# pass file is ignored and overwritten.
+#
+# State (Definition of Done D): a second --run of a passed tip and base prints "already passed" for every
+# check and runs nothing; a second with another base reruns the selected gates-selftest and verify-linux and
+# leaves windows-test's pass alone; a run killed between the base file and the pass file leaves a base file with
+# no pass, which is ignored (the pass file is removed before the base file is written, so a rerun never leaves
+# an old pass beside a new base); to force a rerun run the runner itself (make windows-test COMMIT=<sha>,
 # make verify-linux COMMIT=<sha>) or delete passes/<check>/<sha>. Overlap: windows-test and
 # verify-linux refuse a second run (windows-test: any commit, one global lock; verify-linux: the
 # same commit; exit 2, reported as FAILED); gates-selftest is refused by
@@ -334,9 +349,41 @@ stop_child() {
   wait "$watcher" 2>/dev/null || true
 }
 
-# run_check CHECK TIP: run one runner and record its pass; return 1 on a failure (reported here).
+# pass_dir CHECK: <state>/passes/CHECK (the pass files and their .base files).
+pass_dir() { printf '%s\n' "$(devstate_dir)/passes/$1"; }
+
+# pass_base CHECK TIP: print the base recorded with the pass (nothing when there is no base file).
+pass_base() {
+  local f
+  f=$(pass_dir "$1")/$2.base
+  [ -f "$f" ] || return 0
+  tr -d '[:space:]' <"$f"
+}
+
+# pass_counts CHECK TIP BASE: return 0 when a pass exists and has no base file or this base.
+pass_counts() {
+  local recorded
+  devstate_passed "$1" "$2" || return 1
+  recorded=$(pass_base "$1" "$2")
+  [ -z "$recorded" ] || [ "$recorded" = "$3" ]
+}
+
+# record_selected_pass CHECK TIP BASE: the base file first, the pass file second (a pass whose base file is
+# missing reads as a full pass, so no old pass may stand beside a new base).
+record_selected_pass() {
+  local d
+  d=$(pass_dir "$1") || return 1
+  mkdir -p "$d" || return 1
+  rm -f "$d/$2" || return 1
+  case "$1" in
+    gates-selftest | verify-linux) printf '%s\n' "$3" >"$d/$2.base" || return 1 ;;
+  esac
+  devstate_record_pass "$1" "$2"
+}
+
+# run_check CHECK TIP BASE: run one runner and record its pass; return 1 on a failure (reported here).
 run_check() {
-  local check=$1 tip=$2 runner rc=0 logdir
+  local check=$1 tip=$2 base=$3 runner rc=0 logdir
   # run_check runs under `if !`, where errexit is off: every step that can fail says so itself
   runner=$(runner_for "$check") || { err "FAILED: $check at $tip (no runner)"; return 1; }
   logdir=$(devstate_logdir "$check" "$tip") || { err "FAILED: $check at $tip (log directory not created)"; return 1; }
@@ -345,12 +392,12 @@ run_check() {
       err "FAILED: $check at $tip (lock not taken)"
       return 1
     fi
-    run_child perl -e 'alarm shift; exec @ARGV' "$GATES_TIMEOUT" bash "$runner" "$tip" </dev/null >"$logdir/run.log" 2>&1
+    run_child env AGENTMESH_GATE_BASE="$base" perl -e 'alarm shift; exec @ARGV' "$GATES_TIMEOUT" bash "$runner" "$tip" </dev/null >"$logdir/run.log" 2>&1
     rc=$CHILD_RC
     release_gates_lock
     tail -n 5 "$logdir/run.log"
   else
-    run_child bash "$runner" "$tip" </dev/null
+    run_child env AGENTMESH_GATE_BASE="$base" bash "$runner" "$tip" </dev/null
     rc=$CHILD_RC
   fi
   if [ "$rc" -ne 0 ]; then
@@ -360,7 +407,7 @@ run_check() {
     fi
     return 1
   fi
-  devstate_record_pass "$check" "$tip" || { err "FAILED: $check at $tip (pass not recorded)"; return 1; }
+  record_selected_pass "$check" "$tip" "$base" || { err "FAILED: $check at $tip (pass not recorded)"; return 1; }
   say "$check passed at $tip"
 }
 
@@ -392,11 +439,14 @@ main_run() { # main_run [TIP [BASE]]
     reason=${line#* }
     m=$((m + 1))
     say "$c selected for $tip: $reason"
-    if devstate_passed "$c" "$tip"; then
+    if pass_counts "$c" "$tip" "$base"; then
       say "$c at $tip: already passed"
       continue
     fi
-    if ! run_check "$c" "$tip"; then
+    if devstate_passed "$c" "$tip"; then
+      say "$c at $tip: the recorded pass is for base $(pass_base "$c" "$tip"), this run needs $base: running again"
+    fi
+    if ! run_check "$c" "$tip" "$base"; then
       n=$((n + 1))
       failed="$failed${failed:+ }$c"
     fi
@@ -452,8 +502,13 @@ main_hook() { # main_hook [REMOTE URL]
     for c in $CHECKS; do
       reason=$(awk -v t="$tip" -v c="$c" '$1 == t && $3 == c { $1 = ""; $2 = ""; $3 = ""; sub(/^ +/, ""); print; exit }' "$tmp/plan")
       [ -n "$reason" ] || continue
-      if devstate_passed "$c" "$tip"; then
+      db=$(awk -v t="$tip" -v c="$c" '$1 == t && $3 == c { print $2; exit }' "$tmp/plan")
+      if pass_counts "$c" "$tip" "$db"; then
         say "$c at $tip: pass recorded"
+      elif devstate_passed "$c" "$tip"; then
+        err "$c at $tip: the recorded pass is for base $(pass_base "$c" "$tip"), this push needs $db"
+        echo "$tip $c" >>"$tmp/miss"
+        misses=1
       else
         err "$c at $tip: no pass recorded ($reason)"
         echo "$tip $c" >>"$tmp/miss"

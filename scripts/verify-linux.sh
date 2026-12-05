@@ -24,6 +24,17 @@
 # value never appears in an argument) and a host of 127.0.0.1 or localhost becomes
 # host.docker.internal (what scripts/ci-gate-negative.sh and scripts/ci-sim.sh need on a Mac).
 #
+# AGENTMESH_GATE_BASE (default mode only; `make pre-push-checks` sets it to the base it selected the checks
+# with; ADR 0030 decision 13, plan ruling 35): the run tests what the change BASE..COMMIT affects instead of
+# everything. `git diff --no-renames --name-only BASE COMMIT` goes into a file next to the snapshot (outside it,
+# mounted at /gate.paths) and the container runs `bash scripts/gate.sh tests --paths /gate.paths`: every package
+# the change affects and every affected suite, computed from the snapshot's own import graph. A change that
+# affects no package (the Dockerfile, this script, scripts/lib/devstate.sh; go.mod selects every package)
+# runs everything and says `verify-linux: the change affects no package: running everything`: the check never
+# passes on nothing. With the variable set the script records no pass (make pre-push-checks records it, with the
+# base file passes/verify-linux/<sha>.base); without it nothing changes: `make verify-linux COMMIT=x` and the
+# release preflight run everything. A BASE that is not a commit is exit 2.
+#
 # Runner contract (docs/superpowers/plans/2026-11-15-local-ci.md):
 #   exit 0  make test and test-conformance passed
 #   exit 1  they failed (failed test names are in the summary)
@@ -39,7 +50,7 @@
 # container's client before a KILL; 0 kills at once; a non-number is exit 2).
 #
 # State (Definition of Done D): a second run clears the commit's logs and recorded
-# pass first and reruns (the record is for the hook, not for this script). Runs
+# pass first (and its base file, so a later full run is not read as a selected one) and reruns (the record is for the hook, not for this script). Runs
 # overlap safely (same commit: the second is refused, exit 2, naming the first's PID; a dead
 # holder's lock, or one whose PID a younger process reused, is cleared): names carry the PID,
 # and the Go module and build caches are the
@@ -70,8 +81,8 @@ NET=agentmesh-verify-linux-$$
 PG=agentmesh-verify-linux-pg-$$
 TESTC=agentmesh-verify-linux-test-$$
 START_EPOCH=$(date +%s)
-WORK="" NET_MADE=0 LOCKED=0 LOCKFILE="" MUTEX="" CHILD="" TEE=""
-MODE=commit TREE_LOG="" TREE_COMMIT="" CMD=(make test test-conformance)
+NOTE="" WORK="" NET_MADE=0 LOCKED=0 LOCKFILE="" MUTEX="" CHILD="" TEE=""
+GATE_BASE=${AGENTMESH_GATE_BASE:-} GATE_MOUNT=() MODE=commit TREE_LOG="" TREE_COMMIT="" CMD=(make test test-conformance)
 
 say() { printf '%s\n' "verify-linux: $*" >&2; }
 die() { # die CODE MESSAGE...
@@ -188,12 +199,28 @@ if [ "$MODE" = commit ]; then
 
   LOGDIR=$(devstate_logdir "$CHECK" "$SHA")
   find "$LOGDIR" -mindepth 1 -delete
-  rm -f "$STATE/passes/$CHECK/$SHA"
+  rm -f "$STATE/passes/$CHECK/$SHA" "$STATE/passes/$CHECK/$SHA.base"
   LOG=$LOGDIR/test.log
 
   WORK=$(mktemp -d "${TMPDIR:-/tmp}/verify-linux.XXXXXX")
   mkdir "$WORK/src"
   git -C "$ROOT" archive --format=tar "$SHA" | tar -x -C "$WORK/src" || die 2 "git archive of $SHA failed"
+  if [ -n "$GATE_BASE" ]; then
+    case "$GATE_BASE" in -*) die 2 "AGENTMESH_GATE_BASE must not start with '-': '$GATE_BASE'" ;; esac
+    BASE_SHA=$(git -C "$ROOT" rev-parse --verify --quiet "$GATE_BASE^{commit}") || die 2 "AGENTMESH_GATE_BASE '$GATE_BASE' is not a commit of $ROOT"
+    command -v go >/dev/null || die 2 "go is not installed (AGENTMESH_GATE_BASE selects the packages through go run ./tools/pkgsets)"
+    git -C "$ROOT" -c core.quotepath=off diff --no-renames --name-only "$BASE_SHA" "$SHA" >"$WORK/gate.paths" || die 2 "git diff $BASE_SHA $SHA failed"
+    [ -f "$WORK/src/tools/pkgsets/main.go" ] || die 2 "$SHA has no tools/pkgsets: cannot select the packages of a change"
+    (cd "$WORK/src" && GOFLAGS=-buildvcs=false go run ./tools/pkgsets plan -gate tests <"$WORK/gate.paths" >"$WORK/gate.plan" 2>"$WORK/gate.plan.err") ||
+      { cat "$WORK/gate.plan.err" >&2; die 2 "the plan of the change $BASE_SHA..$SHA failed"; }
+    if awk '/^(native|linux|suite) / { f = 1 } END { exit !f }' "$WORK/gate.plan"; then
+      CMD=(bash scripts/gate.sh tests --paths /gate.paths)
+      GATE_MOUNT=(-v "$WORK/gate.paths:/gate.paths:ro")
+    else
+      say "the change affects no package: running everything"
+      NOTE="verify-linux: the change affects no package: running everything"
+    fi
+  fi
 else
   git -C "$ROOT" rev-parse --git-dir >/dev/null 2>&1 || die 2 "$ROOT is not a git repository"
   if [ -n "$TREE_COMMIT" ]; then
@@ -277,7 +304,7 @@ fi
   if [ "$EXTERNAL_PG" = 1 ]; then export AGENTMESH_TEST_POSTGRES_DSN="$TREE_DSN"; fi
   exec perl -e 'alarm shift; exec @ARGV' "$RUN_TIMEOUT" \
     "$DOCKER" run --name "$TESTC" --network "$NET" --platform linux/arm64 ${RUN_EXTRA[@]+"${RUN_EXTRA[@]}"} \
-    -v "$WORK/src:/src:ro" -w /src \
+    ${GATE_MOUNT[@]+"${GATE_MOUNT[@]}"} -v "$WORK/src:/src:ro" -w /src \
     -v agentmesh-verify-linux-gomod:/go/pkg/mod -v agentmesh-verify-linux-gocache:/root/.cache/go-build \
     "${DSN_ARGS[@]}" -e GOFLAGS=-buildvcs=false \
     "$GO_IMAGE" "${CMD[@]}" >"$OUTPUT" 2>&1
@@ -309,6 +336,7 @@ failed_tests=$(sed -n 's/^[[:space:]]*--- FAIL: \([^ ]*\).*/\1/p' "$LOG" | sort 
 failed_pkgs=$(sed -n 's/^FAIL[[:space:]]\{1,\}\([^ ]*\).*/\1/p' "$LOG" | sort -u | tr '\n' ' ')
 {
   echo "verify-linux: commit $SHA"
+  [ -z "$NOTE" ] || echo "$NOTE"
   if [ "$rc" = 0 ]; then
     echo "result: passed"
   else
@@ -326,5 +354,6 @@ failed_pkgs=$(sed -n 's/^FAIL[[:space:]]\{1,\}\([^ ]*\).*/\1/p' "$LOG" | sort -u
 } | tee "$LOGDIR/summary.txt"
 
 [ "$rc" = 0 ] || exit 1
-devstate_record_pass "$CHECK" "$SHA"
+# with a base the caller (make pre-push-checks) records the pass and its base file
+[ -n "$GATE_BASE" ] || devstate_record_pass "$CHECK" "$SHA"
 exit 0

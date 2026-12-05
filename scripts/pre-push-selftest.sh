@@ -130,6 +130,7 @@ for c in windows-test verify-linux gates-selftest; do
 c=$(basename "$0")
 cat >/dev/null
 echo "$c $1" >>"$PP_CALLS"
+echo "$c ${AGENTMESH_GATE_BASE-unset}" >>"$PP_CALLS.env"
 echo "fake $c ran $1"
 svar=PP_SLEEP_${c//-/_}
 ivar=PP_IGNORE_TERM_${c//-/_}
@@ -765,6 +766,98 @@ round_trip() { # round_trip NAME REFLINE WANT_BASE_IN_COMMAND(0|1)
 }
 round_trip round-trip-default-base "refs/heads/feat $TIPB refs/heads/feat $C0" 0
 round_trip round-trip-explicit-base "refs/heads/feat $TIPB refs/heads/feat $TIPW" 1
+
+# ---- the base reaches the runners, and a pass names its base (Task 7.3)
+hires_mtime() { perl -MTime::HiRes=stat -e '@s = stat shift; print $s[9]' "$1"; }
+base_of() { [ ! -f "$STATE/passes/$1/$2.base" ] || tr -d '[:space:]' <"$STATE/passes/$1/$2.base"; }
+
+setup_hook base-reaches-the-runners
+run_run -- "$TIPG" "$C0"
+expect_rc 0
+expect_calls "windows-test $TIPG" "verify-linux $TIPG" "gates-selftest $TIPG"
+want=$(printf '%s\n' "windows-test $C0" "verify-linux $C0" "gates-selftest $C0" | sort)
+[ "$(sort "$CALLS.env")" = "$want" ] || fail "runner environments: '$(sort "$CALLS.env" | tr '\n' ';')' want '$(echo "$want" | tr '\n' ';')'"
+finish
+
+setup_hook base-file-written-before-pass
+run_run -- "$TIPG" "$C0"
+expect_rc 0
+for chk in verify-linux gates-selftest; do
+  [ "$(base_of "$chk" "$TIPG")" = "$C0" ] || fail "$chk base file holds '$(base_of "$chk" "$TIPG")', want $C0"
+  [ -f "$STATE/passes/$chk/$TIPG.base" ] && [ -f "$STATE/passes/$chk/$TIPG" ] || continue
+  bm=$(hires_mtime "$STATE/passes/$chk/$TIPG.base")
+  pm=$(hires_mtime "$STATE/passes/$chk/$TIPG")
+  perl -e 'exit($ARGV[0] <= $ARGV[1] ? 0 : 1)' "$bm" "$pm" || fail "$chk: the base file ($bm) is newer than the pass file ($pm)"
+done
+finish
+
+setup_hook windows-test-has-no-base-file
+run_run -- "$TIPG" "$C0"
+expect_rc 0
+expect_pass windows-test "$TIPG"
+[ ! -e "$STATE/passes/windows-test/$TIPG.base" ] || fail "windows-test has a base file"
+finish
+
+setup_hook already-passed-same-base
+run_run -- "$TIPG" "$C0"
+expect_rc 0
+: >"$CALLS"
+run_run -- "$TIPG" "$C0"
+expect_rc 0
+expect_no_calls
+expect_out "gates-selftest at $TIPG: already passed"
+expect_out "verify-linux at $TIPG: already passed"
+finish
+
+setup_hook rerun-for-another-base
+run_run -- "$TIPG" "$C0"
+expect_rc 0
+wm=$(hires_mtime "$STATE/passes/windows-test/$TIPG")
+: >"$CALLS"
+run_run -- "$TIPG" "$TIPW"
+expect_rc 0
+expect_calls "verify-linux $TIPG" "gates-selftest $TIPG"
+expect_out "windows-test at $TIPG: already passed"
+expect_out "the recorded pass is for base $C0, this run needs $TIPW"
+[ "$(base_of verify-linux "$TIPG")" = "$TIPW" ] || fail "verify-linux base file holds '$(base_of verify-linux "$TIPG")', want $TIPW"
+[ "$(base_of gates-selftest "$TIPG")" = "$TIPW" ] || fail "gates-selftest base file holds '$(base_of gates-selftest "$TIPG")', want $TIPW"
+[ "$(hires_mtime "$STATE/passes/windows-test/$TIPG")" = "$wm" ] || fail "windows-test's pass was rewritten"
+finish
+
+setup_hook hook-refuses-pass-for-another-base
+run_run -- "$TIPB" "$C0"
+expect_rc 0
+: >"$CALLS"
+run_hook <<<"refs/heads/feat $TIPB refs/heads/feat $TIPW"
+expect_rc 1
+expect_no_calls
+expect_out "verify-linux at $TIPB: the recorded pass is for base $C0, this push needs $TIPW"
+expect_out "make pre-push-checks TIP=$TIPB BASE=$TIPW"
+expect_out "windows-test at $TIPB: pass recorded"
+finish
+
+setup_hook hook-accepts-pass-without-base-file
+make_pass windows-test "$TIPB"
+make_pass verify-linux "$TIPB"
+run_hook <<<"refs/heads/feat $TIPB refs/heads/feat $C0"
+expect_rc 0
+expect_no_calls
+expect_out "verify-linux at $TIPB: pass recorded"
+finish
+
+setup_hook base-file-without-pass-is-ignored
+mkdir -p "$STATE/passes/verify-linux"
+printf '%s\n' "$C1" >"$STATE/passes/verify-linux/$TIPB.base"
+run_hook <<<"refs/heads/feat $TIPB refs/heads/feat $C0"
+expect_rc 1
+expect_out "verify-linux at $TIPB: no pass recorded"
+expect_no_out "the recorded pass is for base"
+run_run -- "$TIPB" "$C0"
+expect_rc 0
+expect_out "selected for $TIPB"
+expect_pass verify-linux "$TIPB"
+[ "$(base_of verify-linux "$TIPB")" = "$C0" ] || fail "the stale base file was not overwritten: '$(base_of verify-linux "$TIPB")'"
+finish
 
 setup_hook make-target-maps-to-run
 RC=0

@@ -9,6 +9,7 @@
 #   For the test container's `run` call it also records, for the selftest's tree cases: the directory mounted at /src
 #   (its file list in $VL_CALLS.files, a copy in $VL_CALLS.src) and the value of AGENTMESH_TEST_POSTGRES_DSN it was
 #   started with (-e NAME=VALUE: the value; -e NAME: the fake's own environment) in $VL_CALLS.dsn.
+#   A mount of the change's path list (-v FILE:/gate.paths:ro, AGENTMESH_GATE_BASE) is copied to $VL_CALLS.paths.
 #   VL_NO_SNAPSHOT=1   skip those two records (concurrent fakes would write the same files)
 #   VL_TEST_IGNORE_TERM=1  the test container ignores TERM (records its pid in $VL_CALLS.pid) and sleeps VL_TEST_SLEEP
 set -euo pipefail
@@ -24,7 +25,12 @@ case "${1:-}" in
         prev="" srcdir=""
         for a in "$@"; do
           case "$prev" in
-            -v) case "$a" in *:/src:ro) srcdir=${a%:/src:ro} ;; esac ;;
+            -v)
+              case "$a" in
+                *:/src:ro) srcdir=${a%:/src:ro} ;;
+                *:/gate.paths:ro) cp "${a%:/gate.paths:ro}" "$VL_CALLS.paths" ;;
+              esac
+              ;;
             -e)
               case "$a" in
                 AGENTMESH_TEST_POSTGRES_DSN=*) printf '%s\n' "${a#*=}" >"$VL_CALLS.dsn" ;;

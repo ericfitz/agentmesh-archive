@@ -579,7 +579,100 @@ case_tree_commit_bad_commit() {
   finish_case
 }
 
-for c in docker_down pg_never_ready test_fails container_cannot_run timeout live_lock stale_lock bad_lock happy second_run_reruns bad_commit reused_pid_lock other_user_lock mutex_timeout non_test_failure sigterm term_ignoring_child_is_killed invalid_stop_grace_is_refused dash_commit bad_mutex_tries zero_pid_lock tree_ok tree_snapshot tree_fail tree_infrastructure tree_command tree_log tree_default_log tree_dsn tree_dsn_localhost tree_dsn_remote tree_dsn_form tree_overlap tree_term tree_usage tree_commit_archives_the_commit tree_commit_records_nothing tree_commit_bad_commit; do
+# --- AGENTMESH_GATE_BASE (default mode): the push's base selects the packages (Task 7.3) ---
+# base_clone: a clone of the repository with two commits on top, shared by the cases: H1 changes a Go file of
+# internal/names, H2 only the Dockerfile; H0 is the commit they start from. The script under test is copied over
+# the clone's own, so the working-tree version runs against the committed tools/pkgsets.
+BASE_CLONE=""
+base_clone() {
+  [ -z "$BASE_CLONE" ] || return 0
+  BASE_CLONE=$TMP/base-clone
+  git clone -q "$ROOT" "$BASE_CLONE"
+  git -C "$BASE_CLONE" config user.email t@example.com
+  git -C "$BASE_CLONE" config user.name t
+  git -C "$BASE_CLONE" config commit.gpgsign false
+  H0=$(git -C "$BASE_CLONE" rev-parse HEAD)
+  echo '// base case' >>"$BASE_CLONE/internal/names/names.go"
+  git -C "$BASE_CLONE" commit -q -am 'names change'
+  H1=$(git -C "$BASE_CLONE" rev-parse HEAD)
+  echo '# base case' >>"$BASE_CLONE/Dockerfile"
+  git -C "$BASE_CLONE" commit -q -am 'dockerfile change'
+  H2=$(git -C "$BASE_CLONE" rev-parse HEAD)
+  cp "$SCRIPT" "$BASE_CLONE/scripts/verify-linux.sh"
+}
+run_base() { # run_base COMMIT [env VAR=VALUE]...
+  local c=$1
+  shift
+  RC=0
+  env AGENTMESH_DEV_STATE="$STATE" AGENTMESH_DOCKER="$FAKE" VL_CALLS="$CALLS" \
+    AGENTMESH_VERIFY_LINUX_PG_TRIES=3 AGENTMESH_VERIFY_LINUX_POLL_SECONDS=0 \
+    "$@" bash "$BASE_CLONE/scripts/verify-linux.sh" "$c" >"$OUT" 2>"$ERR" || RC=$?
+}
+case_base_selects_tests() {
+  setup_case base-selects-tests
+  base_clone
+  run_base "$H1" AGENTMESH_GATE_BASE="$H0"
+  expect_rc 0
+  expect_call 'golang:1\.27\.3-bookworm@sha256:[0-9a-f]{64} bash scripts/gate\.sh tests --paths /gate\.paths$'
+  expect_call ' -v [^ ]+:/gate\.paths:ro '
+  expect_no_call 'make test'
+  [ "$(cat "$CALLS.paths" 2>/dev/null)" = internal/names/names.go ] || fail "the path list holds '$(cat "$CALLS.paths" 2>/dev/null)', want internal/names/names.go"
+  expect_cleanup
+  finish_case
+}
+case_base_affects_no_package_runs_everything() {
+  setup_case base-affects-no-package-runs-everything
+  base_clone
+  run_base "$H2" AGENTMESH_GATE_BASE="$H1"
+  expect_rc 0
+  expect_msg "verify-linux: the change affects no package: running everything"
+  expect_call 'golang:1\.27\.3-bookworm@sha256:[0-9a-f]{64} make test test-conformance$'
+  expect_no_call 'gate\.sh'
+  expect_no_call 'gate\.paths'
+  finish_case
+}
+case_no_base_is_everything() {
+  setup_case no-base-is-everything
+  base_clone
+  run_base "$H1"
+  expect_rc 0
+  expect_call 'golang:1\.27\.3-bookworm@sha256:[0-9a-f]{64} make test test-conformance$'
+  expect_no_call 'gate\.sh'
+  [ -f "$STATE/passes/verify-linux/$H1" ] || fail "no pass recorded"
+  finish_case
+}
+case_base_run_records_no_pass() {
+  setup_case base-run-records-no-pass
+  base_clone
+  run_base "$H1" AGENTMESH_GATE_BASE="$H0"
+  expect_rc 0
+  [ ! -e "$STATE/passes/verify-linux/$H1" ] || fail "a pass is recorded"
+  [ ! -e "$STATE/passes/verify-linux/$H1.base" ] || fail "a base file is written"
+  finish_case
+}
+case_base_not_a_commit() {
+  setup_case base-not-a-commit
+  base_clone
+  run_base "$H1" AGENTMESH_GATE_BASE=no-such-base
+  expect_rc 2
+  expect_msg "is not a commit"
+  expect_no_call '^run'
+  finish_case
+}
+case_full_run_removes_base_file() {
+  setup_case full-run-removes-base-file
+  base_clone
+  mkdir -p "$STATE/passes/verify-linux"
+  : >"$STATE/passes/verify-linux/$H1"
+  printf '%s\n' "$H0" >"$STATE/passes/verify-linux/$H1.base"
+  run_base "$H1"
+  expect_rc 0
+  [ ! -e "$STATE/passes/verify-linux/$H1.base" ] || fail "the base file of the earlier selected run remains"
+  [ -f "$STATE/passes/verify-linux/$H1" ] || fail "no pass recorded by the full run"
+  finish_case
+}
+
+for c in docker_down pg_never_ready test_fails container_cannot_run timeout live_lock stale_lock bad_lock happy second_run_reruns bad_commit reused_pid_lock other_user_lock mutex_timeout non_test_failure sigterm term_ignoring_child_is_killed invalid_stop_grace_is_refused dash_commit bad_mutex_tries zero_pid_lock tree_ok tree_snapshot tree_fail tree_infrastructure tree_command tree_log tree_default_log tree_dsn tree_dsn_localhost tree_dsn_remote tree_dsn_form tree_overlap tree_term tree_usage tree_commit_archives_the_commit tree_commit_records_nothing tree_commit_bad_commit base_selects_tests base_affects_no_package_runs_everything no_base_is_everything base_run_records_no_pass base_not_a_commit full_run_removes_base_file; do
   "case_$c"
 done
 

@@ -1,0 +1,13 @@
+exit 0
+--- output
+ok  	github.com/ericfitz/agentmesh/internal/client	0.01s
+ok  	github.com/ericfitz/agentmesh/internal/core/access	0.01s
+verify: tests ok (N s)
+ok  	github.com/ericfitz/agentmesh/internal/conformance/store	0.01s
+verify: suites ok (N s)
+--- calls
+go run ./tools/pkgsets plan -gate tests
+  stdin: internal/core/access/decide.go internal/client/client.go
+go test github.com/ericfitz/agentmesh/internal/client github.com/ericfitz/agentmesh/internal/core/access
+go test -count=1 -p 1 -timeout 30m github.com/ericfitz/agentmesh/internal/conformance/store
+--- log directory: absent

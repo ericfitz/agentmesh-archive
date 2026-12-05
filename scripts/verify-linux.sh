@@ -5,11 +5,16 @@
 # /src, so a package that writes into the tree fails (that is a finding, not a
 # reason for a writable mount). No Docker socket goes into the test container.
 #
-# verify-linux.sh --tree [--log FILE] [-- COMMAND...]: the same container for the working tree
+# verify-linux.sh --tree [--commit COMMIT] [--log FILE] [-- COMMAND...]: the same container for the working tree
 # (ADR 0030 addendum of 2026-12-04, decision 13: on a host that is not Linux the server tests run
 # here: `make test-linux`, `make test-server`, `make check-gates`). The snapshot is the files
 # `git ls-files -co --exclude-standard` names that exist (edits and untracked files in; ignored and
-# deleted files out; no .git), mounted read-only at /src. COMMAND (default `make test
+# deleted files out; no .git), mounted read-only at /src. With --commit the snapshot is instead
+# `git archive COMMIT` (made as the default mode makes it; the tracked files of the commit, no
+# working-tree edit; a COMMIT that is not a commit is exit 2); everything else is tree mode: no pass
+# is recorded and no per-commit lock is taken, because `make pre-push-checks` runs verify-linux and
+# gates-selftest on the same tip and the default mode's lock and pass record belong to verify-linux
+# (scripts/check-gates-selftest.sh uses it, ADR 0030 decision 12). COMMAND (default `make test
 # test-conformance`) runs there. The container's output streams to standard output and to FILE
 # (default <state dir>/logs/verify-linux/tree/<pid>.log); the last line is `verify-linux: tree OK`
 # or `verify-linux: tree FAILED`. Exit 0 the command passed; 1 it failed; 2 usage or a precondition;
@@ -66,7 +71,7 @@ PG=agentmesh-verify-linux-pg-$$
 TESTC=agentmesh-verify-linux-test-$$
 START_EPOCH=$(date +%s)
 WORK="" NET_MADE=0 LOCKED=0 LOCKFILE="" MUTEX="" CHILD="" TEE=""
-MODE=commit TREE_LOG="" CMD=(make test test-conformance)
+MODE=commit TREE_LOG="" TREE_COMMIT="" CMD=(make test test-conformance)
 
 say() { printf '%s\n' "verify-linux: $*" >&2; }
 die() { # die CODE MESSAGE...
@@ -80,7 +85,7 @@ for v in PG_TRIES POLL RUN_TIMEOUT; do
   case "${!v}" in '' | *[!0-9]*) die 2 "$v must be a whole number, got '${!v}'" ;; esac
 done
 case "$STOP_GRACE" in '' | *[!0-9]*) die 2 "AGENTMESH_STOP_GRACE must be a whole number of seconds, got '$STOP_GRACE'" ;; esac
-USAGE="usage: verify-linux.sh [COMMIT] | --tree [--log FILE] [-- COMMAND...]"
+USAGE="usage: verify-linux.sh [COMMIT] | --tree [--commit COMMIT] [--log FILE] [-- COMMAND...]"
 case "${1:-}" in
   --tree)
     MODE=tree
@@ -90,6 +95,12 @@ case "${1:-}" in
         --log)
           [ $# -ge 2 ] && [ -n "$2" ] || die 2 "--log needs a file; $USAGE"
           TREE_LOG=$2
+          shift 2
+          ;;
+        --commit)
+          [ $# -ge 2 ] && [ -n "$2" ] || die 2 "--commit needs a commit; $USAGE"
+          [ -z "$TREE_COMMIT" ] || die 2 "--commit given twice; $USAGE"
+          TREE_COMMIT=$2
           shift 2
           ;;
         --)
@@ -185,6 +196,10 @@ if [ "$MODE" = commit ]; then
   git -C "$ROOT" archive --format=tar "$SHA" | tar -x -C "$WORK/src" || die 2 "git archive of $SHA failed"
 else
   git -C "$ROOT" rev-parse --git-dir >/dev/null 2>&1 || die 2 "$ROOT is not a git repository"
+  if [ -n "$TREE_COMMIT" ]; then
+    case "$TREE_COMMIT" in -*) die 2 "COMMIT must not start with '-': '$TREE_COMMIT'" ;; esac
+    SHA=$(git -C "$ROOT" rev-parse --verify --quiet "$TREE_COMMIT^{commit}") || die 2 "'$TREE_COMMIT' is not a commit of $ROOT"
+  fi
   if [ -n "$TREE_LOG" ]; then
     LOG=$TREE_LOG
     mkdir -p "$(dirname "$LOG")" || die 2 "cannot create the directory of $LOG"
@@ -195,13 +210,17 @@ else
   : >"$LOG" || die 2 "cannot write $LOG"
   WORK=$(mktemp -d "${TMPDIR:-/tmp}/verify-linux.XXXXXX")
   mkdir "$WORK/src"
-  # The working tree as it is: tracked and untracked files that exist, ignored files out.
-  : >"$WORK/files"
-  while IFS= read -r -d '' f; do
-    if [ -e "$ROOT/$f" ] || [ -L "$ROOT/$f" ]; then printf '%s\0' "$f" >>"$WORK/files"; fi
-  done < <(git -C "$ROOT" ls-files -co --exclude-standard -z)
-  [ -s "$WORK/files" ] || die 2 "the working tree of $ROOT has no files"
-  tar -C "$ROOT" -c --null -T "$WORK/files" | tar -x -C "$WORK/src" || die 2 "the snapshot of the working tree failed"
+  if [ -n "$TREE_COMMIT" ]; then
+    git -C "$ROOT" archive --format=tar "$SHA" | tar -x -C "$WORK/src" || die 2 "git archive of $SHA failed"
+  else
+    # The working tree as it is: tracked and untracked files that exist, ignored files out.
+    : >"$WORK/files"
+    while IFS= read -r -d '' f; do
+      if [ -e "$ROOT/$f" ] || [ -L "$ROOT/$f" ]; then printf '%s\0' "$f" >>"$WORK/files"; fi
+    done < <(git -C "$ROOT" ls-files -co --exclude-standard -z)
+    [ -s "$WORK/files" ] || die 2 "the working tree of $ROOT has no files"
+    tar -C "$ROOT" -c --null -T "$WORK/files" | tar -x -C "$WORK/src" || die 2 "the snapshot of the working tree failed"
+  fi
 fi
 
 # Postgres: a sibling container, or (tree mode) the caller's server.

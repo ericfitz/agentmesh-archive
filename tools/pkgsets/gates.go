@@ -52,7 +52,7 @@ var gates = []gate{
 	{Name: "anchors-check", Tier: "commit", Run: "make anchors-check", Make: []string{"test"}, AnyGo: true, Paths: []string{
 		"scripts/check-gates-selftest.sh", "scripts/cats-harness.sh", "scripts/cats-precommit.sh", "scripts/check-gates-signal-selftest.sh",
 		"scripts/check-gates.sh", "scripts/ci-gate-negative.sh", "scripts/ci-sim.sh", "scripts/m10-exit-checks.sh", "scripts/m11-exit-checks.sh",
-		"scripts/m7-exit-checks.sh", "scripts/pre-push.sh", "scripts/verify-linux.sh",
+		"scripts/m7-exit-checks.sh", "scripts/pre-push.sh", "scripts/verify-linux.sh", "scripts/lib/snapshot.sh",
 		"api/arazzo.yaml", "api/oapi-codegen.yaml", "api/oapi-codegen-spec.yaml", "api/openapi.yaml", "api/vacuum-ruleset.yaml",
 		"internal/arazzotest/testdata/refuse-operation-path.arazzo.yaml", "internal/conformance/bus/testdata/core_bound_rows.txt"}},
 	{Name: "spec-lint", Tier: "commit", Run: "make spec-lint", Paths: []string{"api/openapi.yaml", "api/vacuum-ruleset.yaml"}},
@@ -73,11 +73,12 @@ var gates = []gate{
 	{Name: "vet-cross", Tier: "push", Run: "make vet-cross", AnyGo: true, Paths: []string{"scripts/vet-tags.sh"}},
 	{Name: "pre-push-selftest", Tier: "push", Run: "make pre-push-selftest", Paths: []string{
 		"scripts/pre-push.sh", "scripts/pre-push-selftest.sh", "scripts/testdata/pre-push/**", "scripts/lib/devstate.sh", ".githooks/pre-push"}},
-	// scripts/lib/snapshot.sh joins the two rows below in Task 7.1.
+	// scripts/lib/snapshot.sh is sourced by check-gates-selftest.sh, so it joins the rows of both selftests of that script
+	// (and the anchors-check row above).
 	{Name: "check-gates-signal-selftest", Tier: "push", Run: "make check-gates-signal-selftest",
-		Paths: []string{"scripts/check-gates-selftest.sh", "scripts/check-gates-signal-selftest.sh"}},
+		Paths: []string{"scripts/check-gates-selftest.sh", "scripts/check-gates-signal-selftest.sh", "scripts/lib/snapshot.sh"}},
 	{Name: "check-gates-anchors-selftest", Tier: "push", Run: "make check-gates-anchors-selftest", Paths: []string{
-		"scripts/check-gates-selftest.sh", "scripts/check-gates-anchors-selftest.sh", "internal/core/access/decide.go", "api/arazzo.yaml",
+		"scripts/check-gates-selftest.sh", "scripts/check-gates-anchors-selftest.sh", "scripts/lib/snapshot.sh", "internal/core/access/decide.go", "api/arazzo.yaml",
 		"api/openapi.yaml", "internal/arazzotest/testdata/refuse-operation-path.arazzo.yaml"}},
 	{Name: "verify-linux-selftest", Tier: "push", Run: "make verify-linux-selftest", Paths: []string{
 		"scripts/verify-linux.sh", "scripts/verify-linux-selftest.sh", "scripts/testdata/verify-linux/**", "scripts/lib/devstate.sh"}},

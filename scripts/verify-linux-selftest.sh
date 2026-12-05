@@ -6,7 +6,7 @@
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
-SCRIPT=$ROOT/scripts/verify-linux.sh
+SCRIPT=${VERIFY_LINUX_SELFTEST_SCRIPT:-$ROOT/scripts/verify-linux.sh} # the seam lets the new cases run against an older script
 FAKE=$ROOT/scripts/testdata/verify-linux/docker
 [ -f "$SCRIPT" ] || { echo "verify-linux-selftest: $SCRIPT does not exist" >&2; exit 2; }
 SHA=$(git -C "$ROOT" rev-parse HEAD)
@@ -533,7 +533,53 @@ case_tree_usage() {
   finish_case
 }
 
-for c in docker_down pg_never_ready test_fails container_cannot_run timeout live_lock stale_lock bad_lock happy second_run_reruns bad_commit reused_pid_lock other_user_lock mutex_timeout non_test_failure sigterm term_ignoring_child_is_killed invalid_stop_grace_is_refused dash_commit bad_mutex_tries zero_pid_lock tree_ok tree_snapshot tree_fail tree_infrastructure tree_command tree_log tree_default_log tree_dsn tree_dsn_localhost tree_dsn_remote tree_dsn_form tree_overlap tree_term tree_usage; do
+case_tree_commit_archives_the_commit() {
+  tree_case tree-commit-archives-the-commit
+  echo edited >"$REPO/a.txt"
+  echo new >"$REPO/untracked.txt"
+  run_tree -- --tree --commit HEAD
+  expect_rc 0
+  [ "$(cat "$CALLS.src/a.txt" 2>/dev/null)" = tracked ] || fail "the mounted snapshot holds '$(cat "$CALLS.src/a.txt" 2>/dev/null)', want the committed content"
+  grep -qxF ./sub/b.txt "$CALLS.files" || fail "a tracked file is not in the snapshot"
+  grep -qxF ./untracked.txt "$CALLS.files" && fail "the untracked file is in the snapshot"
+  grep -q '^\./\.git/' "$CALLS.files" && fail "the snapshot has a .git"
+  expect_call '^run .* -v [^ ]+:/src:ro .* make test test-conformance$'
+  expect_cleanup
+  expect_snapshot_gone
+  # a command after -- runs on that snapshot
+  run_tree -- --tree --commit HEAD -- go test ./x
+  expect_rc 0
+  expect_call 'go test \./x$'
+  finish_case
+}
+case_tree_commit_records_nothing() {
+  tree_case tree-commit-records-nothing
+  run_tree -- --tree --commit HEAD
+  expect_rc 0
+  expect_no_pass_any
+  [ -z "$(find "$STATE" -name 'verify-linux-*.lock*' 2>/dev/null)" ] || fail "a per-commit lock was taken: $(find "$STATE" -name 'verify-linux-*.lock*' | head -n 1)"
+  [ ! -e "$STATE/logs/verify-linux/$(git -C "$REPO" rev-parse HEAD)" ] || fail "the per-commit log directory was made"
+  finish_case
+}
+case_tree_commit_bad_commit() {
+  tree_case tree-commit-bad-commit
+  run_tree -- --tree --commit no-such-commit
+  expect_rc 2
+  expect_msg "not a commit"
+  run_tree -- --tree --commit
+  expect_rc 2
+  run_tree -- --tree --commit -x
+  expect_rc 2
+  run_tree -- --tree --commit HEAD --commit HEAD
+  expect_rc 2
+  run_tree -- --commit HEAD
+  expect_rc 2
+  expect_no_call '^run'
+  expect_no_call '^network create'
+  finish_case
+}
+
+for c in docker_down pg_never_ready test_fails container_cannot_run timeout live_lock stale_lock bad_lock happy second_run_reruns bad_commit reused_pid_lock other_user_lock mutex_timeout non_test_failure sigterm term_ignoring_child_is_killed invalid_stop_grace_is_refused dash_commit bad_mutex_tries zero_pid_lock tree_ok tree_snapshot tree_fail tree_infrastructure tree_command tree_log tree_default_log tree_dsn tree_dsn_localhost tree_dsn_remote tree_dsn_form tree_overlap tree_term tree_usage tree_commit_archives_the_commit tree_commit_records_nothing tree_commit_bad_commit; do
   "case_$c"
 done
 

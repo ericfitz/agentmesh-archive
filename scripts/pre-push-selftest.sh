@@ -474,7 +474,7 @@ elapsed=$((SECONDS - t0))
 expect_rc 1
 expect_out "(exit 142)"
 expect_out "gates-selftest hit its 1 s bound"
-expect_out "git worktree prune"
+expect_out "rm -rf \"\${TMPDIR:-/tmp}\"/check-gates-selftest.*"
 expect_out "docker rm -f agentmesh-ci-sim-selftest"
 expect_no_pass gates-selftest "$TIPG"
 expect_no_lock

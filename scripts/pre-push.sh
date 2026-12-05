@@ -84,8 +84,8 @@
 # the lock directory with a dead PID, which the next run clears under a second mkdir guard
 # (<lock>.clearing) that rereads the PID, so two runs that both found the dead PID cannot remove
 # each other's fresh lock; a clearer killed with SIGKILL leaves .clearing, which the message names (SIGINT and SIGTERM remove it); a
-# gates-selftest killed by its bound is stopped by its own supervisor (its worktree and container are
-# removed; only a KILL leaves what its header names, and the message names the two commands); a runner
+# gates-selftest killed by its bound is stopped by its own supervisor (its temporary directory, containers and
+# network are removed; only a KILL leaves what its header names, and the message names the commands); a runner
 # that outlives the stop grace (150 s after the TERM) is killed with SIGKILL mid-cleanup and leaves what
 # that runner's cleanup would have removed: for windows-test a running VM it started, its devstate lock
 # (the next run's stale-lock path clears it and stops the VM) and its work directory.
@@ -356,7 +356,7 @@ run_check() {
   if [ "$rc" -ne 0 ]; then
     err "FAILED: $check at $tip (exit $rc); logs: $logdir"
     if [ "$check" = gates-selftest ] && [ "$rc" -eq 142 ]; then
-      err "gates-selftest hit its $GATES_TIMEOUT s bound; a killed run leaves a worktree and maybe a container: git worktree prune; docker rm -f agentmesh-ci-sim-selftest"
+      err "gates-selftest hit its $GATES_TIMEOUT s bound; a killed run leaves a temporary directory and maybe containers and a network: rm -rf \"\${TMPDIR:-/tmp}\"/check-gates-selftest.*; docker rm -f agentmesh-ci-sim-selftest (the header of scripts/check-gates-selftest.sh lists the agentmesh-verify-linux-* ones)"
     fi
     return 1
   fi

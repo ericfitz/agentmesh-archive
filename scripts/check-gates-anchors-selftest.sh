@@ -6,6 +6,10 @@
 # starts empty). Fakes of go, make and docker come first on PATH; they log their arguments and exit 97, so
 # any command the mode runs shows as a non-empty log. Each case changes the clone (uncommitted), runs the
 # mode and restores the clone. Nothing outside the clone and one mktemp directory is touched.
+# The snapshot cases (Task 7.1 of plan 3) run the launcher in the clone with CHECK_GATES_SELFTEST_IN_PLACE=1 and a
+# fake `make` first on PATH that records what the directory of `make -C DIR` is (its repository state, its first
+# README line, the worktrees of DIR and of the clone), and, for the container path, a fake scripts/verify-linux.sh
+# that records its calls.
 # Prints `cases: N passed: N failed: N`; exit 1 on a failure.
 set -euo pipefail
 
@@ -29,8 +33,13 @@ done
 
 git clone -q "$ROOT" "$CLONE"
 cp "$SRC" "$CLONE/scripts/check-gates-selftest.sh"
+# the library the script sources (the clone is of HEAD, which may not hold it yet) and every other script it runs
+mkdir -p "$CLONE/scripts/lib"
+cp "$ROOT/scripts/lib/snapshot.sh" "$CLONE/scripts/lib/snapshot.sh"
+cp "$ROOT/scripts/verify-linux.sh" "$CLONE/scripts/verify-linux.sh"
 if [ -n "$(git -C "$CLONE" status --porcelain)" ]; then
-  git -C "$CLONE" -c user.name=selftest -c user.email=selftest@localhost -c commit.gpgsign=false commit -qam script
+  git -C "$CLONE" add -A
+  git -C "$CLONE" -c user.name=selftest -c user.email=selftest@localhost -c commit.gpgsign=false commit -qm script
 fi
 [ -z "$(git -C "$CLONE" status --porcelain)" ] || { echo "check-gates-anchors-selftest: the clone is dirty after the setup" >&2; exit 2; }
 
@@ -44,6 +53,41 @@ run_mode() {
 restore() { git -C "$CLONE" checkout -q -- . && git -C "$CLONE" clean -fdq; }
 all() { cat "$OUT" "$ERR"; }
 last() { tail -n 1 "$OUT"; }
+
+# The snapshot cases. SNAPFAKES holds a fake make for `make -C DIR TARGET`: it records the state of DIR in SNAPLOG
+# and prints what block gen-stray-file wants to see, so the block passes.
+SNAPFAKES=$TMP/bin-snap
+SNAPLOG=$TMP/snap.log
+SNAPTMP=$TMP/snaptmp
+mkdir -p "$SNAPFAKES" "$SNAPTMP"
+cat >"$SNAPFAKES/make" <<'FAKE'
+#!/bin/sh
+dir=
+[ "$1" = -C ] && dir=$2
+{
+  echo "make $*"
+  echo "repo=$(git -C "$dir" rev-parse --is-inside-work-tree 2>&1 | head -n 1)"
+  echo "hooks=$(git -C "$dir" config core.hooksPath 2>&1)"
+  echo "head=$(git -C "$dir" log --format=%s -1 2>&1)"
+  echo "worktrees=$(git -C "$dir" worktree list 2>&1 | wc -l | tr -d ' ')"
+  echo "mainworktrees=$(git -C "$CLONE" worktree list 2>&1 | wc -l | tr -d ' ')"
+  echo "readme=$(head -n 1 "$dir/README.md")"
+  echo "leak=$(env | grep -c '^CHECK_GATES_SELFTEST_')"
+} >>"$SNAP_LOG"
+echo '?? internal/gen/stray.go'
+exit 1
+FAKE
+chmod +x "$SNAPFAKES/make"
+# run_snap ARG...: the launcher in the clone, the server group in place, TMPDIR a directory of ours (so a
+# leftover temporary directory shows); sets RC.
+run_snap() {
+  RC=0
+  : >"$SNAPLOG"
+  (cd "$CLONE" && env FAKE_LOG="$FAKELOG" SNAP_LOG="$SNAPLOG" CLONE="$CLONE" TMPDIR="$SNAPTMP" CHECK_GATES_SELFTEST_IN_PLACE=1 \
+    PATH="$SNAPFAKES:$FAKES:$PATH" bash scripts/check-gates-selftest.sh "$@") >"$OUT" 2>"$ERR" || RC=$?
+}
+want_snap() { grep -qxF -- "$1" "$SNAPLOG" || problems="$problems; the fake make did not record '$1': $(tr '\n' ' ' <"$SNAPLOG" | cut -c 1-300)"; }
+no_leftovers() { [ -z "$(find "$SNAPTMP" -mindepth 1 -maxdepth 1 2>/dev/null)" ] || problems="$problems; left in TMPDIR: $(find "$SNAPTMP" -mindepth 1 -maxdepth 1 | head -n 2 | tr '\n' ' ')"; }
 
 PASSED=0 FAILED=0 NAMES=""
 problems=""
@@ -152,7 +196,8 @@ case_end only-with-anchors
 
 # only-runs-one: only the named block's label is in the log (the fakes make every command fail, so the
 # block reports its problems; the point is which blocks ran)
-run_mode --only gen-stray-file
+RC=0
+(cd "$CLONE" && env FAKE_LOG="$FAKELOG" CHECK_GATES_SELFTEST_IN_PLACE=1 PATH="$FAKES:$PATH" bash scripts/check-gates-selftest.sh --only gen-stray-file) >"$OUT" 2>"$ERR" || RC=$?
 want_text 'FAIL gen-stray-file'
 others=$(all | grep -E '^selftest: (ok|FAIL) ' | grep -vF 'gen-stray-file' || true)
 [ -z "$others" ] || problems="$problems; another block's label is in the log: $(printf '%s' "$others" | tail -n 3 | tr '\n' ' ')"
@@ -167,10 +212,153 @@ mkdir -p "$NT"
 printf '%s\n' '#!/bin/sh' 'case "$1" in test) echo "ok  	example.com/pkg	0.01s [no tests to run]"; exit 0;; *) exit 97;; esac' >"$NT/go"
 chmod +x "$NT/go"
 RC=0
-(cd "$CLONE" && env FAKE_LOG="$FAKELOG" PATH="$NT:$FAKES:$PATH" bash scripts/check-gates-selftest.sh --only acl-check-removed) >"$OUT" 2>"$ERR" || RC=$?
+(cd "$CLONE" && env FAKE_LOG="$FAKELOG" CHECK_GATES_SELFTEST_IN_PLACE=1 PATH="$NT:$FAKES:$PATH" bash scripts/check-gates-selftest.sh --only acl-check-removed) >"$OUT" 2>"$ERR" || RC=$?
 want_rc 1
 want_text 'selftest: FAIL acl-check-removed: no test ran'
 case_end no-tests-is-a-failure
+
+# snapshot-is-the-commit: the tree under test is the commit's, not the working tree's
+readme=$(head -n 1 "$CLONE/README.md")
+echo "uncommitted edit" >"$CLONE/README.md"
+run_snap --only gen-stray-file
+want_rc 0
+want_snap "readme=$readme"
+want_snap 'head=snapshot'
+want_snap 'repo=true'
+[ "$(head -n 1 "$CLONE/README.md")" = "uncommitted edit" ] || problems="$problems; the run touched the working tree"
+no_leftovers
+case_end snapshot-is-the-commit
+
+# snapshot-runs-the-commits-driver: a marker line in the working tree's copy of the script, not committed, does not
+# run (the marker sits where only the snapshot copy gets to: after the launcher has exited); once committed it does
+perl -0pi -e 's/\nran=0\n/\necho DRIVER-MARKER\nran=0\n/' "$CLONE/scripts/check-gates-selftest.sh"
+grep -qxF 'echo DRIVER-MARKER' "$CLONE/scripts/check-gates-selftest.sh" || problems="$problems; the marker was not inserted"
+run_snap --only gen-stray-file
+want_rc 0
+! grep -qF DRIVER-MARKER "$OUT" "$ERR" || problems="$problems; the working tree's uncommitted driver ran"
+git -C "$CLONE" -c user.name=selftest -c user.email=selftest@localhost -c commit.gpgsign=false commit -q --allow-empty -am marker
+run_snap --only gen-stray-file
+want_rc 0
+want_text DRIVER-MARKER
+git -C "$CLONE" reset -q --hard HEAD~1
+case_end snapshot-runs-the-commits-driver
+
+# snapshot-refuses-old-driver: a commit whose script lacks the snapshot driver is exit 2
+sed -i.bak 's/CHECK_GATES_SELFTEST_SNAPSHOT/CHECK_GATES_SELFTEST_OLD/g' "$CLONE/scripts/check-gates-selftest.sh"
+rm -f "$CLONE/scripts/check-gates-selftest.sh.bak"
+git -C "$CLONE" -c user.name=selftest -c user.email=selftest@localhost -c commit.gpgsign=false commit -q --allow-empty -am old-driver
+oldsha=$(git -C "$CLONE" rev-parse HEAD)
+cp "$SRC" "$CLONE/scripts/check-gates-selftest.sh"
+run_snap --only gen-stray-file
+want_rc 2
+grep -qF "check-gates-selftest: $oldsha predates the snapshot driver" "$ERR" || problems="$problems; standard error lacks the predates message: $(head -c 300 "$ERR")"
+[ ! -s "$SNAPLOG" ] || problems="$problems; a block ran"
+no_leftovers
+git -C "$CLONE" reset -q --hard HEAD~1
+case_end snapshot-refuses-old-driver
+
+# snapshot-anchors-sees-the-edit: the anchors mode snapshots the working tree (an uncommitted edit of a tracked
+# file is seen), writes no ref and no worktree and leaves no temporary directory
+printf '// if !p.Admin {\n' >>"$CLONE/$DECIDE"
+(cd "$CLONE" && env TMPDIR="$SNAPTMP" FAKE_LOG="$FAKELOG" PATH="$FAKES:$PATH" bash scripts/check-gates-selftest.sh --anchors-only) >"$OUT" 2>"$ERR" || RC=$?
+want_rc 1
+want_text "occurs 2 times (want 1) in $DECIDE"
+want_failed_line
+[ -z "$(git -C "$CLONE" stash list)" ] || problems="$problems; a stash was written"
+[ "$(git -C "$CLONE" worktree list | wc -l | tr -d ' ')" = 1 ] || problems="$problems; a worktree was made"
+no_leftovers
+case_end snapshot-anchors-sees-the-edit
+
+# snapshot-leaves-no-worktree: one worktree line during (the fake make asks) and after a run, the clone's
+# repository never has the snapshot as a worktree
+run_snap --only gen-stray-file
+want_rc 0
+want_snap 'worktrees=1'
+want_snap 'mainworktrees=1'
+[ "$(git -C "$CLONE" worktree list | wc -l | tr -d ' ')" = 1 ] || problems="$problems; a worktree was left behind"
+no_leftovers
+case_end snapshot-leaves-no-worktree
+
+# snapshot-refuses-thinned-archive: an export-ignore attribute makes the archive smaller than the commit's tree
+printf 'README.md export-ignore\n' >>"$CLONE/.git/info/attributes"
+run_snap --only gen-stray-file
+want_rc 2
+grep -qF 'differs from its tree' "$ERR" || problems="$problems; standard error lacks the difference message: $(head -c 300 "$ERR")"
+grep -qF 'README.md' "$ERR" || problems="$problems; standard error does not name the first difference"
+[ ! -s "$SNAPLOG" ] || problems="$problems; a block ran"
+(cd "$CLONE" && env TMPDIR="$SNAPTMP" FAKE_LOG="$FAKELOG" PATH="$FAKES:$PATH" bash scripts/check-gates-selftest.sh --anchors-only) >"$OUT" 2>"$ERR" && RC=0 || RC=$?
+want_rc 2
+no_leftovers
+rm -f "$CLONE/.git/info/attributes"
+case_end snapshot-refuses-thinned-archive
+
+# snapshot-sets-hooks-path
+run_snap --only gen-stray-file
+want_rc 0
+want_snap 'hooks=.githooks'
+case_end snapshot-sets-hooks-path
+
+# snapshot-env-does-not-leak: what the launcher sets for the snapshot copy is not in the environment of a block's
+# commands (`make verify FULL=1` runs `make anchors-check`, this script again, which would refuse it)
+run_snap --only gen-stray-file
+want_rc 0
+want_snap 'leak=0'
+case_end snapshot-env-does-not-leak
+
+# block-in-no-group: a table row with no group, or with two, is exit 2 before anything runs
+sed -i.bak 's/^\t"skip-in-wiring block_skip_in_wiring uncovered server"$/\t"skip-in-wiring block_skip_in_wiring uncovered"/' "$CLONE/scripts/check-gates-selftest.sh"
+rm -f "$CLONE/scripts/check-gates-selftest.sh.bak"
+run_snap --only gen-stray-file
+want_rc 2
+grep -qF 'check-gates-selftest: block skip-in-wiring is in no group' "$ERR" || problems="$problems; standard error lacks the no-group message: $(head -c 300 "$ERR")"
+[ ! -s "$SNAPLOG" ] || problems="$problems; a block ran"
+restore
+sed -i.bak 's/^\t"skip-in-wiring block_skip_in_wiring uncovered server"$/\t"skip-in-wiring block_skip_in_wiring uncovered server,host"/' "$CLONE/scripts/check-gates-selftest.sh"
+rm -f "$CLONE/scripts/check-gates-selftest.sh.bak"
+run_snap --only gen-stray-file
+want_rc 2
+grep -qF 'check-gates-selftest: block skip-in-wiring is in 2 groups' "$ERR" || problems="$problems; standard error lacks the 2-groups message: $(head -c 300 "$ERR")"
+restore
+sed -i.bak 's/^\t"skip-in-wiring block_skip_in_wiring uncovered server"$/\t"skip-in-wiring block_skip_in_wiring uncovered nowhere"/' "$CLONE/scripts/check-gates-selftest.sh"
+rm -f "$CLONE/scripts/check-gates-selftest.sh.bak"
+run_snap --only gen-stray-file
+want_rc 2
+grep -qF 'is in no group' "$ERR" || problems="$problems; an unknown group name was accepted"
+case_end block-in-no-group
+
+# host-only-starts-no-container: on a host that is not Linux, a run of host blocks only never calls verify-linux.sh;
+# a run with a server block calls it once, with --tree and --commit (a fake script in the working tree records it)
+VLLOG=$TMP/vl.log
+cat >"$CLONE/scripts/verify-linux.sh" <<'FAKE'
+#!/usr/bin/env bash
+echo "$*" >>"$VL_LOG"
+exit 0
+FAKE
+: >"$VLLOG"
+(cd "$CLONE" && env VL_LOG="$VLLOG" FAKE_LOG="$FAKELOG" TMPDIR="$SNAPTMP" CHECK_GATES_SELFTEST_OS=Darwin PATH="$SNAPFAKES:$FAKES:$PATH" bash scripts/check-gates-selftest.sh --only ci-gate-negative-fires) >"$OUT" 2>"$ERR" && RC=0 || RC=$?
+[ ! -s "$VLLOG" ] || problems="$problems; verify-linux.sh was called for host blocks only: $(head -n 1 "$VLLOG")"
+want_text 'ci-gate-negative-fires'
+(cd "$CLONE" && env VL_LOG="$VLLOG" FAKE_LOG="$FAKELOG" TMPDIR="$SNAPTMP" CHECK_GATES_SELFTEST_OS=Darwin PATH="$SNAPFAKES:$FAKES:$PATH" bash scripts/check-gates-selftest.sh --only gen-stray-file) >"$OUT" 2>"$ERR" && RC=0 || RC=$?
+want_rc 0
+[ "$(wc -l <"$VLLOG" | tr -d ' ')" = 1 ] || problems="$problems; verify-linux.sh was called $(wc -l <"$VLLOG" | tr -d ' ') times for one server block"
+vacuum=$(sed -n 's/^VACUUM_MIN_VERSION := //p' "$CLONE/Makefile")
+grep -q -- "^--tree --commit [0-9a-f]\{40\} --log .* -- bash -c go install \"\$0\" && exec \"\$@\" github.com/daveshanley/vacuum@v$vacuum env CHECK_GATES_SELFTEST_INNER=1 CHECK_GATES_SELFTEST_SNAPSHOT=1 CHECK_GATES_SELFTEST_WT=/tmp/selftest/wt bash scripts/check-gates-selftest.sh --server --only gen-stray-file\$" "$VLLOG" || problems="$problems; the verify-linux.sh arguments are: $(head -n 1 "$VLLOG")"
+no_leftovers
+case_end host-only-starts-no-container
+
+# only-twice: a second --only is exit 2 (the first one is not silently dropped)
+run_snap --only gen-stray-file --only gen-hand-edited
+want_rc 2
+grep -qF -- '--only given twice' "$ERR" || problems="$problems; standard error lacks the --only message"
+[ ! -s "$SNAPLOG" ] || problems="$problems; a block ran"
+case_end only-twice
+
+# snapshot-in-a-repository: the snapshot copy refuses a directory that has a .git
+RC=0
+(cd "$CLONE" && env CHECK_GATES_SELFTEST_SNAPSHOT=1 CHECK_GATES_SELFTEST_INNER=1 PATH="$FAKES:$PATH" bash scripts/check-gates-selftest.sh --server) >"$OUT" 2>"$ERR" || RC=$?
+want_rc 2
+grep -qF 'has a .git' "$ERR" || problems="$problems; standard error lacks the .git message: $(head -c 300 "$ERR")"
+case_end snapshot-in-a-repository
 
 echo "cases: $((PASSED + FAILED)) passed: $PASSED failed: $FAILED"
 if [ "$FAILED" -ne 0 ]; then

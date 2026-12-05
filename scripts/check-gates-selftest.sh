@@ -1,27 +1,59 @@
 #!/usr/bin/env bash
-# check-gates-selftest.sh [COMMIT] [--only LABEL[,LABEL...]] | --anchors-only: self-test of the gate harness (Definition of Done C): one
-# real mutation per check, applied in a throwaway worktree of COMMIT (default HEAD), with the exact expected
-# FAIL/ok vector asserted for scripts/check-gates.sh, plus proofs that
-# scripts/ci-gate-negative.sh and scripts/ci-sim.sh fire.
+# check-gates-selftest.sh [COMMIT] [--server | --host] [--only LABEL[,LABEL...]] | --anchors-only: self-test of the
+# gate harness (Definition of Done C): one real mutation per check, applied to a throwaway repository made from
+# the archive of COMMIT (default HEAD), with the exact expected FAIL/ok vector asserted for scripts/check-gates.sh,
+# plus proofs that scripts/ci-gate-negative.sh and scripts/ci-sim.sh fire.
 #
-# It tests COMMIT, not the working tree: commit changes to scripts/, the Makefile
-# or internal/dbtest before running it. The main tree is never written. Every
-# block runs even after a failure so one run reports every broken check.
-# Overlapping runs are unsupported (fixed container name and port in block 6);
-# a killed run leaves a worktree under $TMPDIR and maybe one container:
-# `git worktree prune` and `docker rm -f agentmesh-ci-sim-selftest` clear them.
+# It tests COMMIT, not the working tree: commit changes to scripts/, the Makefile or internal/dbtest before
+# running it. The content under test is `git archive COMMIT` (the tracked files), and so is the driver: this
+# script, run from the working tree, is only a launcher. It archives COMMIT once (snapshot_tree, in
+# scripts/lib/snapshot.sh, which fails when the archive differs from the commit's tree) and runs the archive's own
+# copy of this script and of every script it calls, with CHECK_GATES_SELFTEST_SNAPSHOT=1. That copy makes a
+# throwaway repository of its own tree (snapshot_repo: one commit by `selftest`, core.hooksPath .githooks), so
+# `HEAD` there is a synthetic commit with COMMIT's content, not COMMIT's sha, and the main tree and its .git are
+# never written (no worktree is made). A COMMIT whose copy of this script predates the snapshot driver is exit 2:
+# `check-gates-selftest: <sha> predates the snapshot driver`. A snapshot copy that finds a .git beside it is exit 2.
+# Every block runs even after a failure, so one run reports every broken check.
+#
+# Two groups (a column of BLOCKS; a block in none or in both is exit 2 before anything runs):
+#   --server  every block but three. On Linux it runs in place; on any other host the launcher runs the snapshot
+#             copy once in a linux/arm64 container, `scripts/verify-linux.sh --tree --commit SHA -- ...`
+#             (AGENTMESH_VERIFY_LINUX_RUN_TIMEOUT 5400 s unless set, AGENTMESH_STOP_GRACE 10), whose `selftest:`
+#             lines stream to the caller. The image is golang:1.27.3-bookworm; the one tool it lacks, vacuum (for
+#             the `make spec-lint` blocks), is installed first with `go install` at the Makefile's
+#             VACUUM_MIN_VERSION (the Go module and build caches are named volumes).
+#   --host    the three blocks that need the host's Docker or lint tools: ci-gate-negative-fires, ci-sim-fails-and-
+#             cleans-up (both run `make verify FULL=1`) and cats-gates-fire (the CATS harness). They run on the host,
+#             in the throwaway repository of the host snapshot (which has no origin/main: hence FULL=1).
+#   neither   --server, then --host; the last line is `check-gates-selftest: OK` only when both passed.
+# A group none of whose blocks is selected by --only is not started (no container for a run of host blocks only).
+# Seams (the signal selftest and the anchors selftest use them; a developer does not):
+#   CHECK_GATES_SELFTEST_IN_PLACE=1  runs the server group on the host, through the same snapshot path, on any host;
+#   CHECK_GATES_SELFTEST_OS          the host's `uname -s` (a test sets Darwin to take the container path);
+#   CHECK_GATES_SELFTEST_INNER, CHECK_GATES_SELFTEST_SNAPSHOT and CHECK_GATES_SELFTEST_WT (the snapshot copy's
+#   directory: /tmp/selftest/wt in the container, <temp dir>/wt otherwise) are internal.
+#
+# State (Definition of Done D): a second run starts from a new temporary directory. Overlapping full runs are
+# refused by the pre-push lock (block 6's container name and port). A signal (TERM, INT, HUP, ALRM) stops the
+# snapshot copy or verify-linux.sh, whose cleanup stops its client within the 10 s grace and removes both
+# containers and the network, and the temporary directory is removed. A SIGKILL leaves the directory
+# `check-gates-selftest.*` under $TMPDIR, the containers and network `agentmesh-verify-linux-*-<pid>` (and
+# `verify-linux.*` directories) and maybe the container `agentmesh-ci-sim-selftest`; remove them with
+# `rm -rf "${TMPDIR:-/tmp}"/check-gates-selftest.* "${TMPDIR:-/tmp}"/verify-linux.*`,
+# `docker ps -aq --filter name=agentmesh-verify-linux --filter name=agentmesh-ci-sim-selftest | xargs docker rm -f` and
+# `docker network ls -q --filter name=agentmesh-verify-linux | xargs docker network rm`.
 #
 # --only LABEL[,LABEL...] (hand tool, Task 3 of plan 3): runs only the named blocks, in table order; an unknown
-# label is exit 2 and lists the labels; with --anchors-only it is exit 2. The last line is
-# `check-gates-selftest: OK (<n> of <total> blocks)`. The pre-push runner never passes it.
+# label is exit 2 and lists the labels; with --anchors-only it is exit 2, and a second --only is exit 2. The last
+# line is `check-gates-selftest: OK (<n> of <total> blocks)`. The pre-push runner never passes it.
 # A block whose `go test` ran nothing (`no tests to run` or `[no test files]`) fails: `selftest: FAIL <label>: no test ran`.
 #
-# --anchors-only (issue #87; part of make verify as anchors-check, seconds): checks the working tree
-# instead of a commit and runs nothing. The worktree is a snapshot of the working tree's tracked
-# content (git stash create), and only the blocks that call a covered helper run. Each covered helper
-# (anchor_once) counts the whole-string occurrences of its anchor text in the snapshot and records a
-# problem when the count is not 1, then returns before it writes or tests anything; the probe helpers
-# (deps_probe, m7_probe, m7_probe_rules, m7_stub_pkg) return at once, and every other command of those
+# --anchors-only (issue #87; part of make verify as anchors-check, seconds): checks the working tree instead of a
+# commit and runs nothing. The snapshot is the working tree's tracked content (snapshot_tree of `git stash create`,
+# else HEAD; no repository is made, and the launcher split does not apply), and only the blocks that call a covered
+# helper run. Each covered helper (anchor_once) counts the whole-string occurrences of its anchor text in the
+# snapshot and records a problem when the count is not 1, then returns before it writes or tests anything; the
+# probe helpers (deps_probe, m7_probe, m7_probe_rules, m7_stub_pkg) return at once, and every other command of those
 # blocks sits behind `if ! anchors_only`. Covered: mutate_block (so inproc_mutation_block),
 # mutate_auth_block, mutate_replicas_block, mutate_file (so mutate_lint_block), mutate_unit_block,
 # mutate_lint_multi, mutate_pen, sites_probe, mutate_rm_block (the anchor is the file) and
@@ -35,21 +67,26 @@
 # block_m8_exit_script_fires, block_tui_hint_mutation, block_slackbridge_catchup_before_drain,
 # block_m10_deps_rule_fires and block_m11_deps_rule_fires. The output ends with `check-gates-selftest: anchors OK (N checked)` (exit 0) or
 # `check-gates-selftest: anchors FAILED (N checked)` (exit 1, one `selftest: FAIL` line per bad anchor).
-# Two runs at once use two temporary directories; a killed run leaves a worktree that
-# `git worktree prune` clears.
+# Two runs at once use two temporary directories (a killed run leaves one: see State).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ARGS=("$@")
-usage="usage: check-gates-selftest.sh [COMMIT] [--only LABEL[,LABEL...]] | --anchors-only"
+usage="usage: check-gates-selftest.sh [COMMIT] [--server | --host] [--only LABEL[,LABEL...]] | --anchors-only"
 ANCHORS_ONLY=0
 ONLY=
 COMMIT=
+GROUP=
 while [ $# -gt 0 ]; do
 	case "$1" in
 	--anchors-only) ANCHORS_ONLY=1 ;;
+	--server | --host)
+		[ -z "$GROUP" ] || { echo "$usage" >&2; exit 2; }
+		GROUP=${1#--}
+		;;
 	--only)
 		[ $# -ge 2 ] && [ -n "$2" ] || { echo "$usage" >&2; exit 2; }
+		[ -z "$ONLY" ] || { echo "check-gates-selftest: --only given twice; use one comma-separated list" >&2; echo "$usage" >&2; exit 2; }
 		ONLY=$2
 		shift
 		;;
@@ -61,57 +98,67 @@ while [ $# -gt 0 ]; do
 	esac
 	shift
 done
-if [ "$ANCHORS_ONLY" -eq 1 ] && { [ -n "$ONLY" ] || [ -n "$COMMIT" ]; }; then echo "$usage" >&2; exit 2; fi
+if [ "$ANCHORS_ONLY" -eq 1 ] && { [ -n "$ONLY" ] || [ -n "$COMMIT" ] || [ -n "$GROUP" ]; }; then echo "$usage" >&2; exit 2; fi
 COMMIT=${COMMIT:-HEAD}
+SNAPSHOT=${CHECK_GATES_SELFTEST_SNAPSHOT:-}
+if [ -n "$SNAPSHOT" ]; then
+	# the snapshot copy: it tests its own tree, so it takes no COMMIT, it never runs the anchors mode and the
+	# launcher always names its group
+	if [ -e "$ROOT/.git" ]; then echo "check-gates-selftest: CHECK_GATES_SELFTEST_SNAPSHOT is set in a repository ($ROOT has a .git)" >&2; exit 2; fi
+	if [ "$ANCHORS_ONLY" -eq 1 ] || [ "$COMMIT" != HEAD ] || [ -z "$GROUP" ]; then echo "$usage" >&2; exit 2; fi
+fi
+# shellcheck source=scripts/lib/snapshot.sh
+. "$ROOT/scripts/lib/snapshot.sh"
 
-# One entry per block: LABEL FUNCTION covered|uncovered, in the order the blocks run. The label is the block's
-# own label (the first one, for a block that checks several); `uncovered` blocks are skipped by --anchors-only
-# (see the header). --only takes labels from here.
+# One entry per block: LABEL FUNCTION covered|uncovered server|host, in the order the blocks run. The label is the
+# block's own label (the first one, for a block that checks several); `uncovered` blocks are skipped by
+# --anchors-only (see the header); the last column is the block's one group (see the header). --only takes labels
+# from here.
 BLOCKS=(
-	"skip-in-wiring block_skip_in_wiring uncovered"
-	"unit-set-leaks-conformance block_unit_leak covered"
-	"gen-hand-edited block_gen_edited uncovered"
-	"gen-stray-file block_gen_stray uncovered"
-	"gen-spec-hand-edited block_gen_spec_edited uncovered"
-	"ci-gate-negative-fires block_ci_gate_negative uncovered"
-	"ci-sim-fails-and-cleans-up block_ci_sim uncovered"
-	"search-postgres-phrase block_search_postgres_phrase uncovered"
-	"search-sqlite-prefix block_search_sqlite_prefix uncovered"
-	"acl-check-removed block_acl_check_removed covered"
-	"pending-batch-wakes block_pending_batch_wakes covered"
-	"inproc-crosses-the-wire block_inproc_crosses_the_wire uncovered"
-	"deps-rule-fires block_deps_rule_fires uncovered"
-	"transport-check-fires block_transport_check_fires uncovered"
-	"bearer-signature-ignored block_bearer_signature_ignored covered"
-	"admin-flag-ignored block_admin_flag_ignored covered"
-	"m5-deps-rule-fires block_m5_deps_rule_fires uncovered"
-	"m7-deps-rule-fires block_m7_deps_rule_fires covered"
-	"notify-append-removed block_notify_append_removed covered"
-	"advisory-lock-ignored block_advisory_lock_ignored covered"
-	"sqlite-lease-ignored block_sqlite_lease_ignored covered"
-	"assertion-replay-ignored block_assertion_replay_ignored covered"
-	"m6-exit-script-fires block_m6_exit_script_fires uncovered"
-	"replaced-exit-code-ignored block_replaced_exit_ignored covered"
-	"m8-exit-script-fires block_m8_exit_script_fires uncovered"
-	"tui-hint-mutation block_tui_hint_mutation uncovered"
-	"slackbridge-overlap-row block_slackbridge_overlap_row covered"
-	"slackbridge-catchup-before-drain block_slackbridge_catchup_before_drain uncovered"
-	"access-rule-sites-fires block_access_rule_sites_fires covered"
-	"postgres-budget-physical-measure block_postgres_budget_physical_measure covered"
-	"eviction-message-floor-removed block_eviction_message_floor_removed covered"
-	"agent-status-rules-fire block_agent_status_rules_fire covered"
-	"m10-deps-rule-fires block_m10_deps_rule_fires uncovered"
-	"wire-roundtrip-fires block_wire_roundtrip_fires covered"
-	"tool-coverage-fires block_tool_coverage_fires covered"
-	"error-responses-fire block_error_responses_fire covered"
-	"spec-bounds-fire block_spec_bounds_fire covered"
-	"spec-validation-fires block_spec_validation_fires covered"
-	"spec-examples-fire block_spec_examples_fire covered"
-	"cats-gates-fire block_cats_gates_fire covered"
-	"trust-gates-fire block_trust_gates_fire covered"
-	"provenance-gates-fire block_provenance_gates_fire covered"
-	"m11-deps-rule-fires block_m11_deps_rule_fires uncovered"
-	"platform-selection-fires block_platform_selection_fires covered"
+	"skip-in-wiring block_skip_in_wiring uncovered server"
+	"unit-set-leaks-conformance block_unit_leak covered server"
+	"gen-hand-edited block_gen_edited uncovered server"
+	"gen-stray-file block_gen_stray uncovered server"
+	"gen-spec-hand-edited block_gen_spec_edited uncovered server"
+	"ci-gate-negative-fires block_ci_gate_negative uncovered host"
+	"ci-sim-fails-and-cleans-up block_ci_sim uncovered host"
+	"search-postgres-phrase block_search_postgres_phrase uncovered server"
+	"search-sqlite-prefix block_search_sqlite_prefix uncovered server"
+	"acl-check-removed block_acl_check_removed covered server"
+	"pending-batch-wakes block_pending_batch_wakes covered server"
+	"inproc-crosses-the-wire block_inproc_crosses_the_wire uncovered server"
+	"deps-rule-fires block_deps_rule_fires uncovered server"
+	"transport-check-fires block_transport_check_fires uncovered server"
+	"bearer-signature-ignored block_bearer_signature_ignored covered server"
+	"admin-flag-ignored block_admin_flag_ignored covered server"
+	"m5-deps-rule-fires block_m5_deps_rule_fires uncovered server"
+	"m7-deps-rule-fires block_m7_deps_rule_fires covered server"
+	"notify-append-removed block_notify_append_removed covered server"
+	"advisory-lock-ignored block_advisory_lock_ignored covered server"
+	"sqlite-lease-ignored block_sqlite_lease_ignored covered server"
+	"assertion-replay-ignored block_assertion_replay_ignored covered server"
+	"m6-exit-script-fires block_m6_exit_script_fires uncovered server"
+	"replaced-exit-code-ignored block_replaced_exit_ignored covered server"
+	"m8-exit-script-fires block_m8_exit_script_fires uncovered server"
+	"tui-hint-mutation block_tui_hint_mutation uncovered server"
+	"slackbridge-overlap-row block_slackbridge_overlap_row covered server"
+	"slackbridge-catchup-before-drain block_slackbridge_catchup_before_drain uncovered server"
+	"access-rule-sites-fires block_access_rule_sites_fires covered server"
+	"postgres-budget-physical-measure block_postgres_budget_physical_measure covered server"
+	"eviction-message-floor-removed block_eviction_message_floor_removed covered server"
+	"agent-status-rules-fire block_agent_status_rules_fire covered server"
+	"m10-deps-rule-fires block_m10_deps_rule_fires uncovered server"
+	"wire-roundtrip-fires block_wire_roundtrip_fires covered server"
+	"tool-coverage-fires block_tool_coverage_fires covered server"
+	"error-responses-fire block_error_responses_fire covered server"
+	"spec-bounds-fire block_spec_bounds_fire covered server"
+	"spec-validation-fires block_spec_validation_fires covered server"
+	"spec-examples-fire block_spec_examples_fire covered server"
+	"cats-gates-fire block_cats_gates_fire covered host"
+	"trust-gates-fire block_trust_gates_fire covered server"
+	"provenance-gates-fire block_provenance_gates_fire covered server"
+	"m11-deps-rule-fires block_m11_deps_rule_fires uncovered server"
+	"platform-selection-fires block_platform_selection_fires covered server"
 )
 
 # in_list ITEM LIST...: ITEM is one of LIST.
@@ -133,7 +180,18 @@ if [ -n "$ONLY" ]; then
 		}
 	done
 fi
-git -C "$ROOT" rev-parse --verify "$COMMIT^{commit}" >/dev/null 2>&1 || { echo "check-gates-selftest: '$COMMIT' is not a commit" >&2; exit 2; }
+# Every block is in exactly one group.
+for e in "${BLOCKS[@]}"; do
+	read -r glabel _ _ ggroup <<<"$e"
+	case "$ggroup" in
+	server | host) ;;
+	*,*) echo "check-gates-selftest: block $glabel is in 2 groups ($ggroup)" >&2; exit 2 ;;
+	*) echo "check-gates-selftest: block $glabel is in no group (got '$ggroup')" >&2; exit 2 ;;
+	esac
+done
+if [ -z "$SNAPSHOT" ]; then
+	git -C "$ROOT" rev-parse --verify "$COMMIT^{commit}" >/dev/null 2>&1 || { echo "check-gates-selftest: '$COMMIT' is not a commit" >&2; exit 2; }
+fi
 # A SIGTERM, SIGINT, SIGHUP or SIGALRM must reach the foreground children too (issue #72): bash defers a
 # trap while a foreground command runs, so a signalled run would otherwise orphan a go test child and exit
 # only after it. SIGALRM is the 5400 s bound of scripts/pre-push.sh (perl alarm), which signals this outer
@@ -178,19 +236,33 @@ if [ -z "${CHECK_GATES_SELFTEST_INNER:-}" ]; then
 	wait "$inner" || rc=$?
 	exit "$rc"
 fi
+# What the launcher set for the snapshot copy must not reach the commands a block runs: `make verify FULL=1` of
+# blocks 5 and 6 runs `make anchors-check`, which is this script again, and would find the variable (exit 2).
+# SNAPSHOT keeps the value.
+SNAPSHOT_WT=${CHECK_GATES_SELFTEST_WT:-}
+IN_PLACE=${CHECK_GATES_SELFTEST_IN_PLACE:-}
+HOST_OS=${CHECK_GATES_SELFTEST_OS:-$(uname -s)}
+unset CHECK_GATES_SELFTEST_SNAPSHOT CHECK_GATES_SELFTEST_INNER CHECK_GATES_SELFTEST_WT CHECK_GATES_SELFTEST_IN_PLACE CHECK_GATES_SELFTEST_OS
 SIM_NAME=agentmesh-ci-sim-selftest
 SIM_PORT=5434
 BAD_DSN='postgres://agentmesh:agentmesh@127.0.0.1:1/agentmesh?sslmode=disable&connect_timeout=2'
 CHECKS=(postgres-unreachable-fails unit-tests-exclude-conformance no-skip-in-test-wiring generator-reacts-to-schema transport-env-rejects-unknown)
+SERVER_WT=/tmp/selftest/wt # the snapshot copy's directory in the container: fixed, so the build cache volume has its best chance of hitting
 
-tmp="$(mktemp -d)"
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/check-gates-selftest.XXXXXX")"
 wt="$tmp/wt"
+CHILD=""
 anchors_only() { [ "$ANCHORS_ONLY" -eq 1 ]; }
+# shellcheck disable=SC2329 # runs from the EXIT trap
 cleanup() {
-	git -C "$ROOT" worktree remove --force "$wt" >/dev/null 2>&1 || true
-	git -C "$ROOT" worktree prune
-	# a full run may own the container: the anchor-only mode never calls docker
-	if ! anchors_only; then docker rm -f "$SIM_NAME" >/dev/null 2>&1 || true; fi
+	# a launcher's child (the snapshot copy or verify-linux.sh) stops first: its own cleanup removes its
+	# containers and directories
+	if [ -n "$CHILD" ]; then
+		kill -TERM "$CHILD" 2>/dev/null || true
+		wait "$CHILD" 2>/dev/null || true
+	fi
+	# the host group's block 6 may own the container; the other groups and the anchor-only mode never call docker
+	if [ "$GROUP" = host ] && [ -n "$SNAPSHOT" ]; then docker rm -f "$SIM_NAME" >/dev/null 2>&1 || true; fi
 	rm -rf "$tmp"
 }
 trap cleanup EXIT
@@ -199,11 +271,84 @@ trap 'exit 130' INT # never fires in the background inner run (SIGINT is ignored
 trap 'exit 129' HUP
 trap 'exit 142' ALRM
 
+# The launcher (this script from the working tree): archive COMMIT once, run the snapshot copy of this script per
+# group, report. The anchors mode and the snapshot copy skip it.
+if [ -z "$SNAPSHOT" ] && ! anchors_only; then
+	sha=$(git -C "$ROOT" rev-parse --verify "$COMMIT^{commit}")
+	git -C "$ROOT" show "$sha:scripts/check-gates-selftest.sh" >"$tmp/driver.sh" 2>/dev/null || { echo "check-gates-selftest: $sha has no scripts/check-gates-selftest.sh" >&2; exit 2; }
+	grep -q CHECK_GATES_SELFTEST_SNAPSHOT "$tmp/driver.sh" || { echo "check-gates-selftest: $sha predates the snapshot driver" >&2; exit 2; }
+	rm -f "$tmp/driver.sh"
+	mkdir "$tmp/src"
+	(cd "$ROOT" && snapshot_tree "$sha" "$tmp/src") || exit 2
+	n_server=0 n_host=0
+	for e in "${BLOCKS[@]}"; do
+		read -r blabel _ _ bgroup <<<"$e"
+		if [ -n "$ONLY" ] && ! in_list "$blabel" "${ONLY_LABELS[@]}"; then continue; fi
+		if [ "$bgroup" = server ]; then n_server=$((n_server + 1)); else n_host=$((n_host + 1)); fi
+	done
+	only_args=()
+	if [ -n "$ONLY" ]; then only_args=(--only "$ONLY"); fi
+	inner_env=(env CHECK_GATES_SELFTEST_INNER=1 CHECK_GATES_SELFTEST_SNAPSHOT=1)
+	snap_script="$tmp/src/scripts/check-gates-selftest.sh"
+	bad_group=0
+	# run_group NAME COMMAND...: the command in the background (so a signal reaches the trap at once), waited for
+	run_group() {
+		local name=$1 rc=0
+		shift
+		"$@" &
+		CHILD=$!
+		wait "$CHILD" || rc=$?
+		CHILD=""
+		if [ "$rc" -ne 0 ]; then
+			echo "check-gates-selftest: the $name group exited $rc"
+			bad_group=1
+		fi
+	}
+		if { [ -z "$GROUP" ] || [ "$GROUP" = server ]; } && [ "$n_server" -gt 0 ]; then
+		if [ "$HOST_OS" = Linux ] || [ -n "$IN_PLACE" ]; then
+			run_group server "${inner_env[@]}" bash "$snap_script" --server ${only_args[@]+"${only_args[@]}"}
+		else
+			# The one Go tool the image lacks is installed first, at the version the Makefile pins (the module and
+			# build caches are named volumes): vacuum, for the blocks that run `make spec-lint`.
+			install_cmd=()
+			vacuum=$(sed -n 's/^VACUUM_MIN_VERSION := //p' "$tmp/src/Makefile" 2>/dev/null | head -n 1)
+			# shellcheck disable=SC2016 # the dollars are for the inner bash
+			if [ -n "$vacuum" ]; then install_cmd=(bash -c 'go install "$0" && exec "$@"' "github.com/daveshanley/vacuum@v$vacuum"); fi
+			run_group server env AGENTMESH_VERIFY_LINUX_RUN_TIMEOUT="${AGENTMESH_VERIFY_LINUX_RUN_TIMEOUT:-5400}" AGENTMESH_STOP_GRACE=10 \
+				bash "$ROOT/scripts/verify-linux.sh" --tree --commit "$sha" --log "$tmp/server.log" -- \
+				${install_cmd[@]+"${install_cmd[@]}"} "${inner_env[@]}" CHECK_GATES_SELFTEST_WT="$SERVER_WT" bash scripts/check-gates-selftest.sh --server ${only_args[@]+"${only_args[@]}"}
+		fi
+	fi
+	if { [ -z "$GROUP" ] || [ "$GROUP" = host ]; } && [ "$n_host" -gt 0 ]; then
+		run_group host "${inner_env[@]}" bash "$snap_script" --host ${only_args[@]+"${only_args[@]}"}
+	fi
+	if [ -n "$ONLY" ]; then
+		ran=0
+		if [ -z "$GROUP" ] || [ "$GROUP" = server ]; then ran=$((ran + n_server)); fi
+		if [ -z "$GROUP" ] || [ "$GROUP" = host ]; then ran=$((ran + n_host)); fi
+		suffix=" ($ran of ${#BLOCKS[@]} blocks)"
+	else
+		suffix=""
+	fi
+	if [ "$bad_group" -ne 0 ]; then
+		echo "check-gates-selftest: FAILED$suffix"
+		exit 1
+	fi
+	echo "check-gates-selftest: OK$suffix"
+	exit 0
+fi
+
 if anchors_only; then
 	snap=$(git -C "$ROOT" -c user.name=selftest -c user.email=selftest@localhost stash create)
-	git -C "$ROOT" worktree add -q --detach "$wt" "${snap:-HEAD}" >/dev/null
+	mkdir "$wt"
+	(cd "$ROOT" && snapshot_tree "${snap:-HEAD}" "$wt") || exit 2
 else
-	git -C "$ROOT" worktree add --detach "$wt" "$COMMIT" >/dev/null
+	# the snapshot copy: a writable copy of its own tree, made a throwaway repository
+	wt=${SNAPSHOT_WT:-$wt}
+	rm -rf "$wt"
+	mkdir -p "$wt"
+	cp -a "$ROOT/." "$wt/"
+	snapshot_repo "$wt" || exit 2
 fi
 
 bad=0
@@ -231,7 +376,7 @@ go() {
 	rm -f "$out"
 	return "$rc"
 }
-# note_no_test LOG: record a run in LOG (a container run) that tested nothing.
+# note_no_test LOG: record a run in LOG that tested nothing (a go test that did not go through the go function above).
 note_no_test() {
 	if grep -qE 'no tests to run|\[no test files\]' "$1"; then echo "go test (see $1)" >>"$notest"; fi
 }
@@ -286,20 +431,6 @@ anchor_once() {
 	fi
 }
 
-# go_test_linux LOG ARGS...: `go test ARGS` in the worktree with the output in LOG; on a host that is not
-# Linux it runs in the Linux container (scripts/verify-linux.sh --tree), for tests in *_linux_test.go files.
-go_test_linux() {
-	local out=$1
-	shift
-	if [ "$(uname -s)" = Linux ]; then
-		(cd "$wt" && go test "$@" >"$out" 2>&1)
-	else
-		local rc=0
-		(cd "$wt" && bash scripts/verify-linux.sh --tree --log "$out" -- go test "$@" >/dev/null 2>&1) || rc=$?
-		note_no_test "$out"
-		return "$rc"
-	fi
-}
 # revert: undo every mutation in the throwaway worktree.
 revert() {
 	if anchors_only; then return 0; fi
@@ -435,6 +566,9 @@ block_ci_sim() {
 	if CI_SIM_NAME="$SIM_NAME" CI_SIM_PORT="$SIM_PORT" bash "$wt/scripts/ci-sim.sh" >"$log" 2>&1; then
 		problem "$label" "ci-sim.sh exited 0 on a tree that cannot build"
 	fi
+	# the failure is the build error of the stray file: without core.hooksPath in the throwaway repository
+	# `make verify FULL=1` stops at hooks-check, and the block would pass for the wrong reason
+	grep -qF 'stray.go' "$log" || problem "$label" "the ci-sim log does not name stray.go (the build error): $(tail -n 3 "$log" | tr '\n' ' ')"
 	left="$(docker ps -a --filter "name=$SIM_NAME" --format '{{.Names}}')"
 	[ -z "$left" ] || problem "$label" "container left behind: $left"
 	finish "$label"
@@ -1157,8 +1291,8 @@ block_m8_exit_script_fires() {
 	m8_expect "$label" 2 "$tmp/empty.log"
 	bash "$wt/scripts/m8-exit-checks.sh" >"$log" 2>&1 || rc=$?
 	[ "$rc" -eq 2 ] || problem "$label" "no argument: exit $rc, expected 2"
-	# TestRunTUIServerProfile is Linux-only, so a host that is not Linux takes the log from the container.
-	go_test_linux "$real" -count=1 -v -run '^(TestBothModes|TestNoInboxView|TestRunTUI.*)$' ./internal/tui/ ./internal/cli/ || true
+	# TestRunTUIServerProfile is Linux-only: the server group runs on Linux, in the container or in place.
+	(cd "$wt" && go test -count=1 -v -run '^(TestBothModes|TestNoInboxView|TestRunTUI.*)$' ./internal/tui/ ./internal/cli/) >"$real" 2>&1 || true
 	m8_expect "$label" 0 "$real" modes=2 noinbox=1 cli=2 fail=0 words_ok=1 deps_ok=1
 	sed '/TestRunTUIServerProfile/d' "$real" >"$tmp/b25-m8-cli.log"
 	m8_expect "$label" 1 "$tmp/b25-m8-cli.log" cli=1
@@ -1217,6 +1351,7 @@ block_tui_hint_mutation() {
 		problem "$label" "mutation 1 changed nothing"
 	else
 		(cd "$wt" && perl -e 'alarm 300; exec @ARGV' go test -count=1 -v -run '^TestBothModes$' ./internal/tui/ >"$log" 2>&1) && rc=0 || rc=$?
+		note_no_test "$log"
 		if [ "$rc" -eq 142 ] || [ "$rc" -eq 124 ]; then problem "$label" "mutation 1: test timed out"; fi
 		grep -qF -- '--- FAIL: TestBothModes/local' "$log" || problem "$label" "mutation 1: lacks FAIL local: $(tail -n 3 "$log" | tr '\n' ' ')"
 		grep -qF -- '--- FAIL: TestBothModes/server' "$log" || problem "$label" "mutation 1: lacks FAIL server: $(tail -n 3 "$log" | tr '\n' ' ')"
@@ -1229,6 +1364,7 @@ block_tui_hint_mutation() {
 		problem "$label" "mutation 2 changed nothing"
 	else
 		(cd "$wt" && perl -e 'alarm 300; exec @ARGV' go test -count=1 -v -run '^TestBothModes$' ./internal/tui/ >"$log" 2>&1) && rc=0 || rc=$?
+		note_no_test "$log"
 		if [ "$rc" -eq 142 ] || [ "$rc" -eq 124 ]; then problem "$label" "mutation 2: test timed out"; fi
 		grep -qF -- '--- FAIL: TestBothModes/local' "$log" || problem "$label" "mutation 2: lacks FAIL local: $(tail -n 3 "$log" | tr '\n' ' ')"
 		grep -qF -- '--- FAIL: TestBothModes/server' "$log" || problem "$label" "mutation 2: lacks FAIL server: $(tail -n 3 "$log" | tr '\n' ' ')"
@@ -1242,6 +1378,7 @@ block_tui_hint_mutation() {
 		problem "$label" "mutation 3 changed nothing"
 	else
 		(cd "$wt" && perl -e 'alarm 300; exec @ARGV' go test -count=1 -run '^TestReceiveLoopIncludesOwnSends$' ./internal/tui/ >"$log" 2>&1) && rc=0 || rc=$?
+		note_no_test "$log"
 		grep -qF -- '--- FAIL' "$log" || problem "$label" "mutation 3: lacks '--- FAIL': $(tail -n 3 "$log" | tr '\n' ' ')"
 	fi
 	finish "$label"
@@ -2325,9 +2462,10 @@ for fn in "${tabled[@]}"; do
 done
 ran=0
 for e in "${BLOCKS[@]}"; do
-	read -r blabel fn cover <<<"$e"
+	read -r blabel fn cover bgroup <<<"$e"
 	if [ -n "$ONLY" ] && ! in_list "$blabel" "${ONLY_LABELS[@]}"; then continue; fi
 	if anchors_only && [ "$cover" = uncovered ]; then continue; fi
+	if ! anchors_only && [ "$bgroup" != "$GROUP" ]; then continue; fi
 	ran=$((ran + 1))
 	"$fn"
 done
@@ -2340,9 +2478,9 @@ if anchors_only; then
 	echo "check-gates-selftest: anchors OK ($anchor_count checked)"
 	exit 0
 fi
-if [ -n "$ONLY" ]; then suffix=" ($ran of ${#BLOCKS[@]} blocks)"; else suffix=""; fi
+suffix=" ($ran of ${#BLOCKS[@]} blocks)"
 if [ "$bad" -ne 0 ]; then
-	echo "check-gates-selftest: FAILED$suffix"
+	echo "check-gates-selftest: $GROUP group FAILED$suffix"
 	exit 1
 fi
-echo "check-gates-selftest: OK$suffix"
+echo "check-gates-selftest: $GROUP group OK$suffix"

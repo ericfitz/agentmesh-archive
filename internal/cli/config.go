@@ -11,6 +11,7 @@ import (
 
 	"github.com/ericfitz/agentmesh/internal/atomicfile"
 	"github.com/ericfitz/agentmesh/internal/credential"
+	"github.com/ericfitz/agentmesh/internal/names"
 	"github.com/ericfitz/agentmesh/internal/profile"
 	"github.com/ericfitz/agentmesh/internal/repoconfig"
 )
@@ -132,6 +133,13 @@ func (in *installer) repo(root string) error {
 	}
 	p, defined := cfg.Profiles[name]
 	if !defined {
+		// Plan 3 ruling 7: "default has no server" means config.json defines no
+		// default profile (the built-in fallback always has a server, and
+		// copying it would write a profile with no root_thumbprint).
+		d, ok := cfg.Profiles["default"]
+		if !ok || d.Mode != profile.ModeServer || d.Server == "" {
+			return &usageError{fmt.Sprintf("%s defines no default profile to copy the server from: run agentmesh-deploy up (a local server) or agentmesh register -server URL first", cfg.Path)}
+		}
 		id := in.identity
 		if id == "" {
 			id = base
@@ -144,10 +152,8 @@ func (in *installer) repo(root string) error {
 		} else if err := validIdentity(id); err != nil {
 			return &usageError{fmt.Sprintf("-identity %q: %v", id, err)}
 		}
-		p = profile.Profile{Name: name, Mode: profile.ModeLocal, Identity: id}
-		if d, ok := cfg.Profiles["default"]; ok && d.Mode == profile.ModeServer {
-			p.Mode, p.Server = d.Mode, d.Server
-		}
+		p = profile.Profile{Name: name, Mode: profile.ModeServer, Server: d.Server, Identity: id,
+			RootThumbprint: d.RootThumbprint, Installation: d.Installation, InsecureHTTP: d.InsecureHTTP}
 		if err := in.addProfile(cfg, p); err != nil {
 			return err
 		}
@@ -309,12 +315,10 @@ func (in *installer) repoFile(root string, existing *repoconfig.File, name strin
 
 // nextStep prints what the operator does next.
 func (in *installer) nextStep(cfgDir string, p profile.Profile) {
-	if p.Mode == profile.ModeServer {
-		cs := credential.Store{Dir: profile.CredentialDir(cfgDir, p.Name)}
-		if !cs.Exists(p.Identity) {
-			in.say("next: run `agentmesh register` to create your credential on %s", p.Server)
-			return
-		}
+	cs := credential.Store{Dir: profile.CredentialDir(cfgDir, p.Name)}
+	if !cs.Exists(p.Identity) {
+		in.say("next: run `agentmesh register` to create your credential on %s", p.Server)
+		return
 	}
 	in.say("next: restart the harness and call the register tool")
 }
@@ -352,15 +356,10 @@ func gitRoot(dir string) string {
 	}
 }
 
-// validIdentity applies the identity name rule through the profile package, so
-// package cli does not import the store (the Task 5 import rule).
+// validIdentity applies the identity name rule (a credential file name).
 func validIdentity(id string) error {
 	if id == "" {
 		return errors.New("must not be empty")
 	}
-	err := profile.Profile{Mode: profile.ModeLocal, Identity: id}.Validate()
-	if err == nil {
-		return nil
-	}
-	return errors.Unwrap(err)
+	return names.FileNameRule(id)
 }

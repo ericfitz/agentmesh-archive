@@ -299,36 +299,26 @@ func (in *installer) global() error {
 		in.say("no harness found (no %s, %s, or %s); use -harness claude|codex|grok to force one", claudeDir, codexDir, grokDir)
 		return nil
 	}
-	if err := in.defaultProfile(); err != nil {
-		return err
-	}
-	in.say("done: restart the harness, then run `agentmesh config` inside each repository")
-	return nil
+	return in.sayNext()
 }
 
-// defaultProfile writes config.json with profiles.default = {mode: local} when
-// the file is absent, and leaves an existing file alone.
-func (in *installer) defaultProfile() error {
+// sayNext prints the last line of install. install writes no profile (Eric,
+// ADR 0030 Proposal 8): when config.json defines no default profile, nothing
+// says which server to use, so the line names the two ways to get one.
+func (in *installer) sayNext() error {
 	dir, err := profile.ConfigDir(in.Environ)
 	if err != nil {
 		return err
 	}
-	path := filepath.Join(dir, "config.json")
-	if _, err := os.Stat(path); err == nil {
-		in.say("  %s already present", path)
-		return nil
-	} else if !os.IsNotExist(err) {
+	cfg, err := profile.Load(filepath.Join(dir, "config.json"))
+	if err != nil {
 		return err
 	}
-	if in.DryRun {
-		in.say("would write %s", path)
+	if _, ok := cfg.Profiles["default"]; !ok {
+		in.say("next: run `agentmesh-deploy up` to start a local server, or `agentmesh register -server URL` to use an existing one")
 		return nil
 	}
-	cfg := profile.Config{Path: path, Profiles: map[string]profile.Profile{"default": {Name: "default", Mode: profile.ModeLocal}}}
-	if err := cfg.Save(); err != nil {
-		return err
-	}
-	in.say("wrote %s", path)
+	in.say("done: restart the harness, then run `agentmesh config` inside each repository")
 	return nil
 }
 

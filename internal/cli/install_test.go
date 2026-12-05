@@ -67,12 +67,8 @@ func TestInstallClaude(t *testing.T) {
 	if err != nil || !bytes.Equal(skill, SkillMD) || len(SkillMD) == 0 {
 		t.Fatalf("skill differs from SkillMD: %v", err)
 	}
-	cfg, err := profile.Load(filepath.Join(e.ConfigDir, "config.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if d, ok := cfg.Profiles["default"]; !ok || d.Mode != profile.ModeLocal || len(cfg.Profiles) != 1 {
-		t.Fatalf("config = %+v", cfg.Profiles)
+	if _, err := os.Stat(filepath.Join(e.ConfigDir, "config.json")); !os.IsNotExist(err) {
+		t.Fatalf("install wrote config.json: %v", err)
 	}
 
 	// A second run changes nothing: no file is rewritten, no backup appears,
@@ -109,8 +105,8 @@ func TestInstallClaude(t *testing.T) {
 			t.Fatalf("second run left a backup: %s", p)
 		}
 	}
-	if !strings.Contains(out.String(), "already present") {
-		t.Fatalf("second run output:\n%s", out.String())
+	if strings.Contains(out.String(), "config.json") {
+		t.Fatalf("second run output names config.json:\n%s", out.String())
 	}
 
 	// A config.json that exists is left alone, even with other profiles.
@@ -118,7 +114,7 @@ func TestInstallClaude(t *testing.T) {
 	if err := Install(o, &out); err != nil {
 		t.Fatal(err)
 	}
-	cfg, _ = profile.Load(filepath.Join(e.ConfigDir, "config.json"))
+	cfg, _ := profile.Load(filepath.Join(e.ConfigDir, "config.json"))
 	if _, ok := cfg.Profiles["lab"]; !ok {
 		t.Fatal("config.json was rewritten")
 	}
@@ -262,7 +258,7 @@ func TestInstallDryRun(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(e.ConfigDir, "config.json")); !os.IsNotExist(err) {
 		t.Fatalf("a dry run wrote config.json: %v", err)
 	}
-	for _, want := range []string{"would have run claude mcp add -s user agentmesh", "would write", "would write " + filepath.Join(e.ConfigDir, "config.json")} {
+	for _, want := range []string{"would have run claude mcp add -s user agentmesh", "would write"} {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("output lacks %q:\n%s", want, out.String())
 		}
@@ -605,5 +601,80 @@ func TestHarnessCommandsNameConfigPrompt(t *testing.T) {
 	}
 	if !strings.Contains(codexPrompt, mcpserver.ConfigPromptCodex) || !strings.Contains(grokCommand, mcpserver.ConfigPrompt) {
 		t.Error("the harness commands do not carry the config prompt text")
+	}
+}
+
+const installNextNoServer = "next: run `agentmesh-deploy up` to start a local server, or `agentmesh register -server URL` to use an existing one"
+
+func installClaudeOpts(e *testEnv) InstallOptions {
+	return InstallOptions{
+		Harness: "claude", Home: e.Home, Environ: e.Environ, OS: "linux",
+		LookPath: func(n string) (string, error) { return "/fake/" + n, nil },
+		Run:      func(string, ...string) error { return nil },
+	}
+}
+
+func TestInstallWritesNoProfile(t *testing.T) {
+	e := newTestEnv(t)
+	if err := os.Remove(filepath.Join(e.ConfigDir, "config.json")); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := Install(installClaudeOpts(e), &out); err != nil {
+		t.Fatalf("Install: %v\n%s", err, out.String())
+	}
+	if _, err := os.Stat(filepath.Join(e.ConfigDir, "config.json")); !os.IsNotExist(err) {
+		t.Fatalf("install wrote config.json: %v", err)
+	}
+	if strings.Contains(out.String(), "wrote "+filepath.Join(e.ConfigDir, "config.json")) {
+		t.Fatalf("stdout reports a config.json write:\n%s", out.String())
+	}
+}
+
+func TestInstallLeavesConfigAlone(t *testing.T) {
+	e := newTestEnv(t)
+	e.writeProfile(t, profile.Profile{Name: "default", Mode: profile.ModeServer, Server: "https://h:8443"})
+	before, err := os.ReadFile(filepath.Join(e.ConfigDir, "config.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := Install(installClaudeOpts(e), &out); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := os.ReadFile(filepath.Join(e.ConfigDir, "config.json"))
+	if !bytes.Equal(before, after) {
+		t.Fatal("install changed an existing config.json")
+	}
+	if strings.Contains(out.String(), "agentmesh-deploy up") {
+		t.Fatalf("a config.json with a default needs no deploy hint:\n%s", out.String())
+	}
+}
+
+func TestInstallNextStepNamesDeploy(t *testing.T) {
+	e := newTestEnv(t)
+	if err := os.Remove(filepath.Join(e.ConfigDir, "config.json")); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := Install(installClaudeOpts(e), &out); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimRight(out.String(), "\n"), "\n")
+	if last := lines[len(lines)-1]; last != installNextNoServer {
+		t.Fatalf("last line = %q, want %q", last, installNextNoServer)
+	}
+}
+
+func TestConfigPromptNamesRegister(t *testing.T) {
+	for name, text := range map[string]string{"ConfigPrompt": mcpserver.ConfigPrompt, "ConfigPromptCodex": mcpserver.ConfigPromptCodex, "RegisterSteps": mcpserver.RegisterSteps} {
+		if !strings.Contains(text, "run `agentmesh register`") || !strings.Contains(text, "agentmesh config") {
+			t.Errorf("%s does not tell the agent to run `agentmesh register` when `agentmesh config` asked for it:\n%s", name, text)
+		}
+	}
+	for name, text := range map[string]string{"MCPOnlyInstructions": mcpserver.MCPOnlyInstructions, "MCPOnlyRegisterSteps": mcpserver.MCPOnlyRegisterSteps} {
+		if strings.Contains(text, "agentmesh config") || strings.Contains(text, "agentmesh install") {
+			t.Errorf("%s names a full-edition command", name)
+		}
 	}
 }

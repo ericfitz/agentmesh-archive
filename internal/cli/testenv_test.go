@@ -108,6 +108,13 @@ func (e *testEnv) writeProfile(t *testing.T, p profile.Profile) {
 	e.Config = cfg
 }
 
+// serverDefault gives config.json a default server profile, the one `agentmesh
+// config` copies the server from (plan 3 ruling 7).
+func (e *testEnv) serverDefault(t *testing.T) {
+	t.Helper()
+	e.writeProfile(t, profile.Profile{Name: "default", Mode: profile.ModeServer, Server: "http://localhost:8420"})
+}
+
 // writeState writes a session state file under DataDir.
 func (e *testEnv) writeState(t *testing.T, f sessionstate.File) {
 	t.Helper()

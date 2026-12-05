@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -101,6 +102,7 @@ func TestConfigRepoCreatesProfile(t *testing.T) {
 
 func TestConfigRepoNeedsAValidIdentity(t *testing.T) {
 	e := newTestEnv(t)
+	e.serverDefault(t)
 	// A repository name that is a valid directory name but not a valid
 	// identity (NameRule allows 128 bytes).
 	repo := filepath.Join(t.TempDir(), strings.Repeat("a", 129))
@@ -144,15 +146,12 @@ func TestConfigRepoNeedsAValidIdentity(t *testing.T) {
 	}
 }
 
-func TestConfigRepoLocalDefault(t *testing.T) {
+func TestConfigCopiesDefaultServer(t *testing.T) {
 	e := newTestEnv(t)
-	if err := os.Remove(filepath.Join(e.ConfigDir, "config.json")); err != nil {
-		t.Fatal(err)
-	}
+	thumb := strings.Repeat("A", 43)
+	e.writeProfile(t, profile.Profile{Name: "default", Mode: profile.ModeServer, Server: "http://10.0.0.5:8420", RootThumbprint: thumb, Installation: "lab", InsecureHTTP: true})
 	repo := filepath.Join(t.TempDir(), "lab-repo")
-	if err := os.MkdirAll(filepath.Join(repo, ".git"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	mkRepo(t, repo)
 	if err := os.WriteFile(filepath.Join(repo, ".gitignore"), []byte("node_modules"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -164,19 +163,105 @@ func TestConfigRepoLocalDefault(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p := cfg.Profiles["lab-repo"]; p.Mode != profile.ModeLocal || p.Identity != "lab-repo" || p.Server != "" {
-		t.Fatalf("profile = %+v", p)
+	want := profile.Profile{Name: "lab-repo", Mode: profile.ModeServer, Server: "http://10.0.0.5:8420", Identity: "lab-repo", RootThumbprint: thumb, Installation: "lab", InsecureHTTP: true}
+	if got := cfg.Profiles["lab-repo"]; !reflect.DeepEqual(got, want) {
+		t.Fatalf("profile = %+v, want %+v", got, want)
 	}
 	if gi, _ := os.ReadFile(filepath.Join(repo, ".gitignore")); string(gi) != "node_modules\n.local/\n" {
 		t.Fatalf(".gitignore = %q", gi)
 	}
-	if strings.Contains(out.String(), "agentmesh register") {
-		t.Fatalf("a local profile needs no registration:\n%s", out.String())
+	if !strings.Contains(out.String(), "agentmesh register") {
+		t.Fatalf("no credential yet, so the output names agentmesh register:\n%s", out.String())
+	}
+}
+
+func TestConfigDoesNotCopyOIDCOrCredentialProcess(t *testing.T) {
+	e := newTestEnv(t)
+	e.writeProfile(t, profile.Profile{Name: "default", Mode: profile.ModeServer, Server: "https://h:8443", Identity: "pat",
+		CredentialProcess: []string{"/bin/cred"}, OIDC: &profile.OIDC{Issuer: "https://idp.example", ClientID: "c", RedirectPort: 8400, Scopes: []string{"openid"}}})
+	repo := filepath.Join(t.TempDir(), "lab-repo")
+	mkRepo(t, repo)
+	var out bytes.Buffer
+	if err := Config(ConfigOptions{Home: e.Home, Cwd: repo, Environ: e.Environ}, &out); err != nil {
+		t.Fatalf("Config: %v", err)
+	}
+	cfg, _ := profile.Load(filepath.Join(e.ConfigDir, "config.json"))
+	got := cfg.Profiles["lab-repo"]
+	if got.OIDC != nil || got.CredentialProcess != nil || got.Identity != "lab-repo" {
+		t.Fatalf("profile = %+v: oidc, credential_process and identity are never copied", got)
+	}
+}
+
+func configRefusal(t *testing.T, e *testEnv, dry bool) (string, string) {
+	t.Helper()
+	repo := filepath.Join(t.TempDir(), "lab-repo")
+	mkRepo(t, repo)
+	args := []string{}
+	if dry {
+		args = append(args, "-dry-run")
+	}
+	prev, _ := os.Getwd()
+	if err := os.Chdir(repo); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(prev) })
+	var out, errb bytes.Buffer
+	if code := RunConfig(t.Context(), args, e.Environ, nil, &out, &errb); code != 2 {
+		t.Fatalf("exit = %d, want 2; stderr %q", code, errb.String())
+	}
+	if _, err := os.Stat(filepath.Join(repo, ".local", "agentmesh.json")); !os.IsNotExist(err) {
+		t.Fatalf("a refused config wrote .local/agentmesh.json: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(repo, ".gitignore")); !os.IsNotExist(err) {
+		t.Fatalf("a refused config wrote .gitignore: %v", err)
+	}
+	return out.String(), errb.String()
+}
+
+func TestConfigRefusesWithoutDefault(t *testing.T) {
+	e := newTestEnv(t)
+	if err := os.Remove(filepath.Join(e.ConfigDir, "config.json")); err != nil {
+		t.Fatal(err)
+	}
+	_, stderr := configRefusal(t, e, false)
+	for _, w := range []string{"defines no default profile to copy the server from", "agentmesh-deploy up", "agentmesh register -server URL"} {
+		if !strings.Contains(stderr, w) {
+			t.Fatalf("stderr %q lacks %q", stderr, w)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(e.ConfigDir, "config.json")); !os.IsNotExist(err) {
+		t.Fatalf("a refused config wrote config.json: %v", err)
+	}
+}
+
+func TestConfigDryRunRefusesWithoutDefault(t *testing.T) {
+	e := newTestEnv(t)
+	if err := os.Remove(filepath.Join(e.ConfigDir, "config.json")); err != nil {
+		t.Fatal(err)
+	}
+	_, stderr := configRefusal(t, e, true)
+	if !strings.Contains(stderr, "agentmesh-deploy up") {
+		t.Fatalf("stderr %q", stderr)
+	}
+}
+
+func TestConfigSelectedExistingProfileNeedsNoDefault(t *testing.T) {
+	e := newTestEnv(t)
+	e.Config.Profiles = map[string]profile.Profile{"lab-repo": {Name: "lab-repo", Mode: profile.ModeServer, Server: "https://h:8443", Identity: "x"}}
+	if err := e.Config.Save(); err != nil {
+		t.Fatal(err)
+	}
+	repo := filepath.Join(t.TempDir(), "lab-repo")
+	mkRepo(t, repo)
+	var out bytes.Buffer
+	if err := Config(ConfigOptions{Home: e.Home, Cwd: repo, Environ: e.Environ}, &out); err != nil {
+		t.Fatalf("a defined profile selects without a default: %v", err)
 	}
 }
 
 func TestConfigRepoDryRunWritesNothing(t *testing.T) {
 	e := newTestEnv(t)
+	e.serverDefault(t)
 	repo := filepath.Join(t.TempDir(), "lab-repo")
 	if err := os.MkdirAll(filepath.Join(repo, ".git"), 0o755); err != nil {
 		t.Fatal(err)
@@ -230,6 +315,7 @@ func removeRepo(t *testing.T, e *testEnv, name string) string {
 
 func TestConfigRemoveReversesConfig(t *testing.T) {
 	e := newTestEnv(t)
+	e.serverDefault(t)
 	repo := removeRepo(t, e, "lab-repo")
 	cfgPath := filepath.Join(e.ConfigDir, "config.json")
 	before, err := os.ReadFile(cfgPath)
@@ -293,6 +379,7 @@ func TestConfigRemoveKeepsDefault(t *testing.T) {
 
 func TestConfigRemoveTwiceIsNoop(t *testing.T) {
 	e := newTestEnv(t)
+	e.serverDefault(t)
 	repo := removeRepo(t, e, "lab-repo")
 	o := ConfigOptions{Remove: true, Home: e.Home, Cwd: repo, Environ: e.Environ}
 	var out bytes.Buffer
@@ -315,6 +402,7 @@ func TestConfigRemoveTwiceIsNoop(t *testing.T) {
 
 func TestConfigRemoveDryRun(t *testing.T) {
 	e := newTestEnv(t)
+	e.serverDefault(t)
 	repo := removeRepo(t, e, "lab-repo")
 	cfgPath := filepath.Join(e.ConfigDir, "config.json")
 	before, _ := os.ReadFile(cfgPath)
@@ -339,6 +427,7 @@ func TestConfigRemoveDryRun(t *testing.T) {
 
 func TestConfigRemoveRefusesProfileFlags(t *testing.T) {
 	e := newTestEnv(t)
+	e.serverDefault(t)
 	repo := removeRepo(t, e, "lab-repo")
 	cfgPath := filepath.Join(e.ConfigDir, "config.json")
 	_ = os.Remove(cfgPath + ".bak") // config's own backup
@@ -370,6 +459,7 @@ func TestConfigRemoveRefusesProfileFlags(t *testing.T) {
 // without -profile) and otherwise keeps it (Eric, 2026-11-22).
 func TestConfigRemoveKeepsProfileOfAnotherName(t *testing.T) {
 	e := newTestEnv(t)
+	e.serverDefault(t)
 	repo := filepath.Join(t.TempDir(), "lab-repo")
 	mkRepo(t, repo)
 	var out bytes.Buffer
@@ -406,6 +496,7 @@ func TestConfigRemoveKeepsProfileOfAnotherName(t *testing.T) {
 
 func TestConfigRemoveKeepsProfileOfAnotherNameDryRun(t *testing.T) {
 	e := newTestEnv(t)
+	e.serverDefault(t)
 	repo := filepath.Join(t.TempDir(), "lab-repo")
 	mkRepo(t, repo)
 	var out bytes.Buffer
@@ -425,6 +516,7 @@ func TestConfigRemoveKeepsProfileOfAnotherNameDryRun(t *testing.T) {
 // names a profile config.json no longer has.
 func TestConfigRemoveUndefinedProfile(t *testing.T) {
 	e := newTestEnv(t)
+	e.serverDefault(t)
 	repo := removeRepo(t, e, "lab-repo")
 	cfgPath := filepath.Join(e.ConfigDir, "config.json")
 	cfg, err := profile.Load(cfgPath)

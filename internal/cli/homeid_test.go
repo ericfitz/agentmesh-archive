@@ -47,6 +47,7 @@ func TestConfigHomeDirectoryIdentity(t *testing.T) {
 	setLogin(t, "efitz")
 	t.Run("repository at HOME", func(t *testing.T) {
 		e := newTestEnv(t)
+		e.serverDefault(t)
 		mkRepo(t, e.Home)
 		if got := configIdentity(t, e, e.Home, e.Home, ""); got != "efitz-home" {
 			t.Fatalf("identity = %q, want efitz-home", got)
@@ -54,6 +55,7 @@ func TestConfigHomeDirectoryIdentity(t *testing.T) {
 	})
 	t.Run("symlinked HOME", func(t *testing.T) {
 		e := newTestEnv(t)
+		e.serverDefault(t)
 		mkRepo(t, e.Home)
 		link := filepath.Join(t.TempDir(), "homelink")
 		if err := os.Symlink(e.Home, link); err != nil {
@@ -65,6 +67,7 @@ func TestConfigHomeDirectoryIdentity(t *testing.T) {
 	})
 	t.Run("explicit identity kept", func(t *testing.T) {
 		e := newTestEnv(t)
+		e.serverDefault(t)
 		mkRepo(t, e.Home)
 		if got := configIdentity(t, e, e.Home, e.Home, "efitz"); got != "efitz" {
 			t.Fatalf("identity = %q, want efitz", got)
@@ -72,6 +75,7 @@ func TestConfigHomeDirectoryIdentity(t *testing.T) {
 	})
 	t.Run("other directory named like the user", func(t *testing.T) {
 		e := newTestEnv(t)
+		e.serverDefault(t)
 		repo := filepath.Join(t.TempDir(), "efitz")
 		mkRepo(t, repo)
 		if got := configIdentity(t, e, e.Home, repo, ""); got != "efitz" {
@@ -81,6 +85,7 @@ func TestConfigHomeDirectoryIdentity(t *testing.T) {
 	t.Run("unknown login", func(t *testing.T) {
 		setLogin(t, "")
 		e := newTestEnv(t)
+		e.serverDefault(t)
 		repo := filepath.Join(t.TempDir(), "box")
 		mkRepo(t, repo)
 		if got := configIdentity(t, e, repo, repo, ""); got != "box" {
@@ -139,6 +144,7 @@ func TestMCPGuardAllows(t *testing.T) {
 func TestConfigIgnoredIdentityNote(t *testing.T) {
 	setLogin(t, "efitz")
 	e := newTestEnv(t)
+	e.serverDefault(t)
 	repo := filepath.Join(t.TempDir(), "proj")
 	mkRepo(t, repo)
 	run := func(id string) string {

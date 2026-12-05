@@ -12,7 +12,8 @@ const ConfigPromptCodex = configPromptHead + configStepCodex + configPromptTail
 const configPromptHead = `Set up Agentmesh for this repository:
 1. Run ` + "`agentmesh config`" + ` in a shell. Inside a git repository it selects a profile
    for the repository and prints the next step: ` + "`agentmesh register`" + ` when the
-   profile talks to a server and holds no credential yet.
+   profile talks to a server and holds no credential yet. When it printed that
+   line, run ` + "`agentmesh register`" + ` for the repository's identity before step 2.
 2. Call the register tool, then pass the returned "session" on every later
    Agentmesh call. Call receive right after registering, whenever you finish
    a task and before you ask the user a question; pass each batch's token as

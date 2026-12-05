@@ -90,8 +90,8 @@ func socketLoop(ctx context.Context, base time.Duration, log *slog.Logger,
 //
 // State (Definition of Done D): a second runner over the same store never
 // gets the lock while the first renews it, so at most one Socket Mode
-// connection exists. A runner killed without Unlock loses the SQLite lease
-// after 3*LockRenew, or its Postgres session at once; the taker catches up
+// connection exists. A runner killed without Unlock loses its Postgres
+// session lock at once; the taker catches up
 // (before its first drain, and again on every connect) and drains from the
 // acked mark, posting each unacked message once. An overlap during takeover
 // is bounded by the lease; the map-row check in Drain keeps the second

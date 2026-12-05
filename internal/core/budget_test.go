@@ -1,33 +1,12 @@
 package core
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/ericfitz/agentmesh/internal/bus"
 	"github.com/ericfitz/agentmesh/internal/store"
 )
-
-func TestBudgetPicksEngineSetting(t *testing.T) {
-	c := Defaults()
-	c.SQLiteBudgetMiB, c.PostgresBudgetMiB = 100, 200
-	for _, tc := range []struct {
-		e       store.Engine
-		bytes   int64
-		setting string
-	}{
-		{store.EngineSQLite, 100 << 20, "sqlite_budget_mib"},
-		{store.EnginePostgres, 200 << 20, "postgres_budget_mib"},
-	} {
-		b, s, err := Budget(c, tc.e)
-		if err != nil || b != tc.bytes || s != tc.setting {
-			t.Errorf("Budget(%s) = %d, %q, %v", tc.e, b, s, err)
-		}
-	}
-	_, _, err := Budget(c, store.Engine("mysql"))
-	if be, ok := err.(*bus.Error); !ok || be.Code != bus.CodeInternal {
-		t.Errorf("unknown engine: %v", err)
-	}
-}
 
 func TestTargetBytes(t *testing.T) {
 	if got := TargetBytes(1000, 25); got != 750 {
@@ -47,5 +26,25 @@ func TestEvictionCutoffs(t *testing.T) {
 	}
 	if got != want {
 		t.Errorf("EvictionCutoffs = %+v, want %+v", got, want)
+	}
+}
+
+// TestBudgetSettingIsPostgres: the budget has one case, postgres_budget_mib;
+// there is no sqlite_budget_mib member or bound (ADR 0030).
+func TestBudgetSettingIsPostgres(t *testing.T) {
+	c := Defaults()
+	c.PostgresBudgetMiB = 200
+	b, s, err := Budget(c, store.EnginePostgres)
+	if err != nil || b != 200<<20 || s != "postgres_budget_mib" {
+		t.Fatalf("Budget(postgres) = %d, %q, %v", b, s, err)
+	}
+	for _, e := range []store.Engine{"sqlite", "mysql"} {
+		_, _, err := Budget(c, e)
+		if be, ok := err.(*bus.Error); !ok || be.Code != bus.CodeInternal {
+			t.Errorf("Budget(%s): %v, want an internal error", e, err)
+		}
+	}
+	if _, ok := reflect.TypeOf(c).FieldByName("SQLiteBudgetMiB"); ok {
+		t.Error("core.Config still has SQLiteBudgetMiB")
 	}
 }

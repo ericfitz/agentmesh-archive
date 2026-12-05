@@ -55,7 +55,6 @@ func TestConfigBounds(t *testing.T) {
 		{"receive_default_count", 1, 1000, func(c *Config, v int) { c.ReceiveDefaultCount, c.ReceiveMaxCount = v, 10000 }},
 		{"receive_max_count", 1, 10000, func(c *Config, v int) { c.ReceiveDefaultCount, c.ReceiveMaxCount = 1, v }},
 		{"result_default_kib", 1, 4096, func(c *Config, v int) { c.ResultDefaultKiB = v }},
-		{"sqlite_budget_mib", 64, 1048576, func(c *Config, v int) { c.SQLiteBudgetMiB = v }},
 		{"postgres_budget_mib", 64, 1048576, func(c *Config, v int) { c.PostgresBudgetMiB = v }},
 		{"idle_window_hours", TombstoneFloorHours, 8760, func(c *Config, v int) { c.IdleWindowHours = v }},
 		{"cleanup_free_percent", 5, 90, func(c *Config, v int) { c.CleanupFreePercent = v }},

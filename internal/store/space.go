@@ -6,8 +6,7 @@ import "context"
 // is the physical size. Logical is true when deleting a row lowers Bytes by
 // exactly its size_bytes (Postgres: the sum of size_bytes over
 // sqlstore.MeasuredTables, which dead tuples do not inflate); false when Bytes
-// must be measured again after a delete (SQLite: pages in use times page
-// size).
+// must be measured again after a delete (no engine does today).
 type Usage struct {
 	Bytes, DiskBytes int64
 	Logical          bool
@@ -16,7 +15,6 @@ type Usage struct {
 // Space reports and reclaims database space.
 type Space interface {
 	Usage(ctx context.Context) (Usage, error)
-	// Reclaim returns freed pages to the filesystem. SQLite: PRAGMA
-	// incremental_vacuum(256) outside any transaction; Postgres: nil.
+	// Reclaim returns freed pages to the filesystem. Postgres: nil.
 	Reclaim(ctx context.Context) error
 }

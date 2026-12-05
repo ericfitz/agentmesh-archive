@@ -135,9 +135,8 @@ func httpServer(c Config, h http.Handler) *http.Server {
 //
 // State (Definition of Done D): a second start over the same store finds the
 // migrations at their version and general present, so it writes nothing; two
-// servers over one Postgres serialize maintenance on the Store lock; two over
-// one SQLite file are unsupported (their notifiers cannot see each other); a
-// start after a crash finds the lease expired after twice the interval.
+// servers over one Postgres serialize maintenance on the Store lock; a
+// start after a crash finds the lock released with the dead session.
 func Serve(ctx context.Context, c Config) error {
 	if c.Listener != nil {
 		// http.Server.Serve closes it once serving; this covers the early

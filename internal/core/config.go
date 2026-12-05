@@ -69,12 +69,11 @@ type Config struct {
 	ReceiveDefaultCount     int
 	ReceiveMaxCount         int
 	ResultDefaultKiB        int
-	// SQLiteBudgetMiB and PostgresBudgetMiB are the budget of each engine's
-	// enforced measure (core.Budget): used pages on SQLite, the logical sum on
-	// Postgres (ADR 0004 Postgres budget addendum). CleanupFreePercent is how
+	// PostgresBudgetMiB is the budget of the engine's enforced measure
+	// (core.Budget): the logical sum on Postgres (ADR 0004 Postgres budget
+	// addendum). CleanupFreePercent is how
 	// far below the budget eviction sweeps. IdleWindowHours is how long a task
 	// list or memory must be untouched before the budget backstop may delete it.
-	SQLiteBudgetMiB    int
 	PostgresBudgetMiB  int
 	CleanupFreePercent int
 	IdleWindowHours    int
@@ -129,7 +128,6 @@ func Defaults() Config {
 		ReceiveDefaultCount:          100,
 		ReceiveMaxCount:              1000,
 		ResultDefaultKiB:             64,
-		SQLiteBudgetMiB:              2048,
 		PostgresBudgetMiB:            2048,
 		IdleWindowHours:              168,
 		CleanupFreePercent:           25,
@@ -177,7 +175,6 @@ func (c Config) Validate() error {
 		{"receive_default_count", c.ReceiveDefaultCount, 1, 1000},
 		{"receive_max_count", c.ReceiveMaxCount, 1, ReceiveCountCeiling},
 		{"result_default_kib", c.ResultDefaultKiB, 1, 4096},
-		{"sqlite_budget_mib", c.SQLiteBudgetMiB, 64, 1048576},
 		{"postgres_budget_mib", c.PostgresBudgetMiB, 64, 1048576},
 		{"idle_window_hours", c.IdleWindowHours, TombstoneFloorHours, 8760},
 		{"cleanup_free_percent", c.CleanupFreePercent, 5, 90},

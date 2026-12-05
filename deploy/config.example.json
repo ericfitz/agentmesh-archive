@@ -1,6 +1,6 @@
 {
   "listen": "0.0.0.0:8420",
-  "sqlite": "/data/agentmesh.db",
+  "postgres": "postgres://agentmesh:CHANGE-ME@db:5432/agentmesh",
   "registration": "enrollment",
   "root_certificate_file": "/ca/root.pem",
   "intermediate_key_file": "/ca/intermediate.key",

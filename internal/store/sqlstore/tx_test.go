@@ -1,25 +1,38 @@
 package sqlstore
 
-import "testing"
+import (
+	"errors"
+	"fmt"
+	"testing"
 
-func TestSqliteConstraint(t *testing.T) {
+	"github.com/jackc/pgx/v5/pgconn"
+)
+
+func TestConstraintClassifiers(t *testing.T) {
+	pg := func(code, constraint string) error {
+		return fmt.Errorf("wrapped: %w", &pgconn.PgError{Code: code, ConstraintName: constraint})
+	}
 	for _, c := range []struct {
-		name string
-		code int
-		msg  string
-		ext  []int
-		text string
-		want bool
+		name                       string
+		err                        error
+		conflict, foreign, uniqueX bool
 	}{
-		{"extended code in the list", 2067, "", []int{1555, 2067}, "UNIQUE constraint failed", true},
-		{"primary 19 with the text", 19, "constraint failed: UNIQUE constraint failed: identities.name (19)", []int{1555, 2067}, "UNIQUE constraint failed", true},
-		{"primary 19 for another constraint", 19, "FOREIGN KEY constraint failed (19)", []int{1555, 2067}, "UNIQUE constraint failed", false},
-		{"extended code of another constraint", 787, "FOREIGN KEY constraint failed (787)", []int{1555, 2067}, "UNIQUE constraint failed", false},
-		{"not a constraint error", 5, "database is locked (5)", []int{787}, "FOREIGN KEY constraint failed", false},
-		{"text without the constraint code", 1, "UNIQUE constraint failed", []int{1555, 2067}, "UNIQUE constraint failed", false},
+		{"unique violation", pg("23505", "x"), true, false, true},
+		{"unique violation of another constraint", pg("23505", "y"), true, false, false},
+		{"foreign key violation", pg("23503", "x"), false, true, false},
+		{"another SQLSTATE", pg("40001", "x"), false, false, false},
+		{"not a Postgres error", errors.New("UNIQUE constraint failed"), false, false, false},
+		{"nil", nil, false, false, false},
 	} {
-		if got := sqliteConstraint(c.code, c.msg, c.ext, c.text); got != c.want {
-			t.Errorf("%s: sqliteConstraint(%d, %q) = %v, want %v", c.name, c.code, c.msg, got, c.want)
+		if got := isConflict(c.err); got != c.conflict {
+			t.Errorf("%s: isConflict = %v, want %v", c.name, got, c.conflict)
+		}
+		if got := isForeignKey(c.err); got != c.foreign {
+			t.Errorf("%s: isForeignKey = %v, want %v", c.name, got, c.foreign)
+		}
+		// uniqueOn is asked only of a unique violation (callers test isConflict first).
+		if got := uniqueOn(c.err, "x"); c.conflict && got != c.uniqueX {
+			t.Errorf("%s: uniqueOn(x) = %v, want %v", c.name, got, c.uniqueX)
 		}
 	}
 }

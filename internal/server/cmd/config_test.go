@@ -8,14 +8,12 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/ericfitz/agentmesh/internal/testkit"
-	"github.com/ericfitz/agentmesh/internal/trusttest"
 
 	"github.com/go-jose/go-jose/v4"
 	"github.com/go-jose/go-jose/v4/jwt"
@@ -80,7 +78,6 @@ func TestRunLoadsConfigFileEnvAndFlags(t *testing.T) {
 
 func TestRunRejectsConfigErrors(t *testing.T) {
 	dir := t.TempDir()
-	db := filepath.Join(dir, "ab2.db") // only the "both stores" case names a SQLite file; Task 30 removes it
 	dsn := pgtest.DSN(t)
 	bad := filepath.Join(dir, "bad.json")
 	if err := os.WriteFile(bad, []byte(`{"colour": 1}`), 0o600); err != nil {
@@ -97,7 +94,6 @@ func TestRunRejectsConfigErrors(t *testing.T) {
 		{"unknown key in file", nil, []string{"-config", bad, "-listen", "127.0.0.1:0", "-postgres", dsn}, []string{"colour"}},
 		{"unknown -set", nil, []string{"-listen", "127.0.0.1:0", "-postgres", dsn, "-set", "colour=1"}, []string{"colour"}},
 		{"unknown env", []string{"AGENTMESH_SERVER_COLOUR=1"}, []string{"-listen", "127.0.0.1:0", "-postgres", dsn}, []string{"colour"}},
-		{"both stores", nil, []string{"-listen", "127.0.0.1:0", "-sqlite", db, "-postgres", "postgres://x"}, []string{"exactly one"}},
 		{"missing config", nil, []string{"-config", missing, "-listen", "127.0.0.1:0", "-postgres", dsn}, []string{"missing.json"}},
 		{"no listen", nil, []string{"-postgres", dsn}, []string{"listen is required"}},
 		{"unix without issuer", nil, []string{"-listen", sock, "-postgres", dsn}, []string{"issuer is required when listen is a unix socket", "listen", "issuer"}},
@@ -327,34 +323,5 @@ func TestRunWarnsOnPlainHTTPJWKS(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("stdout lacks the jwks_uri warning record: %q", r.stdout.String())
-	}
-}
-
-// TestServerRefusesReadableSQLite: both `agentmesh-server` and `agentmesh-server admin` refuse a
-// SQLite file readable by group or others, naming the file (post-build
-// decision 8).
-func TestServerRefusesReadableSQLite(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("no Unix mode bits")
-	}
-	// Left on SQLite on purpose: the file mode refusal goes with the SQLite
-	// code (Task 30).
-	db := filepath.Join(t.TempDir(), "ab2.db")
-	var co, ce testkit.LockedBuffer
-	if code := RunAdmin(context.Background(), []string{"-sqlite", db, "create-identity", "pat"}, nil, &co, &ce); code != 0 {
-		t.Fatalf("RunAdmin: exit %d, stderr %q", code, ce.String())
-	}
-	if err := os.Chmod(db, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	var o, e testkit.LockedBuffer
-	if code := Run(ctx, append([]string{"-listen", "127.0.0.1:0", "-sqlite", db}, trusttest.New(t, time.Time{}).Sets()...), nil, &o, &e); code == 0 || !strings.Contains(e.String(), db) {
-		t.Errorf("server: exit %d stderr %q, want non-zero naming %s", code, e.String(), db)
-	}
-	var ao, ae testkit.LockedBuffer
-	if code := RunAdmin(context.Background(), []string{"-sqlite", db, "create-identity", "kim"}, nil, &ao, &ae); code == 0 || !strings.Contains(ae.String(), db) {
-		t.Errorf("server admin: exit %d stderr %q, want non-zero naming %s", code, ae.String(), db)
 	}
 }

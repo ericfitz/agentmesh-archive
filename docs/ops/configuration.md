@@ -16,12 +16,12 @@ Flags:
 - `-config FILE`: the JSON file. It is an error if it does not exist.
 - `-listen ADDR`: `host:port` or `unix:<path>` (server only; `server admin` rejects it).
 - `-registration MODE`: `open` or `enrollment` (server only).
-- `-sqlite PATH` and `-postgres DSN`: exactly one is required.
+- `-postgres DSN`: required.
 - `-set name=value`: any setting, repeatable. It wins over the dedicated flag for the same name.
 
 A configuration problem exits 2 with a message that names the offender; a store that will not open exits 1. An environment variable whose name is not a setting, a file member that is not a setting, a repeated member and a member whose case differs from the setting name (`Listen`) are all rejected, as is `null`.
 
-`server admin` uses the same sources and needs only the store (`sqlite` or `postgres`); it ignores `listen` and `registration`. The `ca` and `signing-key` commands also need the trust settings below.
+`server admin` uses the same sources and needs only the store (`postgres`); it ignores `listen` and `registration`. The `ca` and `signing-key` commands also need the trust settings below.
 
 ### The JSON file
 
@@ -30,7 +30,7 @@ One JSON object whose members are setting names, matched exact-case. `deploy/con
 ```json
 {
   "listen": "0.0.0.0:8420",
-  "sqlite": "/data/agentmesh.db",
+  "postgres": "postgres://agentmesh:CHANGE-ME@db:5432/agentmesh",
   "registration": "enrollment",
   "root_certificate_file": "/ca/root.pem",
   "intermediate_key_file": "/ca/intermediate.key",
@@ -60,8 +60,7 @@ Columns: setting, environment variable, type, default, bounds (inclusive; from `
 | --- | --- | --- | --- | --- |
 | `listen` | `AGENTMESH_SERVER_LISTEN` | string | `(unset)` | Required to serve (no default port). `host:port`, or `unix:<path>` (mode 0600). A loopback, unix or all-loopback-hostname address is local; anything else (including `0.0.0.0` and an empty host) is not, which decides the default `registration` and whether `issuer` must be set. |
 | `registration` | `AGENTMESH_SERVER_REGISTRATION` | string | `(unset)` | `open` or `enrollment`. Unset means `open` on a local listener and `enrollment` otherwise. |
-| `sqlite` | `AGENTMESH_SERVER_SQLITE` | string | `(unset)` | Database file. Exactly one of `sqlite` and `postgres`. A new file is created with mode 0600. |
-| `postgres` | `AGENTMESH_SERVER_POSTGRES` | string | `(unset)` | Postgres DSN. The database needs a UTF-8 ctype. |
+| `postgres` | `AGENTMESH_SERVER_POSTGRES` | string | `(unset)` | Postgres DSN. Required. The database needs a UTF-8 ctype. |
 | `issuer` | `AGENTMESH_SERVER_ISSUER` | string | `(unset)` | Absolute `http` or `https` URL with no path, query, fragment or trailing slash. Unset means `http://<bound address>`, which is wrong behind a proxy or in a container: set it on every non-local server. Required for a unix socket. Replicas must share it. |
 | `token_lifetime_seconds` | `AGENTMESH_SERVER_TOKEN_LIFETIME_SECONDS` | int | `3600` | 1 to 86400, and at most half of `leaf_validity_hours` in seconds (`leaf_validity_hours * 1800`; 302400 at the default): the server refuses to start above it (exit 2). A bearer also never outlives the leaf that signed it. Lifetime of a bearer token the server issues. |
 | `jwks_refresh_seconds` | `AGENTMESH_SERVER_JWKS_REFRESH_SECONDS` | int | `300` | 10 to 86400. How long an external issuer's key set is cached. |
@@ -94,10 +93,9 @@ Columns: setting, environment variable, type, default, bounds (inclusive; from `
 | `receive_default_count` | `AGENTMESH_SERVER_RECEIVE_DEFAULT_COUNT` | int | `100` | 1 to 1000, and at most `receive_max_count`. |
 | `receive_max_count` | `AGENTMESH_SERVER_RECEIVE_MAX_COUNT` | int | `1000` | 1 to 10000. The ceiling 10000 (`core.ReceiveCountCeiling`) is the spec's `maximum` of the `receive` and `history` `count`: a request above 10000 is refused with `validation`; above the configured value and within 10000 the server returns at most the configured value. |
 | `result_default_kib` | `AGENTMESH_SERVER_RESULT_DEFAULT_KIB` | int | `64` | 1 to 4096. Default size cap of a history or task result. |
-| `sqlite_budget_mib` | `AGENTMESH_SERVER_SQLITE_BUDGET_MIB` | int | `2048` | 64 to 1048576. Used file bytes of the SQLite database above which the budget backstop deletes (see "Retention and the budget backstop" below). Enforced on SQLite; `postgres_budget_mib` is its counterpart on Postgres, and the setting of the other engine is accepted and has no effect. |
 | `postgres_budget_mib` | `AGENTMESH_SERVER_POSTGRES_BUDGET_MIB` | int | `2048` | 64 to 1048576. Logical size (the bytes of every row eviction can delete, with a fixed per-row overhead) above which the budget backstop deletes, on Postgres. Disk use is a multiple of it; `GET /v1/health` reports the ratio. |
 | `idle_window_hours` | `AGENTMESH_SERVER_IDLE_WINDOW_HOURS` | int | `168` | 72 to 8760 (not below the 72-hour tombstone floor). Under space pressure, a task list or memory with no new message, task change or read for this long may be deleted. |
-| `cleanup_free_percent` | `AGENTMESH_SERVER_CLEANUP_FREE_PERCENT` | int | `25` | 5 to 90. How far below the engine's budget (`sqlite_budget_mib` or `postgres_budget_mib`) an eviction sweep goes. |
+| `cleanup_free_percent` | `AGENTMESH_SERVER_CLEANUP_FREE_PERCENT` | int | `25` | 5 to 90. How far below the budget (`postgres_budget_mib`) an eviction sweep goes. |
 | `embedding_endpoint` | `AGENTMESH_SERVER_EMBEDDING_ENDPOINT` | string | `(unset)` | Absolute URL of an embeddings API. When set, `embedding_model` is required. |
 | `embedding_model` | `AGENTMESH_SERVER_EMBEDDING_MODEL` | string | `(unset)` | Model name sent to the endpoint. |
 | `embedding_api_key_file` | `AGENTMESH_SERVER_EMBEDDING_API_KEY_FILE` | string | `(unset)` | File holding the API key. At most one of this and `embedding_api_key_env`. A blank key is refused at start. |
@@ -177,9 +175,9 @@ When `inspection_endpoint` is set, every inspected content write (`send`, `edit_
 
 ### Retention and the budget backstop
 
-Age comes first: the age settings above (`message_retention_hours`, `tombstone_min_hours`, `task_expiry_hours`, `memory_expiry_hours`, `empty_channel_reap_hours` and the rest) delete rows on a schedule, on both engines. The budget is the backstop for what they leave. The maintenance jobs "budget eviction" and "capacity notices" run on both engines, with the budget of the engine in use (`sqlite_budget_mib` or `postgres_budget_mib`).
+Age comes first: the age settings above (`message_retention_hours`, `tombstone_min_hours`, `task_expiry_hours`, `memory_expiry_hours`, `empty_channel_reap_hours` and the rest) delete rows on a schedule. The budget is the backstop for what they leave. The maintenance jobs "budget eviction" and "capacity notices" run with the budget `postgres_budget_mib`.
 
-- **When.** A sweep starts only when the measure is above the budget and deletes down to the target, the budget less `cleanup_free_percent`. A run at or below the budget deletes nothing. The measure is the used bytes of the file on SQLite and, on Postgres, the logical sum of the rows eviction can delete (each row's counted bytes plus a fixed overhead), so dead tuples and free space do not count and do not trigger a sweep. The Postgres measure does not include `agent_statuses` (bounded by identities times `status_history_count`).
+- **When.** A sweep starts only when the measure is above the budget and deletes down to the target, the budget less `cleanup_free_percent`. A run at or below the budget deletes nothing. The measure is the logical sum of the rows eviction can delete (each row's counted bytes plus a fixed overhead), so dead tuples and free space do not count and do not trigger a sweep. The Postgres measure does not include `agent_statuses` (bounded by identities times `status_history_count`).
 - **How much.** One tick deletes about the allowance (it may overshoot by at most one chunk: up to 1000 rows, or one task list or one memory with its revisions for step 3, since each is deleted whole), the measure at the start of the tick less the target, counted in the bytes of the rows it deletes (with their tags, embeddings and cascaded rows), and stops earlier when the tick's time is spent. A measure that does not fall at once therefore cannot empty the bus.
 - **Order.** (1) bridge map rows whose message is gone; (2) tombstones past their floor, then expired enrollment tokens; (3) task lists, then memories, with no activity for `idle_window_hours` (a new message, a task change, or a read; a memory is deleted with all its revisions); (4) ordinary messages, oldest first. A step is used up before the next starts.
 - **Floors.** Even under pressure an ordinary message younger than 1 hour and a tombstone younger than 72 hours are never deleted, and a task list or memory with activity inside `idle_window_hours` is never deleted. A bus filled by these stays over budget: the notice then says capacity is exhausted. Setting `task_expiry_hours` or `memory_expiry_hours` to 0 turns off that age rule only; the backstop still deletes an idle list or memory.

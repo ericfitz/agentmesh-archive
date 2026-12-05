@@ -243,15 +243,12 @@ func (e HealthMaintenanceLock) Valid() bool {
 // Defines values for HealthStoreEngine.
 const (
 	Postgres HealthStoreEngine = "postgres"
-	Sqlite   HealthStoreEngine = "sqlite"
 )
 
 // Valid indicates whether the value is a known member of the HealthStoreEngine enum.
 func (e HealthStoreEngine) Valid() bool {
 	switch e {
 	case Postgres:
-		return true
-	case Sqlite:
 		return true
 	default:
 		return false
@@ -1021,7 +1018,7 @@ type Gap struct {
 
 // Health The server's health as the caller's tier may see it (spec 2026-10-25 section 4). Members above the probe tier are absent, never null, below their tier. An unreachable store is a 503 problem with code unavailable, never a document.
 //
-// Example: {"embeddings":{"backlog":3,"last_error":"embedding service unreachable: connection refused","last_error_at":1794095000000,"model":"example-embedding-model","rejected":1,"rejected_last":"input exceeds the model context window","state":"failing"},"maintenance":{"interval_seconds":60,"jobs":[{"changed":2,"name":"lapsed sessions","skipped":false},{"changed":0,"error":"embedding service unreachable: connection refused","name":"embeddings","skipped":false}],"last_tick_at":1794095940000,"lock":"held","owner":"a31950eb95b5c835988bcf17"},"notices":[{"kind":"embedding","message":"embedding service unreachable: connection refused","set_at":1794095000000}],"now":1794096000000,"protocol_version":"1.0.0","signing":{"installation":"acme-prod","intermediate":{"days_left":365,"not_after":1817856000000,"not_before":1786320000000,"thumbprint":"wd0J3XjfHKG0wuu4k-HnRvW-UuFjVk6WkEjZfccrhtw"},"last_failure_at":0,"leaf":{"days_left":1,"not_after":1794178800000,"not_before":1794092400000,"thumbprint":"zwSrBikCim_ftMfqmb9hdJyUhQVlZvWAizrqYnCW9eA"},"leaf_crl_number":0,"next_renewal_at":1794135600000,"root_crl_number":1794090000000,"trust_number":1794096000000},"started_at":1794092400000,"status":"degraded","storage":{"budget_bytes":2147483648,"bytes":352256,"disk_bytes":352256,"disk_ratio":1,"evictable":true,"tier":"normal"},"store":{"engine":"sqlite","schema_version":1},"tier":"admin","version":"2.0.0-dev"}
+// Example: {"embeddings":{"backlog":3,"last_error":"embedding service unreachable: connection refused","last_error_at":1794095000000,"model":"example-embedding-model","rejected":1,"rejected_last":"input exceeds the model context window","state":"failing"},"maintenance":{"interval_seconds":60,"jobs":[{"changed":2,"name":"lapsed sessions","skipped":false},{"changed":0,"error":"embedding service unreachable: connection refused","name":"embeddings","skipped":false}],"last_tick_at":1794095940000,"lock":"held","owner":"a31950eb95b5c835988bcf17"},"notices":[{"kind":"embedding","message":"embedding service unreachable: connection refused","set_at":1794095000000}],"now":1794096000000,"protocol_version":"1.0.0","signing":{"installation":"acme-prod","intermediate":{"days_left":365,"not_after":1817856000000,"not_before":1786320000000,"thumbprint":"wd0J3XjfHKG0wuu4k-HnRvW-UuFjVk6WkEjZfccrhtw"},"last_failure_at":0,"leaf":{"days_left":1,"not_after":1794178800000,"not_before":1794092400000,"thumbprint":"zwSrBikCim_ftMfqmb9hdJyUhQVlZvWAizrqYnCW9eA"},"leaf_crl_number":0,"next_renewal_at":1794135600000,"root_crl_number":1794090000000,"trust_number":1794096000000},"started_at":1794092400000,"status":"degraded","storage":{"budget_bytes":2147483648,"bytes":352256,"disk_bytes":352256,"disk_ratio":1,"evictable":true,"tier":"normal"},"store":{"engine":"postgres","schema_version":1},"tier":"admin","version":"2.0.0-dev"}
 type Health struct {
 	// Embeddings The embedding state and backlog; the model, last error and rejection details are set at the administrator tier only.
 	//
@@ -1055,12 +1052,12 @@ type Health struct {
 
 	// Storage Storage use against the budget: bytes, budget, disk size and ratio, how close the use is to the budget, and the capacity notice text when one is set.
 	//
-	// Example: {"budget_bytes":2147483648,"bytes":2306867200,"disk_bytes":2516582400,"disk_ratio":1.0909,"evictable":true,"notice":"agentmesh storage is over budget: sqlite_budget_mib=2048 MiB holds 2200 MiB (disk 2400 MiB, 1.09x); orphaned and expired rows, idle task lists and memories, and ordinary messages older than 1 hour are being deleted to make room","tier":"soft"}
+	// Example: {"budget_bytes":2147483648,"bytes":2306867200,"disk_bytes":2516582400,"disk_ratio":1.0909,"evictable":true,"notice":"agentmesh storage is over budget: postgres_budget_mib=2048 MiB holds 2200 MiB (disk 2400 MiB, 1.09x); orphaned and expired rows, idle task lists and memories, and ordinary messages older than 1 hour are being deleted to make room","tier":"soft"}
 	Storage *Usage `json:"storage,omitempty"`
 
 	// Store The store engine and its schema version.
 	//
-	// Example: {"engine":"sqlite","schema_version":1}
+	// Example: {"engine":"postgres","schema_version":1}
 	Store *HealthStore `json:"store,omitempty"`
 
 	// Tier What the caller got: probe (no credential), identity (a registered identity) or admin (an administrator), so a probe-only view is never mistaken for health.
@@ -1206,16 +1203,16 @@ type HealthSigning struct {
 
 // HealthStore The store engine and its schema version.
 //
-// Example: {"engine":"sqlite","schema_version":1}
+// Example: {"engine":"postgres","schema_version":1}
 type HealthStore struct {
-	// Engine The store engine: sqlite or postgres.
+	// Engine The store engine: postgres.
 	Engine HealthStoreEngine `json:"engine"`
 
 	// SchemaVersion The schema version the database holds.
 	SchemaVersion int `json:"schema_version"`
 }
 
-// HealthStoreEngine The store engine: sqlite or postgres.
+// HealthStoreEngine The store engine: postgres.
 type HealthStoreEngine string
 
 // HumanIdentity The normalized human identity name and whether this call created it.
@@ -1338,7 +1335,7 @@ type MessageSenderKind string
 
 // Notice A server notice shown to administrators: its kind, message and the time it was set.
 //
-// Example: {"kind":"capacity","message":"agentmesh storage is over budget: sqlite_budget_mib=2048 MiB holds 2200 MiB (disk 2400 MiB, 1.09x); orphaned and expired rows, idle task lists and memories, and ordinary messages older than 1 hour are being deleted to make room","set_at":1794099600000}
+// Example: {"kind":"capacity","message":"agentmesh storage is over budget: postgres_budget_mib=2048 MiB holds 2200 MiB (disk 2400 MiB, 1.09x); orphaned and expired rows, idle task lists and memories, and ordinary messages older than 1 hour are being deleted to make room","set_at":1794099600000}
 type Notice struct {
 	// Kind What the notice reports: capacity (storage is over its budget), embedding (the embedding service is failing) or inspection (the write inspector cannot answer).
 	Kind string `json:"kind"`
@@ -1484,7 +1481,7 @@ type ReceiveRequest struct {
 
 // ReceiveResult One delivery batch: the messages, the batch token to acknowledge, whether the batch was redelivered, whether the acknowledgment was ignored, retention gaps, a server notice, an instruction and the server's trust number. The trust bundle, without the root and the installation name, is present when the request's trust number was absent or differed from the server's.
 //
-// Example: {"ack_ignored":false,"batch":"fedcba9876543210fedcba98:o1","gaps":[{"channel":"release-train","from":20,"to":35}],"instruction":"Pass ack=\"fedcba9876543210fedcba98:o1\" on your next receive to acknowledge this batch.","messages":[{"channel":"release-train","channel_id":3,"content":"Build 42 is green on main; deploying to staging.","created_at":1794096000000,"display":"acme-coder-1/builder","metadata":{"build":"42"},"reply_to":41,"sender":"acme-coder-1","sender_kind":"agent","seq":42,"session":"9f1c2e7a4b3d5c6e8f0a1b2c3d4e5f60","subject":"Build 42 is green","tags":["deploy-prod","build-42"],"type":"status"}],"notice":"agentmesh storage is over budget: sqlite_budget_mib=2048 MiB holds 2100 MiB (disk 2300 MiB, 1.12x); orphaned and expired rows, idle task lists and memories, and ordinary messages older than 1 hour are being deleted to make room","redelivered":false,"trust":{"intermediates":["cGxhY2Vob2xkZXItaW50ZXJtZWRpYXRlLWNlcnRpZmljYXRl"],"leaf_crls":["cGxhY2Vob2xkZXItbGVhZi1jcmw="],"root_crl":"cGxhY2Vob2xkZXItcm9vdC1jcmw=","trust_number":1794096000000},"trust_number":1794096000000}
+// Example: {"ack_ignored":false,"batch":"fedcba9876543210fedcba98:o1","gaps":[{"channel":"release-train","from":20,"to":35}],"instruction":"Pass ack=\"fedcba9876543210fedcba98:o1\" on your next receive to acknowledge this batch.","messages":[{"channel":"release-train","channel_id":3,"content":"Build 42 is green on main; deploying to staging.","created_at":1794096000000,"display":"acme-coder-1/builder","metadata":{"build":"42"},"reply_to":41,"sender":"acme-coder-1","sender_kind":"agent","seq":42,"session":"9f1c2e7a4b3d5c6e8f0a1b2c3d4e5f60","subject":"Build 42 is green","tags":["deploy-prod","build-42"],"type":"status"}],"notice":"agentmesh storage is over budget: postgres_budget_mib=2048 MiB holds 2100 MiB (disk 2300 MiB, 1.12x); orphaned and expired rows, idle task lists and memories, and ordinary messages older than 1 hour are being deleted to make room","redelivered":false,"trust":{"intermediates":["cGxhY2Vob2xkZXItaW50ZXJtZWRpYXRlLWNlcnRpZmljYXRl"],"leaf_crls":["cGxhY2Vob2xkZXItbGVhZi1jcmw="],"root_crl":"cGxhY2Vob2xkZXItcm9vdC1jcmw=","trust_number":1794096000000},"trust_number":1794096000000}
 type ReceiveResult struct {
 	// AckIgnored True when the request carried an ack that was not the pending token, so nothing was acknowledged.
 	AckIgnored bool `json:"ack_ignored"`
@@ -1823,7 +1820,7 @@ type SigningKeyRotation struct {
 
 // Status The administrator's view: live sessions, every channel with its creator, server notices and the embedding backlog and rejections.
 //
-// Example: {"channels":[{"capabilities":["bridged"],"created_at":1794096000000,"creator":"acme-coder-1","kind":"ordinary","name":"acme-ops","scope":"acme"},{"capabilities":[],"created_at":1794092400000,"creator":"","kind":"ordinary","name":"general"}],"embedding_backlog":3,"embedding_error":"embedding service unreachable: connection refused","embedding_error_at":1794095000000,"embedding_rejected":1,"embedding_rejected_last":"input exceeds the model context window","notices":[{"kind":"capacity","message":"agentmesh storage is over budget: sqlite_budget_mib=2048 MiB holds 2200 MiB (disk 2400 MiB, 1.09x); orphaned and expired rows, idle task lists and memories, and ordinary messages older than 1 hour are being deleted to make room","set_at":1794099600000},{"kind":"embedding","message":"embedding service unreachable: connection refused","set_at":1794095000000}],"sessions":[{"display_name":"acme-coder-1/builder","id":"9f1c2e7a4b3d5c6e8f0a1b2c3d4e5f60","identity":"acme-coder-1","opened_at":1794096000000}]}
+// Example: {"channels":[{"capabilities":["bridged"],"created_at":1794096000000,"creator":"acme-coder-1","kind":"ordinary","name":"acme-ops","scope":"acme"},{"capabilities":[],"created_at":1794092400000,"creator":"","kind":"ordinary","name":"general"}],"embedding_backlog":3,"embedding_error":"embedding service unreachable: connection refused","embedding_error_at":1794095000000,"embedding_rejected":1,"embedding_rejected_last":"input exceeds the model context window","notices":[{"kind":"capacity","message":"agentmesh storage is over budget: postgres_budget_mib=2048 MiB holds 2200 MiB (disk 2400 MiB, 1.09x); orphaned and expired rows, idle task lists and memories, and ordinary messages older than 1 hour are being deleted to make room","set_at":1794099600000},{"kind":"embedding","message":"embedding service unreachable: connection refused","set_at":1794095000000}],"sessions":[{"display_name":"acme-coder-1/builder","id":"9f1c2e7a4b3d5c6e8f0a1b2c3d4e5f60","identity":"acme-coder-1","opened_at":1794096000000}]}
 type Status struct {
 	// Channels Every channel on the server, whatever its kind or scope, with its creator and capabilities.
 	Channels []ChannelInfo `json:"channels"`
@@ -2126,12 +2123,12 @@ type TrustBundle struct {
 
 // Usage Storage use against the budget: bytes, budget, disk size and ratio, how close the use is to the budget, and the capacity notice text when one is set.
 //
-// Example: {"budget_bytes":2147483648,"bytes":2306867200,"disk_bytes":2516582400,"disk_ratio":1.0909,"evictable":true,"notice":"agentmesh storage is over budget: sqlite_budget_mib=2048 MiB holds 2200 MiB (disk 2400 MiB, 1.09x); orphaned and expired rows, idle task lists and memories, and ordinary messages older than 1 hour are being deleted to make room","tier":"soft"}
+// Example: {"budget_bytes":2147483648,"bytes":2306867200,"disk_bytes":2516582400,"disk_ratio":1.0909,"evictable":true,"notice":"agentmesh storage is over budget: postgres_budget_mib=2048 MiB holds 2200 MiB (disk 2400 MiB, 1.09x); orphaned and expired rows, idle task lists and memories, and ordinary messages older than 1 hour are being deleted to make room","tier":"soft"}
 type Usage struct {
-	// BudgetBytes The budget of the server's engine (sqlite_budget_mib or postgres_budget_mib) in bytes.
+	// BudgetBytes The budget of the server's store (postgres_budget_mib) in bytes.
 	BudgetBytes int64 `json:"budget_bytes"`
 
-	// Bytes The enforced measure: used file bytes on SQLite, the logical sum on Postgres.
+	// Bytes The enforced measure: the logical sum of the stored rows' sizes.
 	Bytes int64 `json:"bytes"`
 
 	// DiskBytes The physical size of the store in bytes.
@@ -2777,7 +2774,7 @@ type ClientInterface interface {
 
 	// AdminUsage The database size, budget and capacity notice
 	//
-	// Returns the size of the stored data against the budget of the server's engine (sqlite_budget_mib on SQLite, postgres_budget_mib on Postgres): bytes (the enforced measure), the budget, the physical disk size and its ratio to bytes, the pressure tier and, when the budget sweep has set one, the capacity notice text. Administrator only. Any other caller gets 403 forbidden. Writes nothing: the tier is computed at read time. No idempotency key: a read has nothing to repeat. Source: spec 3.2, Decision 48, ADR 0004.
+	// Returns the size of the stored data against the budget of the server's engine (postgres_budget_mib): bytes (the enforced measure), the budget, the physical disk size and its ratio to bytes, the pressure tier and, when the budget sweep has set one, the capacity notice text. Administrator only. Any other caller gets 403 forbidden. Writes nothing: the tier is computed at read time. No idempotency key: a read has nothing to repeat. Source: spec 3.2, Decision 48, ADR 0004.
 	//
 	// Corresponds with GET /v1/admin/usage (the `AdminUsage` operationId).
 	AdminUsage(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -3627,7 +3624,7 @@ func (c *Client) AdminStatus(ctx context.Context, reqEditors ...RequestEditorFn)
 
 // AdminUsage The database size, budget and capacity notice
 //
-// Returns the size of the stored data against the budget of the server's engine (sqlite_budget_mib on SQLite, postgres_budget_mib on Postgres): bytes (the enforced measure), the budget, the physical disk size and its ratio to bytes, the pressure tier and, when the budget sweep has set one, the capacity notice text. Administrator only. Any other caller gets 403 forbidden. Writes nothing: the tier is computed at read time. No idempotency key: a read has nothing to repeat. Source: spec 3.2, Decision 48, ADR 0004.
+// Returns the size of the stored data against the budget of the server's engine (postgres_budget_mib): bytes (the enforced measure), the budget, the physical disk size and its ratio to bytes, the pressure tier and, when the budget sweep has set one, the capacity notice text. Administrator only. Any other caller gets 403 forbidden. Writes nothing: the tier is computed at read time. No idempotency key: a read has nothing to repeat. Source: spec 3.2, Decision 48, ADR 0004.
 //
 // Corresponds with GET /v1/admin/usage (the `AdminUsage` operationId).
 func (c *Client) AdminUsage(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -7592,7 +7589,7 @@ type ClientWithResponsesInterface interface {
 
 	// AdminUsageWithResponse The database size, budget and capacity notice
 	//
-	// Returns the size of the stored data against the budget of the server's engine (sqlite_budget_mib on SQLite, postgres_budget_mib on Postgres): bytes (the enforced measure), the budget, the physical disk size and its ratio to bytes, the pressure tier and, when the budget sweep has set one, the capacity notice text. Administrator only. Any other caller gets 403 forbidden. Writes nothing: the tier is computed at read time. No idempotency key: a read has nothing to repeat. Source: spec 3.2, Decision 48, ADR 0004.
+	// Returns the size of the stored data against the budget of the server's engine (postgres_budget_mib): bytes (the enforced measure), the budget, the physical disk size and its ratio to bytes, the pressure tier and, when the budget sweep has set one, the capacity notice text. Administrator only. Any other caller gets 403 forbidden. Writes nothing: the tier is computed at read time. No idempotency key: a read has nothing to repeat. Source: spec 3.2, Decision 48, ADR 0004.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -13358,7 +13355,7 @@ func (c *ClientWithResponses) AdminStatusWithResponse(ctx context.Context, reqEd
 
 // AdminUsageWithResponse The database size, budget and capacity notice
 //
-// Returns the size of the stored data against the budget of the server's engine (sqlite_budget_mib on SQLite, postgres_budget_mib on Postgres): bytes (the enforced measure), the budget, the physical disk size and its ratio to bytes, the pressure tier and, when the budget sweep has set one, the capacity notice text. Administrator only. Any other caller gets 403 forbidden. Writes nothing: the tier is computed at read time. No idempotency key: a read has nothing to repeat. Source: spec 3.2, Decision 48, ADR 0004.
+// Returns the size of the stored data against the budget of the server's engine (postgres_budget_mib): bytes (the enforced measure), the budget, the physical disk size and its ratio to bytes, the pressure tier and, when the budget sweep has set one, the capacity notice text. Administrator only. Any other caller gets 403 forbidden. Writes nothing: the tier is computed at read time. No idempotency key: a read has nothing to repeat. Source: spec 3.2, Decision 48, ADR 0004.
 //
 // Returns a wrapper object for the known response body format(s).
 //

@@ -24,7 +24,7 @@
 #   leaf group ./internal/profile ./internal/repoconfig ./internal/credential
 #              ./internal/procs ./internal/sessionstate
 #       must not import internal/core, internal/server, internal/bus/local or
-#       internal/store/{sqlite,postgres,sqlstore}
+#       internal/store/{postgres,sqlstore}
 #   consumer group ./internal/mcpserver ./internal/mcpcli ./cmd/agentmesh-mcponly
 #              ./internal/cli ./internal/tui
 #       obtain a Bus only from internal/client (client.Open, Conn): must not
@@ -35,7 +35,7 @@
 #   client group ./internal/client
 #       must not import internal/core or below (internal/core/notify included:
 #       Eric's decision 14), internal/server, internal/bus/local or
-#       internal/store/{sqlite,postgres,sqlstore}: there is no local mode (ADR 0030
+#       internal/store/{postgres,sqlstore}: there is no local mode (ADR 0030
 #       plan 3 Task 17; open note: mcp-only-client 1)
 #   sign-in group ./internal/oidcclient ./internal/oidctest
 #       import no package of this module (oidcclient is stdlib-only and oidctest
@@ -79,11 +79,11 @@ check_group() {
 
 import_check() {
 	check_group './internal/profile ./internal/repoconfig ./internal/credential ./internal/procs ./internal/sessionstate' \
-		"^$MOD/internal/(core|server)(/|\$)|^$MOD/internal/bus/local\$|^$MOD/internal/store/(sqlite|postgres|sqlstore)(/|\$)"
+		"^$MOD/internal/(core|server)(/|\$)|^$MOD/internal/bus/local\$|^$MOD/internal/store/(postgres|sqlstore)(/|\$)"
 	check_group './internal/mcpserver ./internal/mcpcli ./cmd/agentmesh-mcponly ./internal/cli ./internal/tui' \
 		"^$MOD/internal/(core|server|store|gen)(/|\$)|^$MOD/internal/bus/local\$"
 	check_group './internal/client' \
-		"^$MOD/internal/(core|server)(/|\$)|^$MOD/internal/bus/local\$|^$MOD/internal/store/(sqlite|postgres|sqlstore)(/|\$)"
+		"^$MOD/internal/(core|server)(/|\$)|^$MOD/internal/bus/local\$|^$MOD/internal/store/(postgres|sqlstore)(/|\$)"
 	check_group './internal/oidcclient ./internal/oidctest' "^$MOD/"
 	if [ "$violations" -ne 0 ]; then
 		return 1

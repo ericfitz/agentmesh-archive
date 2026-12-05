@@ -40,7 +40,7 @@ func TestHealthRejectsUnknownEnums(t *testing.T) {
 
 func TestHealthConvertsEveryMember(t *testing.T) {
 	body := `{"status":"degraded","tier":"admin","version":"v1","protocol_version":"1.0.0","now":9,"started_at":3,
-	"store":{"engine":"sqlite","schema_version":1},
+	"store":{"engine":"postgres","schema_version":1},
 	"embeddings":{"state":"failing","backlog":2,"rejected":1,"model":"m","last_error":"e","last_error_at":4,"rejected_last":"r"},
 	"storage":{"bytes":10,"budget_bytes":20,"evictable":true,"notice":"n","disk_bytes":30,"disk_ratio":3,"tier":"soft"},
 	"notices":[{"kind":"capacity","message":"full","set_at":5}],
@@ -52,7 +52,7 @@ func TestHealthConvertsEveryMember(t *testing.T) {
 	}
 	m := h.Maintenance
 	if h.Status != ab2bus.HealthDegraded || h.Tier != ab2bus.TierAdmin || h.Version != "v1" || h.ProtocolVersion != "1.0.0" || h.Now != 9 || h.StartedAt != 3 ||
-		h.Store == nil || *h.Store != (ab2bus.HealthStore{Engine: "sqlite", SchemaVersion: 1}) ||
+		h.Store == nil || *h.Store != (ab2bus.HealthStore{Engine: "postgres", SchemaVersion: 1}) ||
 		h.Embeddings == nil || *h.Embeddings != (ab2bus.HealthEmbeddings{State: ab2bus.EmbeddingsFailing, Backlog: 2, Rejected: 1, Model: "m", LastError: "e", LastErrorAt: 4, RejectedLast: "r"}) ||
 		h.Storage == nil || *h.Storage != (ab2bus.Usage{Bytes: 10, BudgetBytes: 20, Evictable: true, Notice: "n", DiskBytes: 30, DiskRatio: 3, Tier: ab2bus.PressureSoft}) ||
 		len(h.Notices) != 1 || h.Notices[0] != (ab2bus.Notice{Kind: "capacity", Message: "full", SetAt: 5}) ||
@@ -72,5 +72,24 @@ func TestHealthWithoutProtocolVersion(t *testing.T) {
 	}
 	if h.ProtocolVersion != "" || h.Version != "v" {
 		t.Fatalf("converted = %+v", h)
+	}
+}
+
+// TestEngineEnumIsPostgres: postgres is the one store engine (ADR 0030); a
+// server that answers sqlite speaks another protocol.
+func TestEngineEnumIsPostgres(t *testing.T) {
+	body := func(engine string) string {
+		return `{"status":"ok","tier":"identity","version":"v","now":1,"store":{"engine":"` + engine + `","schema_version":1}}`
+	}
+	c := &canned{status: 200, ctype: "application/json", body: body("postgres")}
+	h, err := newBus(t, c).Health(context.Background())
+	if err != nil || h.Store == nil || h.Store.Engine != "postgres" {
+		t.Fatalf("postgres: %+v, %v", h, err)
+	}
+	c = &canned{status: 200, ctype: "application/json", body: body("sqlite")}
+	_, err = newBus(t, c).Health(context.Background())
+	be := asBusError(t, err)
+	if be.Code != ab2bus.CodeInternal || !strings.Contains(be.Message, "store.engine") || !strings.Contains(be.Message, "sqlite") {
+		t.Fatalf("sqlite: err = %+v, want internal naming store.engine", be)
 	}
 }

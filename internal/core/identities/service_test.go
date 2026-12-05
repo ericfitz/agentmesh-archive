@@ -903,8 +903,8 @@ func TestMakeAdminAndResetCredentialRefuseUnregistered(t *testing.T) {
 // EnsureGeneral that Register and CreateIdentity run first, which would
 // swallow the fault); the next `limit` (all when limit < 0) are faulted.
 // after runs once, outside any transaction, after the first faulted
-// transaction returned: that is where the winner's rows are written, since on
-// SQLite a write inside the attempt would wait on its immediate lock.
+// transaction returned: that is where the winner's rows are written, so the
+// winner's write does not run inside the loser's attempt.
 type conflictStore struct {
 	store.Store
 
@@ -956,7 +956,7 @@ func (c *conflictStore) Tx(ctx context.Context, fn func(context.Context, store.T
 	return err
 }
 
-// newConflictSvc is two Cores over one SQLite file: loser runs over the
+// newConflictSvc is two Cores over one Postgres schema: loser runs over the
 // conflictStore, winner over the raw Store (its writes are not counted and
 // never faulted).
 func newConflictSvc(t *testing.T) (loser, winner Service, cs *conflictStore) {

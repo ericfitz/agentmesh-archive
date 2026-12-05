@@ -31,7 +31,7 @@ func (s Service) unavailable(err error) error {
 		return &bus.Error{Code: bus.CodeUnavailable, Retryable: true, Message: "store unreachable"}
 	}
 	// The probe tier is unauthenticated, so the driver text (a Postgres
-	// error names host, user and database; SQLite the file path) goes to the
+	// error names host, user and database) goes to the
 	// log and never to the caller.
 	s.Log.Error("health: store unreachable", "err", err)
 	return &bus.Error{Code: bus.CodeUnavailable, Retryable: true, Message: "store unreachable"}

@@ -3,12 +3,26 @@ package sqlstore
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
+	"errors"
 	"testing"
 	"time"
 
 	"github.com/jmoiron/sqlx"
-	_ "modernc.org/sqlite" // the driver behind the pinned connection
 )
+
+// stubConnector hands out connections that run nothing: the test pins one and
+// the hanging Locker never touches it.
+type stubConnector struct{}
+
+func (stubConnector) Connect(context.Context) (driver.Conn, error) { return stubConn{}, nil }
+func (stubConnector) Driver() driver.Driver                        { return nil }
+
+type stubConn struct{}
+
+func (stubConn) Prepare(string) (driver.Stmt, error) { return nil, errors.New("stub") }
+func (stubConn) Close() error                        { return nil }
+func (stubConn) Begin() (driver.Tx, error)           { return nil, errors.New("stub") }
 
 // hangingLocker is a Locker whose Unlock never answers until its context
 // ends: a Postgres server that became unreachable while the lock was held.
@@ -25,10 +39,7 @@ func TestCloseReleasesLocksWithinADeadline(t *testing.T) {
 	old := releaseTimeout
 	releaseTimeout = 100 * time.Millisecond
 	t.Cleanup(func() { releaseTimeout = old })
-	db, err := sqlx.Open("sqlite", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := sqlx.NewDb(sql.OpenDB(stubConnector{}), "pgx")
 	s := &Store{db: db, d: hangingLocker{}, held: map[string]string{}, conns: map[string]*sql.Conn{}}
 	if held, err := s.TryLock(context.Background(), "maintenance", "a", 1, 2); err != nil || !held {
 		t.Fatalf("TryLock = %v, %v; want true", held, err)

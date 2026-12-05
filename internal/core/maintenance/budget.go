@@ -80,9 +80,9 @@ type sweepStep struct {
 // inside IdleWindowHours is never offered.
 //
 // The counted bytes (the Store's size_bytes sums, cascades included) are what
-// the allowance spends, so a measure that does not fall at once (SQLite pages
-// not yet reclaimed, Postgres bloat) cannot make one tick delete everything.
-// Where the measure is not Logical (SQLite) the sweep also reclaims freed pages
+// the allowance spends, so a measure that does not fall at once (Postgres
+// bloat) cannot make one tick delete everything.
+// Where the measure is not Logical the sweep also reclaims freed pages
 // and re-reads usage before each chunk, so it ends at the target without
 // waiting for the allowance. The sweep logs a warning when it deleted rows and
 // usage did not fall.

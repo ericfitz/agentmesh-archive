@@ -15,8 +15,7 @@ type Meta interface {
 	SetNotice(ctx context.Context, n Notice) error
 	ClearNotice(ctx context.Context, kind string) error
 	Notice(ctx context.Context, kind string) (Notice, bool, error)
-	// ResetData deletes every row of notices, messages (explicitly and first,
-	// so SQLite's messages_ad trigger keeps messages_fts in step), channels
+	// ResetData deletes every row of notices, messages (explicitly and first), channels
 	// (channel_acl, subscriptions, session_cursors, message_tags, embeddings
 	// and embed_failures cascade), subscriptions, tag_subscriptions
 	// (tag_subscription_tags cascades), sessions, memory_access, receipts and agent_statuses.

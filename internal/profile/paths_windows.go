@@ -25,7 +25,7 @@ func ConfigDir(environ []string) (string, error) {
 }
 
 // DataDir is %AGENTMESH_DATA_DIR%, else %LOCALAPPDATA%\agentmesh (Local, not
-// Roaming: the SQLite database must not roam with a domain profile), else
+// Roaming: the data directory must not roam with a domain profile), else
 // <home>\AppData\Local\agentmesh.
 func DataDir(environ []string) (string, error) {
 	if d, ok := Getenv(environ, "AGENTMESH_DATA_DIR"); ok {

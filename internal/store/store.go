@@ -6,7 +6,6 @@ import "context"
 type Engine string
 
 const (
-	EngineSQLite   Engine = "sqlite"
 	EnginePostgres Engine = "postgres"
 )
 
@@ -18,8 +17,8 @@ type Store interface {
 	// complete returns ErrRetryable (Decision 69). An error from any method
 	// ends the transaction, so fn must return it: on Postgres a failed
 	// statement (a mapped ErrConflict or ErrNotFound among them) aborts the
-	// transaction and the next statement fails, while SQLite would carry on,
-	// so a caller that swallows the error and continues diverges by engine.
+	// transaction and the next statement fails, so a caller must not swallow
+	// the error and continue.
 	// To treat ErrConflict as success, run the statement in a transaction of
 	// its own.
 	Tx(ctx context.Context, fn func(ctx context.Context, tx Tx) error) error

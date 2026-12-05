@@ -37,8 +37,8 @@ func ValidPressureTier(t PressureTier) bool {
 }
 
 // Usage is the stored data's size against the budget of the store's engine,
-// and the capacity notice. Bytes is the enforced measure: used file bytes on
-// SQLite, the logical sum on Postgres. Evictable: a budget is enforced, always
+// and the capacity notice. Bytes is the enforced measure: the logical sum
+// on Postgres. Evictable: a budget is enforced, always
 // true in this release. DiskBytes is the physical size and DiskRatio is
 // DiskBytes / Bytes (0 when Bytes is 0). Tier is how close Bytes is to the
 // budget. Notice is the capacity notice text when one is set.

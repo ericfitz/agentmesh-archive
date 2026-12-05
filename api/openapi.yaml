@@ -2255,7 +2255,7 @@ paths:
       tags: [admin]
       description: >-
         Returns the size of the stored data against the budget of the server's engine
-        (sqlite_budget_mib on SQLite, postgres_budget_mib on Postgres): bytes (the enforced
+        (postgres_budget_mib): bytes (the enforced
         measure), the budget, the physical disk size and its ratio to bytes, the pressure
         tier and, when the budget sweep has set one, the capacity notice text. Administrator
         only. Any other caller gets 403 forbidden. Writes nothing: the tier is computed at
@@ -3276,7 +3276,7 @@ components:
             type: urn:agentmesh:problem:internal
             title: 'Internal Server Error'
             status: 500
-            detail: 'database disk image is malformed (11) (SQLITE_CORRUPT)'
+            detail: 'ERROR: could not read block 4 in file "base/16384/16411": read only 0 of 8192 bytes (SQLSTATE XX001)'
             instance: /v1/channels
             code: internal
             retryable: true
@@ -3952,7 +3952,7 @@ components:
           - channel: release-train
             from: 20
             to: 35
-        notice: "agentmesh storage is over budget: sqlite_budget_mib=2048 MiB holds 2100 MiB (disk 2300 MiB, 1.12x); orphaned and expired rows, idle task lists and memories, and ordinary messages older than 1 hour are being deleted to make room"
+        notice: "agentmesh storage is over budget: postgres_budget_mib=2048 MiB holds 2100 MiB (disk 2300 MiB, 1.12x); orphaned and expired rows, idle task lists and memories, and ordinary messages older than 1 hour are being deleted to make room"
         instruction: 'Pass ack="fedcba9876543210fedcba98:o1" on your next receive to acknowledge this batch.'
         trust_number: 1794096000000
         trust:
@@ -4857,7 +4857,7 @@ components:
     Notice:
       example:
         kind: capacity
-        message: "agentmesh storage is over budget: sqlite_budget_mib=2048 MiB holds 2200 MiB (disk 2400 MiB, 1.09x); orphaned and expired rows, idle task lists and memories, and ordinary messages older than 1 hour are being deleted to make room"
+        message: "agentmesh storage is over budget: postgres_budget_mib=2048 MiB holds 2200 MiB (disk 2400 MiB, 1.09x); orphaned and expired rows, idle task lists and memories, and ordinary messages older than 1 hour are being deleted to make room"
         set_at: 1794099600000
       description: "A server notice shown to administrators: its kind, message and the time it was set."
       type: object
@@ -4894,7 +4894,7 @@ components:
             created_at: 1794092400000
         notices:
           - kind: capacity
-            message: "agentmesh storage is over budget: sqlite_budget_mib=2048 MiB holds 2200 MiB (disk 2400 MiB, 1.09x); orphaned and expired rows, idle task lists and memories, and ordinary messages older than 1 hour are being deleted to make room"
+            message: "agentmesh storage is over budget: postgres_budget_mib=2048 MiB holds 2200 MiB (disk 2400 MiB, 1.09x); orphaned and expired rows, idle task lists and memories, and ordinary messages older than 1 hour are being deleted to make room"
             set_at: 1794099600000
           - kind: embedding
             message: "embedding service unreachable: connection refused"
@@ -4947,7 +4947,7 @@ components:
         disk_bytes: 2516582400
         disk_ratio: 1.0909
         tier: soft
-        notice: "agentmesh storage is over budget: sqlite_budget_mib=2048 MiB holds 2200 MiB (disk 2400 MiB, 1.09x); orphaned and expired rows, idle task lists and memories, and ordinary messages older than 1 hour are being deleted to make room"
+        notice: "agentmesh storage is over budget: postgres_budget_mib=2048 MiB holds 2200 MiB (disk 2400 MiB, 1.09x); orphaned and expired rows, idle task lists and memories, and ordinary messages older than 1 hour are being deleted to make room"
       description: "Storage use against the budget: bytes, budget, disk size and ratio, how close the use is to the budget, and the capacity notice text when one is set."
       type: object
       required: [bytes, budget_bytes, evictable, disk_bytes, disk_ratio, tier]
@@ -4955,11 +4955,11 @@ components:
         bytes:
           type: integer
           format: int64
-          description: "The enforced measure: used file bytes on SQLite, the logical sum on Postgres."
+          description: "The enforced measure: the logical sum of the stored rows' sizes."
         budget_bytes:
           type: integer
           format: int64
-          description: "The budget of the server's engine (sqlite_budget_mib or postgres_budget_mib) in bytes."
+          description: "The budget of the server's store (postgres_budget_mib) in bytes."
         evictable:
           type: boolean
           description: "True when a budget is enforced, which it always is in this release."
@@ -4987,7 +4987,7 @@ components:
         now: 1794096000000
         started_at: 1794092400000
         store:
-          engine: sqlite
+          engine: postgres
           schema_version: 1
         embeddings:
           state: failing
@@ -5167,7 +5167,7 @@ components:
           description: "Why signing has stopped: intermediate_expired, intermediate_revoked, root_expired or root_not_yet_valid; absent while the server signs."
     HealthStore:
       example:
-        engine: sqlite
+        engine: postgres
         schema_version: 1
       description: The store engine and its schema version.
       type: object
@@ -5175,8 +5175,8 @@ components:
       properties:
         engine:
           type: string
-          description: "The store engine: sqlite or postgres."
-          enum: [sqlite, postgres]
+          description: "The store engine: postgres."
+          enum: [postgres]
         schema_version:
           type: integer
           description: "The schema version the database holds."

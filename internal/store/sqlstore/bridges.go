@@ -65,7 +65,7 @@ func (t *tx) CreateBridge(ctx context.Context, b store.Bridge) (store.Bridge, er
 	err := t.getW(ctx, &id, "INSERT INTO bridges (channel_id, channel_name, scope, slack_channel_id, slack_name, state, cursor_ts, created_at) VALUES (?, ?, ?, ?, ?, 'creating', ?, ?) RETURNING id",
 		b.ChannelID, b.ChannelName, b.Scope, b.SlackChannelID, b.SlackName, b.CursorTS, b.CreatedAt)
 	if isConflict(err) {
-		if uniqueOn(err, "bridges.slack_channel_id", "bridges_slack_channel") {
+		if uniqueOn(err, "bridges_slack_channel") {
 			return store.Bridge{}, fmt.Errorf("%w: Slack channel %q is already used by another bridge", store.ErrConflict, b.SlackChannelID)
 		}
 		return store.Bridge{}, fmt.Errorf("%w: channel %q is already bridged", store.ErrConflict, b.ChannelName)

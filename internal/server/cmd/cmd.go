@@ -236,10 +236,7 @@ func run(ctx context.Context, args []string, environ []string, stdout, stderr io
 	notifier, closeNotifier := storeNotifier(ctx, cfg, logger)
 	defer closeNotifier()
 
-	engine := "postgres"
-	if cfg.SQLite != "" {
-		engine = "sqlite"
-	}
+	const engine = "postgres"
 	err = serve(ctx, Config{
 		Listen:       cfg.Listen,
 		Listener:     ln,
@@ -303,12 +300,8 @@ func startupLevel(l slog.Level) slog.Level {
 // storeNotifier is the Notifier Serve gets for cfg's store, and the function
 // that ends it. A Postgres store shares hints across replicas through
 // LISTEN/NOTIFY (Decision 52), so it gets a pgnotify listener that lives as
-// long as Run; SQLite gets nil, Serve's in-process Memory (Milestone 4 choice
-// 14: two servers over one SQLite file do not share hints).
+// long as Run.
 func storeNotifier(ctx context.Context, cfg config.Config, logger *slog.Logger) (notify.Notifier, func()) {
-	if cfg.Postgres == "" {
-		return nil, func() {}
-	}
 	l := pgnotify.New(ctx, cfg.Postgres, pgnotify.Options{Logger: logger})
 	return l, l.Close
 }

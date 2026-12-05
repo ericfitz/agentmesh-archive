@@ -252,7 +252,7 @@ func TestFailedRefreshDoesNotSpin(t *testing.T) {
 
 // TestStderrTeeSkipsShownRecords (issue #76 item 4): a Warn that carries
 // client.AttrShown (its text already reached the user as a notice) is recorded
-// in the log but not printed again; a Warn without it (the SQLite open warning)
+// in the log but not printed again; a Warn without it (a store open warning)
 // is printed once; nothing prints once the screen is up.
 func TestStderrTeeSkipsShownRecords(t *testing.T) {
 	var logBuf, errBuf bytes.Buffer
@@ -264,14 +264,14 @@ func TestStderrTeeSkipsShownRecords(t *testing.T) {
 	}
 	lg := slog.New(tee)
 	lg.Warn("root replaced", client.AttrShown, true, "profile", "p")
-	lg.Warn("sqlite open warning", "path", "x")
+	lg.Warn("store open warning", "path", "x")
 	if got := strings.Count(errBuf.String(), "root replaced"); got != 0 {
 		t.Fatalf("a shown record reached stderr %d times: %q", got, errBuf.String())
 	}
-	if got := strings.Count(errBuf.String(), "sqlite open warning"); got != 1 {
+	if got := strings.Count(errBuf.String(), "store open warning"); got != 1 {
 		t.Fatalf("the unshown warning reached stderr %d times: %q", got, errBuf.String())
 	}
-	if !strings.Contains(logBuf.String(), "root replaced") || !strings.Contains(logBuf.String(), "sqlite open warning") {
+	if !strings.Contains(logBuf.String(), "root replaced") || !strings.Contains(logBuf.String(), "store open warning") {
 		t.Fatalf("log lacks a record: %q", logBuf.String())
 	}
 	up.Store(true)

@@ -35,7 +35,7 @@ import (
 	"github.com/ericfitz/agentmesh/internal/server/config"
 )
 
-var listeningRE = regexp.MustCompile(`agentmesh server listening on (\S+) \((sqlite|postgres), registration (\S+), issuer (\S+), leaf (\S+) until (\S+)\)`)
+var listeningRE = regexp.MustCompile(`agentmesh server listening on (\S+) \((postgres), registration (\S+), issuer (\S+), leaf (\S+) until (\S+)\)`)
 
 // startupMessages returns the "msg" of each JSON record on stdout, one per
 // line, so a match is on the decoded text: a Windows path in the record is
@@ -269,18 +269,14 @@ func wantBusCode(t *testing.T, err error, want bus.Code) {
 }
 
 func TestRunFlags(t *testing.T) {
-	// "both stores" keeps -sqlite: it tests the exactly-one rule, which goes
-	// with the SQLite code (Task 30).
-	tmp := filepath.Join(t.TempDir(), "ab2.db")
 	dsn := pgtest.DSN(t)
 	cases := []struct {
 		name string
 		args []string
 		errs []string
 	}{
-		{"none", nil, []string{"exactly one of sqlite or postgres is required"}},
-		{"both stores", []string{"-listen", "127.0.0.1:0", "-sqlite", tmp, "-postgres", "postgres://x"}, []string{"exactly one of sqlite or postgres is required"}},
-		{"no store", []string{"-listen", "127.0.0.1:0"}, []string{"exactly one of sqlite or postgres is required"}},
+		{"none", nil, []string{"postgres is required"}},
+		{"no store", []string{"-listen", "127.0.0.1:0"}, []string{"postgres is required"}},
 		{"no listen", []string{"-postgres", dsn}, []string{"listen is required, for example 127.0.0.1:0 (set listen)"}},
 		{"unknown flag", []string{"-frob"}, []string{"flag provided but not defined: -frob"}},
 		{"stray argument", []string{"-listen", "127.0.0.1:0", "-postgres", dsn, "extra"}, []string{`unexpected argument "extra"`}},
@@ -306,7 +302,7 @@ func TestRunFlags(t *testing.T) {
 			t.Errorf("-h usage lacks setting %q", s)
 		}
 	}
-	for _, f := range []string{"-listen", "-sqlite", "-postgres", "-config", "-registration", "-set"} {
+	for _, f := range []string{"-listen", "-postgres", "-config", "-registration", "-set"} {
 		if !strings.Contains(out, f) {
 			t.Errorf("-h usage lacks flag %s", f)
 		}
@@ -350,16 +346,11 @@ func TestRunConfiguresLogging(t *testing.T) {
 }
 
 // A Postgres store gets the LISTEN/NOTIFY listener (Decision 52), and the
-// close function Run defers stops it; SQLite gets none. The listener never
+// close function Run defers stops it. The listener never
 // fails on an unreachable server, so this needs no database.
 func TestStoreNotifier(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	n, closeN := storeNotifier(t.Context(), config.Config{SQLite: "ab2.db"}, logger)
-	closeN()
-	if n != nil {
-		t.Fatalf("sqlite notifier %T, want nil", n)
-	}
-	n, closeN = storeNotifier(t.Context(), config.Config{Postgres: "postgres://127.0.0.1:1/none?connect_timeout=1"}, logger)
+	n, closeN := storeNotifier(t.Context(), config.Config{Postgres: "postgres://127.0.0.1:1/none?connect_timeout=1"}, logger)
 	if _, ok := n.(*pgnotify.Listener); !ok {
 		closeN()
 		t.Fatalf("postgres notifier %T, want *pgnotify.Listener", n)

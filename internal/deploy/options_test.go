@@ -109,7 +109,7 @@ func TestParseUpRefusals(t *testing.T) {
 		{[]string{"-set", "a=" + secret + "\n"}, "newline"},
 		{[]string{"-set", "a=" + secret + "\x00"}, "NUL"},
 	}
-	for _, n := range []string{"listen", "postgres", "sqlite", "root_certificate_file", "intermediate_key_file", "intermediate_key_uri", "installation_name"} {
+	for _, n := range []string{"listen", "postgres", "root_certificate_file", "intermediate_key_file", "intermediate_key_uri", "installation_name"} {
 		cases = append(cases, struct {
 			args []string
 			want string

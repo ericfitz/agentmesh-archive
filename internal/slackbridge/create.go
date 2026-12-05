@@ -26,8 +26,9 @@ const (
 // an overlapping Create.
 const reserveAttempts = 3
 
-// createLease bounds the SQLite lease on a create; the Slack calls under it
-// are far shorter.
+// createLease is the lease length a create passes to TryLock (Postgres
+// ignores it: the lock lives as long as its session); the Slack calls under
+// it are far shorter.
 const createLease = 2 * time.Minute
 
 // human is a human identity that may post to the channel (write through any
@@ -126,7 +127,7 @@ func (s *Service) Create(ctx context.Context, admin string, in bus.CreateBridgeI
 // reserveAndOpen is steps 1 and 2, serialized within this process.
 //
 // Across replicas the two steps hold the Store lock "bridge-create:<channel
-// id>" (a lease of createLease on SQLite, the session on Postgres), so a
+// id>" (the session on Postgres), so a
 // resumed row and a fresh one never race for the Slack name; a held lock is a
 // retryable unavailable.
 func (s *Service) reserveAndOpen(ctx context.Context, in bus.CreateBridgeInput) (store.Bridge, reservation, error) {

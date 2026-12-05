@@ -11,7 +11,7 @@ import (
 
 // Usage is the administrator's usage reading (Decision 48). The admin check
 // and the capacity notice are one Store transaction; Store.Usage runs outside
-// it (a PRAGMA on SQLite). The budget is the one of the store's engine; only
+// it. The budget is the one of the store's engine; only
 // when the measure is over it does a second Read ask what eviction could still
 // delete (EvictionLeft), which decides the tier. usageDoc builds the document.
 func (s Service) Usage(ctx context.Context, identity string) (bus.Usage, error) {

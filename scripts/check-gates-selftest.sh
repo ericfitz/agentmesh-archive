@@ -1268,7 +1268,7 @@ block_slackbridge_catchup_before_drain() {
 # the import rule per group (the leaf group's internal/core row, the consumer
 # group's rows for internal/bus/local, internal/core, internal/server,
 # internal/gen and internal/store on mcpserver, mcpcli, cli and tui, the client
-# group's internal/core/channels and internal/store/sqlite rows), the log form's refusal of a
+# group's internal/core/channels and internal/store/postgres rows), the log form's refusal of a
 # missing or empty log, its counts on a synthetic log (and a deleted or failed
 # line), and the word check.
 M6_SEQUENCE_STEPS=(0-server 1-register 2-token 3-open-session 4-watch 5-send-from-another-identity 6-wake 7-receive 8-ack 9-stale-bearer-refreshes 10-mcp-over-stdio 11-stop-hook 12-watch-ends-only-by-signal 13-human-message-verified 14-tampered-human-row-dropped 15-rewound-human-message-silent)
@@ -1305,9 +1305,9 @@ block_m6_exit_script_fires() {
 	fi
 	deps_probe "$label" internal/profile/probe_m6.go "$m/internal/core" "deps_violation=$m/internal/profile imports $m/internal/core" m6-exit-checks.sh
 	deps_probe "$label" internal/mcpserver/probe_m6.go "$m/internal/gen" "deps_violation=$m/internal/mcpserver imports $m/internal/gen" m6-exit-checks.sh
-	deps_probe "$label" internal/cli/probe_m6.go "$m/internal/store/sqlite" "deps_violation=$m/internal/cli imports $m/internal/store/sqlite" m6-exit-checks.sh
+	deps_probe "$label" internal/cli/probe_m6.go "$m/internal/store/postgres" "deps_violation=$m/internal/cli imports $m/internal/store/postgres" m6-exit-checks.sh
 	deps_probe "$label" internal/client/probe_m6.go "$m/internal/core/channels" "deps_violation=$m/internal/client imports $m/internal/core/channels" m6-exit-checks.sh
-	deps_probe "$label" internal/client/probe_m6.go "$m/internal/store/sqlite" "deps_violation=$m/internal/client imports $m/internal/store/sqlite" m6-exit-checks.sh
+	deps_probe "$label" internal/client/probe_m6.go "$m/internal/store/postgres" "deps_violation=$m/internal/client imports $m/internal/store/postgres" m6-exit-checks.sh
 	deps_probe "$label" internal/oidcclient/probe_m6.go "$m/internal/bus" "deps_violation=$m/internal/oidcclient imports $m/internal/bus" m6-exit-checks.sh
 	deps_probe "$label" internal/oidctest/probe_m6.go "$m/internal/bus" "deps_violation=$m/internal/oidctest imports $m/internal/bus" m6-exit-checks.sh
 	deps_probe "$label" internal/mcpserver/probe_m6.go "$m/internal/bus/local" "deps_violation=$m/internal/mcpserver imports $m/internal/bus/local" m6-exit-checks.sh
@@ -1320,7 +1320,7 @@ block_m6_exit_script_fires() {
 	deps_probe "$label" internal/cli/probe_m6.go "$m/internal/core" "deps_violation=$m/internal/cli imports $m/internal/core" m6-exit-checks.sh
 	deps_probe "$label" internal/cli/probe_m6.go "$m/internal/server" "deps_violation=$m/internal/cli imports $m/internal/server" m6-exit-checks.sh
 	deps_probe "$label" internal/tui/probe_m6.go "$m/internal/gen" "deps_violation=$m/internal/tui imports $m/internal/gen" m6-exit-checks.sh
-	deps_probe "$label" internal/tui/probe_m6.go "$m/internal/store/sqlite" "deps_violation=$m/internal/tui imports $m/internal/store/sqlite" m6-exit-checks.sh
+	deps_probe "$label" internal/tui/probe_m6.go "$m/internal/store/postgres" "deps_violation=$m/internal/tui imports $m/internal/store/postgres" m6-exit-checks.sh
 	deps_probe "$label" internal/tui/probe_m6.go "$m/internal/bus/local" "deps_violation=$m/internal/tui imports $m/internal/bus/local" m6-exit-checks.sh
 	deps_probe "$label" internal/mcpcli/probe_m6.go "$m/internal/store" "deps_violation=$m/internal/mcpcli imports $m/internal/store" m6-exit-checks.sh
 	deps_probe "$label" cmd/agentmesh-mcponly/probe_m6.go "$m/internal/gen" "deps_violation=$m/cmd/agentmesh-mcponly imports $m/internal/gen" m6-exit-checks.sh
@@ -1737,7 +1737,7 @@ block_m10_deps_rule_fires() {
 		problem "$label" "clean tree: expected exit 0: $(tail -n 3 "$log" | tr '\n' ' ')"
 	fi
 	deps_probe "$label" internal/mcpcli/probe_m10.go "$m/internal/server" "deps_violation=$m/internal/server [rule transitive]" m10-exit-checks.sh
-	deps_probe "$label" internal/client/probe_m10.go "$m/internal/store/sqlite" "deps_violation=$m/internal/store/sqlite [rule transitive]" m10-exit-checks.sh
+	deps_probe "$label" internal/client/probe_m10.go "$m/internal/store/postgres" "deps_violation=$m/internal/store/postgres [rule transitive]" m10-exit-checks.sh
 	deps_probe "$label" internal/mcpcli/probe_m10.go github.com/jmoiron/sqlx "module_violation=github.com/jmoiron/sqlx" m10-exit-checks.sh
 	deps_probe "$label" internal/mcpcli/probe_m10.go "$m/internal/core/notify" "deps_violation=$m/internal/core/notify [rule transitive]" m10-exit-checks.sh
 	deps_probe "$label" internal/mcpcli/probe_m10.go "$m/internal/cli" "deps_violation=$m/internal/mcpcli imports $m/internal/cli [rule direct]" m10-exit-checks.sh

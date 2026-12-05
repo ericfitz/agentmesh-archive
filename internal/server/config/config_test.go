@@ -15,7 +15,7 @@ import (
 
 func valid() Config {
 	c := Default()
-	c.SQLite = "/tmp/x.db"
+	c.Postgres = "postgres://x"
 	return c
 }
 
@@ -49,11 +49,11 @@ func TestDefaultMatchesCore(t *testing.T) {
 	if d.StatusHistoryCount != 20 {
 		t.Errorf("status_history_count default = %d, want 20", d.StatusHistoryCount)
 	}
-	if d.Listen != "" || d.Registration != "" || d.SQLite != "" || d.Postgres != "" || d.Issuer != "" {
-		t.Errorf("Listen, Registration, SQLite, Postgres and Issuer must default empty: %+v", d)
+	if d.Listen != "" || d.Registration != "" || d.Postgres != "" || d.Issuer != "" {
+		t.Errorf("Listen, Registration, Postgres and Issuer must default empty: %+v", d)
 	}
 	if err := valid().Validate(); err != nil {
-		t.Errorf("valid default with sqlite rejected: %v", err)
+		t.Errorf("valid default with postgres rejected: %v", err)
 	}
 }
 
@@ -79,8 +79,7 @@ func TestValidateRejects(t *testing.T) {
 		mut  func(*Config)
 		want string
 	}{
-		{"both stores", func(c *Config) { c.Postgres = "postgres://x" }, "exactly one of sqlite or postgres"},
-		{"no store", func(c *Config) { c.SQLite = "" }, "exactly one of sqlite or postgres"},
+		{"no store", func(c *Config) { c.Postgres = "" }, "postgres is required"},
 		{"postgres budget bound", func(c *Config) { c.PostgresBudgetMiB = 1 }, "postgres_budget_mib"},
 		{"inspection notice ttl", func(c *Config) { c.InspectionNoticeTTLSeconds = 119 }, "inspection_notice_ttl_seconds"},
 		{"inspection on failure", func(c *Config) { c.InspectionOnFailure = "maybe" }, "inspection_on_failure"},
@@ -129,7 +128,6 @@ func TestValidateRejects(t *testing.T) {
 		{"both keys", func(c *Config) { c.EmbeddingAPIKeyFile = "f"; c.EmbeddingAPIKeyEnv = "E" }, "embedding_api_key"},
 		{"receive counts", func(c *Config) { c.ReceiveDefaultCount = 20; c.ReceiveMaxCount = 10 }, "receive_default_count"},
 		{"core bound", func(c *Config) { c.MaxMessageKiB = 0 }, "max_message_kib"},
-		{"budget bound", func(c *Config) { c.SQLiteBudgetMiB = 1 }, "sqlite_budget_mib"},
 		{"cleanup bound", func(c *Config) { c.CleanupFreePercent = 95 }, "cleanup_free_percent"},
 		{"reap bound", func(c *Config) { c.EmptyChannelReapHours = 0 }, "empty_channel_reap_hours"},
 		{"scope idle low", func(c *Config) { c.ScopeIdleHours = 0 }, "scope_idle_hours"},

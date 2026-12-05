@@ -20,7 +20,7 @@
 #   (a) transitive: every package of `go list -deps ./cmd/agentmesh-mcponly`
 #       that is internal/core/... (internal/core/notify included),
 #       internal/{server,tui,cli,slackapi,slackbridge,bus/local},
-#       internal/store/{sqlite,postgres,sqlstore}, internal/gen/spec, pgx,
+#       internal/store/{postgres,sqlstore}, internal/gen/spec, pgx,
 #       kin-openapi, gorilla/mux, slack-go, modernc.org/ or charm.land/ prints
 #       deps_violation=<pkg> [rule transitive]
 #   (b) direct: the imports of ./internal/mcpcli and ./cmd/agentmesh-mcponly
@@ -111,7 +111,7 @@ trap 'rm -rf "$tmp"' EXIT
 cd "$ROOT"
 
 # (a) the transitive set.
-transitive="^$MOD/internal/core(/|\$)|^$MOD/internal/(server|tui|cli|slackapi|slackbridge|bus/local)(/|\$)|^$MOD/internal/store/(sqlite|postgres|sqlstore)(/|\$)|^$MOD/internal/gen/spec\$|^github.com/(jackc/pgx|getkin/kin-openapi|gorilla/mux|slack-go/slack)|^modernc.org/|^charm.land/"
+transitive="^$MOD/internal/core(/|\$)|^$MOD/internal/(server|tui|cli|slackapi|slackbridge|bus/local)(/|\$)|^$MOD/internal/store/(postgres|sqlstore)(/|\$)|^$MOD/internal/gen/spec\$|^github.com/(jackc/pgx|getkin/kin-openapi|gorilla/mux|slack-go/slack)|^modernc.org/|^charm.land/"
 go list -deps "$BIN" >"$tmp/deps.txt"
 while IFS= read -r pkg; do
 	[ -n "$pkg" ] || continue

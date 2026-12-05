@@ -11,8 +11,6 @@ const msPerHour = 3_600_000
 // the setting that holds it. An unknown engine is an internal error.
 func Budget(c Config, e store.Engine) (bytes int64, setting string, err error) {
 	switch e {
-	case store.EngineSQLite:
-		return int64(c.SQLiteBudgetMiB) << 20, "sqlite_budget_mib", nil
 	case store.EnginePostgres:
 		return int64(c.PostgresBudgetMiB) << 20, "postgres_budget_mib", nil
 	}

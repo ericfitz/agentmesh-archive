@@ -5,12 +5,9 @@ import (
 	"database/sql"
 	"errors"
 	"log/slog"
-	"slices"
-	"strings"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jmoiron/sqlx"
-	sqlitedrv "modernc.org/sqlite"
 
 	"github.com/ericfitz/agentmesh/internal/store"
 )
@@ -84,52 +81,26 @@ func (t *tx) selW(ctx context.Context, dest any, q string, args ...any) error {
 	return t.tx.SelectContext(ctx, dest, t.rebind(q), args...)
 }
 
-// constraintErr classifies a constraint violation from either engine: SQLite
-// by extended result code (falling back on the primary code 19 with the
-// message text), Postgres by SQLSTATE.
-func constraintErr(err error, sqliteExt []int, sqliteText, pgState string) bool {
-	var se *sqlitedrv.Error
-	if errors.As(err, &se) {
-		return sqliteConstraint(se.Code(), se.Error(), sqliteExt, sqliteText)
-	}
+// constraintErr reports a Postgres error with the given SQLSTATE.
+func constraintErr(err error, pgState string) bool {
 	var pe *pgconn.PgError
 	return errors.As(err, &pe) && pe.Code == pgState
 }
 
-// sqliteConstraint is the SQLite half of constraintErr over the error's code
-// and text, so tests can feed it both shapes (*sqlitedrv.Error has no
-// exported constructor). On modernc.org/sqlite v1.60.1 Exec returns the
-// extended code (probed: 1555, 2067 and 787, also through ON CONFLICT DO
-// UPDATE), so the primary-code fallback is not reached there; it is kept
-// (plan Milestone 2 Task 4, Step 3) for a driver or build that reports only
-// SQLITE_CONSTRAINT (19) and puts the detail in the message.
-func sqliteConstraint(code int, msg string, ext []int, text string) bool {
-	if slices.Contains(ext, code) {
-		return true
-	}
-	return code&0xff == 19 && strings.Contains(msg, text)
-}
-
-// isConflict reports a unique or primary-key violation
-// (SQLITE_CONSTRAINT_PRIMARYKEY 1555 / _UNIQUE 2067; Postgres 23505).
+// isConflict reports a unique or primary-key violation (SQLSTATE 23505).
 func isConflict(err error) bool {
-	return constraintErr(err, []int{1555, 2067}, "UNIQUE constraint failed", "23505")
+	return constraintErr(err, "23505")
 }
 
-// uniqueOn reports whether a unique violation names the given column (SQLite
-// puts "table.column" in the message) or index (Postgres puts the constraint
-// name in the error), to tell two unique constraints on one table apart.
-func uniqueOn(err error, sqliteColumn, pgConstraint string) bool {
-	var se *sqlitedrv.Error
-	if errors.As(err, &se) {
-		return strings.Contains(se.Error(), sqliteColumn)
-	}
+// uniqueOn reports whether a unique violation names the given constraint
+// (Postgres puts the constraint name in the error), to tell two unique
+// constraints on one table apart.
+func uniqueOn(err error, pgConstraint string) bool {
 	var pe *pgconn.PgError
 	return errors.As(err, &pe) && pe.ConstraintName == pgConstraint
 }
 
-// isForeignKey reports a foreign-key violation (SQLITE_CONSTRAINT_FOREIGNKEY
-// 787; Postgres 23503).
+// isForeignKey reports a foreign-key violation (SQLSTATE 23503).
 func isForeignKey(err error) bool {
-	return constraintErr(err, []int{787}, "FOREIGN KEY constraint failed", "23503")
+	return constraintErr(err, "23503")
 }

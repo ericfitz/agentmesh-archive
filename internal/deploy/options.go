@@ -64,7 +64,7 @@ type upFlags struct {
 
 // reservedSettings are the settings agentmesh-deploy sets itself.
 var reservedSettings = map[string]bool{
-	"listen": true, "postgres": true, "sqlite": true, "root_certificate_file": true,
+	"listen": true, "postgres": true, "root_certificate_file": true,
 	"intermediate_key_file": true, "intermediate_key_uri": true, "installation_name": true,
 }
 

@@ -34,7 +34,7 @@ func TestRunVersion(t *testing.T) {
 
 func TestRunServesWithoutACommand(t *testing.T) {
 	code, _, errs := runCapture(nil, nil)
-	if code != 2 || !strings.Contains(errs, "exactly one of sqlite or postgres is required") {
+	if code != 2 || !strings.Contains(errs, "postgres is required") {
 		t.Fatalf("code %d stderr %q", code, errs)
 	}
 }

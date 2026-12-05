@@ -10,7 +10,7 @@
 # removes those of every pid that is no longer a process before it starts.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-NAME="${DOCKER_SMOKE_NAME:-agentmesh-smoke-$$}"
+NAME="agentmesh-smoke-$$"
 IMAGE="agentmesh-server:smoke"
 DEP="smoke-$$"
 PROJECT="agentmesh-deploy-$DEP"
@@ -37,7 +37,8 @@ cleanup() {
   rm -rf "$WORK"
 }
 trap cleanup EXIT
-trap 'exit 130' INT TERM
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 # sweep_dead removes what a run that no longer exists left: its compose project, its containers, its directory.
 sweep_dead() {
@@ -99,9 +100,9 @@ docker build -q -t "$IMAGE" --build-arg VERSION=smoke "$ROOT" >/dev/null
 (cd "$ROOT" && CGO_ENABLED=0 go build -trimpath -o "$TOOLS/agentmesh-deploy" ./cmd/agentmesh-deploy)
 
 echo "step 2: no configuration exits 2"
-expect_exit "$NAME-nocfg" 2 'exactly one of sqlite or postgres is required' "$IMAGE"
-echo "step 2b: a store without listen exits 2"
-expect_exit "$NAME-nolisten" 2 'listen is required' -e AGENTMESH_SERVER_SQLITE=/data/agentmesh.db "$IMAGE"
+expect_exit "$NAME-nocfg" 2 'postgres is required' "$IMAGE"
+echo "step 2b: a Postgres DSN without listen exits 2"
+expect_exit "$NAME-nolisten" 2 'listen is required' -e AGENTMESH_SERVER_POSTGRES=postgres://nobody@127.0.0.1:1/none "$IMAGE"
 echo "step 2c: the word server is refused"
 expect_exit "$NAME-nocfg" 2 'unexpected argument "server"' "$IMAGE" server -listen 0.0.0.0:8420
 

@@ -12,15 +12,14 @@ import (
 	"github.com/ericfitz/agentmesh/internal/server/config"
 	"github.com/ericfitz/agentmesh/internal/store"
 	"github.com/ericfitz/agentmesh/internal/store/postgres"
-	"github.com/ericfitz/agentmesh/internal/store/sqlite"
 	"github.com/ericfitz/agentmesh/internal/store/sqlstore"
 )
 
 // flags holds the flag values `agentmesh-server` and `agentmesh-server admin` share (choice 14).
 type flags struct {
-	Config, Listen, Registration, SQLite, Postgres string
-	LogFile                                        string
-	Set                                            []string // each "name=value"
+	Config, Listen, Registration, Postgres string
+	LogFile                                string
+	Set                                    []string // each "name=value"
 }
 
 type setFlag struct{ f *flags }
@@ -39,8 +38,7 @@ func (s setFlag) Set(v string) error {
 func flagSet(name string, f *flags, withListen bool) *flag.FlagSet {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.StringVar(&f.Config, "config", "", "configuration file (JSON)")
-	fs.StringVar(&f.SQLite, "sqlite", "", "SQLite database file (exactly one of sqlite or postgres)")
-	fs.StringVar(&f.Postgres, "postgres", "", "Postgres DSN (exactly one of sqlite or postgres)")
+	fs.StringVar(&f.Postgres, "postgres", "", "Postgres DSN (required)")
 	fs.Var(setFlag{f}, "set", "override a setting, name=value (repeatable); settings: "+strings.Join(config.Settings(), ", "))
 	if withListen {
 		fs.StringVar(&f.Listen, "listen", "", "address to listen on: host:port or unix:<path>")
@@ -56,7 +54,7 @@ func (f *flags) overrides(fs *flag.FlagSet) (config.Overrides, error) {
 	o := config.Overrides{}
 	named := map[string]string{
 		"listen": f.Listen, "registration": f.Registration,
-		"sqlite": f.SQLite, "postgres": f.Postgres, "log-file": f.LogFile,
+		"postgres": f.Postgres, "log-file": f.LogFile,
 	}
 	fs.Visit(func(fl *flag.Flag) {
 		if v, ok := named[fl.Name]; ok {
@@ -118,22 +116,11 @@ func adminLogger(cfg config.Config, stderr io.Writer) *slog.Logger {
 	return slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: logLevel(cfg.LogLevel)}))
 }
 
-// openStore opens the store cfg names (Validate guarantees exactly one).
-// A SQLite file readable by group or others is refused: it is the server's database.
-func openStore(ctx context.Context, cfg config.Config, logger *slog.Logger) (st store.Store, err error) {
-	if cfg.SQLite != "" {
-		st, err = sqlite.Open(ctx, cfg.SQLite, sqlite.Options{RequirePrivate: true, Logger: logger, Store: sqlstore.Options{Logger: logger}})
-		if err != nil {
-			err = fmt.Errorf("opening the sqlite store: %w", err)
-		}
-	} else {
-		st, err = postgres.Open(ctx, cfg.Postgres, postgres.Options{Store: sqlstore.Options{Logger: logger}})
-		if err != nil {
-			err = fmt.Errorf("opening the postgres store: %w", err)
-		}
-	}
+// openStore opens the Postgres store cfg names (Validate guarantees it is set).
+func openStore(ctx context.Context, cfg config.Config, logger *slog.Logger) (store.Store, error) {
+	st, err := postgres.Open(ctx, cfg.Postgres, postgres.Options{Store: sqlstore.Options{Logger: logger}})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("opening the postgres store: %w", err)
 	}
 	return st, nil
 }

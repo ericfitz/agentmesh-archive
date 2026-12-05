@@ -340,12 +340,8 @@ func TestAdminFlagSet(t *testing.T) {
 	if code, _, _ := e.run("-config", missing, "create-identity", "a"); code != 2 {
 		t.Fatalf("missing -config: code %d, want 2", code)
 	}
-	code, _, errOut = e.runEnv(nil, "-sqlite", filepath.Join(t.TempDir(), "x.db"), "-postgres", "postgres://x", "create-identity", "a")
-	if code != 2 || !strings.Contains(errOut, "exactly one") {
-		t.Fatalf("both stores: code %d stderr %q", code, errOut)
-	}
 	code, _, errOut = e.runEnv(nil, "create-identity", "a")
-	if code != 2 || !strings.Contains(errOut, "exactly one") {
+	if code != 2 || !strings.Contains(errOut, "postgres is required") {
 		t.Fatalf("no store: code %d stderr %q", code, errOut)
 	}
 	code, out, errOut := e.runEnv([]string{"AGENTMESH_SERVER_POSTGRES=" + e.dsn}, "create-identity", "a")

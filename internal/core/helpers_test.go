@@ -30,7 +30,7 @@ func (c *testClock) advance(d time.Duration) {
 	c.t = c.t.Add(d)
 }
 
-// newTestCore opens a SQLite store on a temp path and builds a Core over it
+// newTestCore opens a Postgres schema and builds a Core over it
 // with a controllable clock.
 func newTestCore(t *testing.T, mod func(*Config)) (*Core, *testClock) {
 	t.Helper()

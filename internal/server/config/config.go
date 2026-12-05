@@ -61,7 +61,6 @@ type IssuerClaims struct {
 type Config struct {
 	Listen       string `json:"listen"`
 	Registration string `json:"registration"` // "", open, enrollment
-	SQLite       string `json:"sqlite"`
 	Postgres     string `json:"postgres"`
 
 	Issuer               string   `json:"issuer"`
@@ -101,7 +100,6 @@ type Config struct {
 	ReceiveDefaultCount        int `json:"receive_default_count"`
 	ReceiveMaxCount            int `json:"receive_max_count"`
 	ResultDefaultKiB           int `json:"result_default_kib"`
-	SQLiteBudgetMiB            int `json:"sqlite_budget_mib"`
 	PostgresBudgetMiB          int `json:"postgres_budget_mib"`
 	IdleWindowHours            int `json:"idle_window_hours"`
 	CleanupFreePercent         int `json:"cleanup_free_percent"`
@@ -184,7 +182,6 @@ func Default() Config {
 		ReceiveDefaultCount:          d.ReceiveDefaultCount,
 		ReceiveMaxCount:              d.ReceiveMaxCount,
 		ResultDefaultKiB:             d.ResultDefaultKiB,
-		SQLiteBudgetMiB:              d.SQLiteBudgetMiB,
 		PostgresBudgetMiB:            d.PostgresBudgetMiB,
 		IdleWindowHours:              d.IdleWindowHours,
 		CleanupFreePercent:           d.CleanupFreePercent,
@@ -242,7 +239,6 @@ func (c Config) Core() (core.Config, error) {
 		ReceiveDefaultCount:          c.ReceiveDefaultCount,
 		ReceiveMaxCount:              c.ReceiveMaxCount,
 		ResultDefaultKiB:             c.ResultDefaultKiB,
-		SQLiteBudgetMiB:              c.SQLiteBudgetMiB,
 		PostgresBudgetMiB:            c.PostgresBudgetMiB,
 		IdleWindowHours:              c.IdleWindowHours,
 		CleanupFreePercent:           c.CleanupFreePercent,
@@ -260,8 +256,8 @@ func (c Config) Core() (core.Config, error) {
 
 // Validate checks the whole configuration. It never requires Listen.
 func (c Config) Validate() error {
-	if (c.SQLite == "") == (c.Postgres == "") {
-		return errors.New("exactly one of sqlite or postgres is required")
+	if c.Postgres == "" {
+		return errors.New("postgres is required")
 	}
 	switch c.Registration {
 	case "", "open", "enrollment":

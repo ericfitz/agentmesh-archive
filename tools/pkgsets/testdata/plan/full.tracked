@@ -967,7 +967,6 @@ internal/server/cmd/logging.go
 internal/server/cmd/longpoll_test.go
 internal/server/cmd/main_test.go
 internal/server/cmd/outsideca_test.go
-internal/server/cmd/perm_unix_test.go
 internal/server/cmd/replaced_test.go
 internal/server/cmd/respcheck_helpers_test.go
 internal/server/cmd/serve_test.go
@@ -1131,16 +1130,6 @@ internal/store/replay.go
 internal/store/scopes.go
 internal/store/sessions.go
 internal/store/space.go
-internal/store/sqlite/dsn_test.go
-internal/store/sqlite/migrations.go
-internal/store/sqlite/open_test.go
-internal/store/sqlite/perm_unix_test.go
-internal/store/sqlite/schema/0001_initial.sql
-internal/store/sqlite/search_test.go
-internal/store/sqlite/space.go
-internal/store/sqlite/sqlite.go
-internal/store/sqlite/tx_test.go
-internal/store/sqlite/vacuum_test.go
 internal/store/sqlstore/acl.go
 internal/store/sqlstore/agentstatuses.go
 internal/store/sqlstore/bridges.go

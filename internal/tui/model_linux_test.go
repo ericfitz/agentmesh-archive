@@ -16,7 +16,7 @@ import (
 	"github.com/ericfitz/agentmesh/internal/store"
 )
 
-// fixture is the busFixture (a core over SQLite, sam with dev and dev-notes,
+// fixture is the busFixture (a core over Postgres, sam with dev and dev-notes,
 // the TUI's client as eric) plus a Model whose Init has run.
 type fixture struct {
 	*busFixture

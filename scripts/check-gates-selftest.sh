@@ -157,7 +157,7 @@ fi
 #   internal/store/postgres/postgres.go (sed), search-sqlite-prefix internal/store/sqlite/sqlite.go (sed), both read
 #   by internal/conformance/store; inproc-crosses-the-wire internal/bus/remote/messages.go (sed), internal/conformance/bus;
 #   deps-rule-fires, m5-, m6-, m8-, m10- and m11-deps/exit-script blocks the scripts/mN-exit-checks.sh they run (probe
-#   files, SKILL.md for m6, internal/tui/doc.go, run_test.go and internal/cli/tui.go for m8); transport-check-fires
+#   files, SKILL.md for m6, internal/tui/doc.go, run_linux_test.go and internal/cli/tui.go for m8); transport-check-fires
 #   internal/conformance/bus/main_test.go (sed) through make check-gates; tui-hint-mutation internal/tui/run.go and
 #   client.go (sed), internal/tui tests; slackbridge-catchup-before-drain internal/slackbridge/runner.go (awk),
 #   internal/conformance/bus. A block that runs a make target lists the Makefile (rows are path-only).
@@ -1473,7 +1473,7 @@ block_m8_exit_script_fires() {
 	[ "$rc" -eq 2 ] || problem "$label" "word check without internal/tui: exit $rc, expected 2"
 	if grep -qF 'words_ok=1' "$log"; then problem "$label" "word check without internal/tui: words_ok=1 printed"; fi
 	# Test files are out of scope.
-	printf '// inbox\n' >>"$wt/internal/tui/run_test.go"
+	printf '// inbox\n' >>"$wt/internal/tui/run_linux_test.go"
 	m8_expect "$label" 0 "$real" words_ok=1
 	finish "$label"
 	revert

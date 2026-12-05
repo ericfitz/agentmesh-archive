@@ -3,7 +3,6 @@ package tui
 import (
 	"context"
 	"errors"
-	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -13,11 +12,11 @@ import (
 	"github.com/ericfitz/agentmesh/internal/core"
 	"github.com/ericfitz/agentmesh/internal/core/channels"
 	"github.com/ericfitz/agentmesh/internal/core/notify"
+	"github.com/ericfitz/agentmesh/internal/pgtest"
 	"github.com/ericfitz/agentmesh/internal/store"
-	"github.com/ericfitz/agentmesh/internal/store/sqlite"
 )
 
-// busFixture is the package-level test fixture: a core over SQLite, an
+// busFixture is the package-level test fixture: a core over Postgres, an
 // identity "sam" with channels dev (ordinary) and dev-notes (memory), and the
 // TUI's client as "eric". It never names Model (Task 3), so it compiles
 // before the model exists.
@@ -31,15 +30,12 @@ type busFixture struct {
 	ack        string // batch token of the last receiveRaw (mirrors the loop's prev)
 }
 
-// newCore opens SQLite on t.TempDir() and builds a core with the general
+// newCore opens a Postgres schema of its own (pgtest.Open) and builds a core with the general
 // channel and WatchMergeSeconds 0 (else a wake sleeps 2 s).
 func newCore(t *testing.T) *core.Core {
 	t.Helper()
 	ctx := context.Background()
-	st, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), "bus.sqlite"), sqlite.Options{})
-	if err != nil {
-		t.Fatalf("sqlite.Open: %v", err)
-	}
+	st := pgtest.Open(t)
 	cfg := core.Defaults()
 	cfg.WatchMergeSeconds = 0
 	c, err := core.New(st, cfg, core.Options{Notifier: notify.NewMemory()})

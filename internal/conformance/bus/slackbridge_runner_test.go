@@ -371,6 +371,33 @@ func TestSlackBridgeRunner(t *testing.T) {
 			stop2()
 		})
 
+		// Run returns with its lock released, whatever the renewal was doing
+		// when the context ended: a TryLock cut short by the cancellation must
+		// not leave the release to the Postgres backend noticing a dropped
+		// session (issue #110). The stop lands at varying phases of a 1 ms
+		// renewal; the probe is another Store handle and asks at once.
+		t.Run("stop-releases-the-lock", func(t *testing.T) {
+			f := newOutFix(t, e, nil)
+			probe := f.h.sibling(harnessOptions{}).raw
+			for i := 0; i < 150; i++ {
+				svc := f.newService(f.h, func(c *slackbridge.Config) { c.LockRenew = time.Millisecond })
+				stop := runBridge(t, svc)
+				time.Sleep(3*time.Millisecond + time.Duration(i%10)*100*time.Microsecond)
+				stop()
+				now := time.Now().UnixMilli()
+				held, err := probe.TryLock(context.Background(), slackbridge.LockName, "probe", now, now+60_000)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !held {
+					t.Fatalf("cycle %d: the slack-bridge lock is still held after Run returned", i)
+				}
+				if err := probe.Unlock(context.Background(), slackbridge.LockName, "probe"); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
+
 		t.Run("takeover-catches-up", func(t *testing.T) {
 			f := newOutFix(t, e, nil)
 			h1 := f.h.sibling(harnessOptions{})

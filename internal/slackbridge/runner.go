@@ -129,7 +129,14 @@ func (s *Service) Run(ctx context.Context) error {
 	defer renew.Stop()
 	for {
 		now := s.core.NowMs()
-		held, err := s.core.Store.TryLock(ctx, LockName, s.core.Owner, now, now+3*s.cfg.LockRenew.Milliseconds())
+		// The attempt is not cut short by ctx ending: a Postgres TryLock that
+		// fails on a canceled context discards the pinned session, and the
+		// lock then ends only when the backend notices the disconnect, after
+		// Run has returned (issue #110). Bounded, so a store that does not
+		// answer cannot hold the shutdown.
+		actx, acancel := context.WithTimeout(context.WithoutCancel(ctx), releaseTimeout)
+		held, err := s.core.Store.TryLock(actx, LockName, s.core.Owner, now, now+3*s.cfg.LockRenew.Milliseconds())
+		acancel()
 		if err != nil && ctx.Err() == nil {
 			s.log.Warn("slack bridge: lock attempt failed", "err", err)
 		}

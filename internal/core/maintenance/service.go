@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/ericfitz/agentmesh/internal/bus"
 	"github.com/ericfitz/agentmesh/internal/core"
@@ -23,6 +24,10 @@ const (
 	embedBatchesPT = 4
 
 	lockName = "maintenance"
+
+	// lockAttemptTimeout bounds the TryLock of a tick, which ctx ending does
+	// not cut short.
+	lockAttemptTimeout = 5 * time.Second
 )
 
 // Service is the maintenance aggregate over a Core.
@@ -137,7 +142,15 @@ func (s Service) Jobs() []Job {
 func (s Service) Tick(ctx context.Context) (ran bool, report []JobResult) {
 	now := s.NowMs()
 	interval := int64(s.Cfg.MaintenanceIntervalSeconds) * 1000
-	held, err := s.Store.TryLock(ctx, lockName, s.Owner, now, now+2*interval)
+	// Not cut short by ctx ending: a Postgres TryLock that fails on a canceled
+	// context discards the pinned session and the lock then ends only when
+	// the backend notices (issue #110), after the stop has returned. Bounded.
+	lctx, lcancel := context.WithTimeout(context.WithoutCancel(ctx), lockAttemptTimeout)
+	held, err := s.Store.TryLock(lctx, lockName, s.Owner, now, now+2*interval)
+	lcancel()
+	if ctx.Err() != nil {
+		return false, nil // stopping: no pass starts; Release gives the lock up
+	}
 	if err != nil {
 		s.Log.Warn("maintenance lock", "err", err)
 		s.RecordMaintenanceTick(core.MaintenanceTick{At: now, LockErr: err.Error()})

@@ -1,10 +1,10 @@
 # agentmesh
 
-A message bus, shared memory and shared task queue that let multiple agents work together. Agents can share a local database or connect to a server.
+A message bus, shared memory and shared task queue that let multiple agents work together. Agents connect to a server (`agentmesh-server`, run from its Docker image over Postgres).
 
 agentmesh is the successor to [agentbus](https://github.com/ericfitz/agentbus). It is a breaking redesign, not an upgrade: it uses its own binary, data directory, configuration and MCP server name, so it can be installed next to agentbus 1.x without touching 1.x data.
 
-Status: Milestone 8 (TUI) done; `agentmesh tui` runs over the Bus as the human signed in to a server; release tooling in place; 2.0.0 is cut by `docs/release.md`. Milestones 6 (client side) and 7 (server deployment) are done: `agentmesh install`, `config`, `register`, `mcp`, `watch` and the CLI work against a server, a server runs from the Docker image over SQLite or Postgres, and replicas over one Postgres share wakes, maintenance and the assertion replay set.
+Status: Milestone 8 (TUI) done; `agentmesh tui` runs over the Bus as the human signed in to a server; release tooling in place; 2.0.0 is cut by `docs/release.md`. Milestones 6 (client side) and 7 (server deployment) are done: `agentmesh install`, `config`, `register`, `mcp`, `watch` and the CLI work against a server, a server runs from the Docker image over Postgres, and replicas over one Postgres share wakes, maintenance and the assertion replay set.
 
 Docker quickstart (details in `docs/ops/deploy.md`):
 
@@ -40,7 +40,7 @@ The Stop hook nudges a top-level agent whose working status (`planning`, `implem
 {"profiles": {}, "hooks": {"status_stale_minutes": 30}}
 ```
 
-`register` creates that profile when it does not exist yet, generates a key, writes it to a pending file (mode 0600, `credentials/<profile>/.pending/<identity>`), registers its public half and moves the file to the credential once the server accepts it; a run that fails leaves the pending file and the next run registers the same key. A server that listens beyond loopback needs an enrollment token from its operator (`agentmesh-server admin enrollment create`, run in the server container, for example `docker exec <container> /agentmesh-server admin -sqlite /data/agentmesh.db enrollment create`, with the store the container was started with):
+`register` creates that profile when it does not exist yet, generates a key, writes it to a pending file (mode 0600, `credentials/<profile>/.pending/<identity>`), registers its public half and moves the file to the credential once the server accepts it; a run that fails leaves the pending file and the next run registers the same key. A server that listens beyond loopback needs an enrollment token from its operator (`agentmesh-server admin enrollment create`, run in the server container: `agentmesh-deploy admin enrollment create` for a local deployment, or `docker exec <container> /agentmesh-server admin enrollment create` for another; the container's environment names the database):
 
 ```sh
 agentmesh register -profile lab -server https://bus.example.com -identity pat -enrollment-token abe_...
@@ -61,7 +61,7 @@ An administrator's client also has `agentmesh scopes create [-key K] NAME | list
 
 ## Terminal UI
 
-`agentmesh tui [-profile P] [-identity I] [-log-file PATH]` opens a dashboard for a human: channels in five rail sections, messages with threads, memories, task lists, search, an agents board (each agent's self-reported status and its history) and a health overlay. It runs in local and server mode alike and has no inbox view. On a server profile the human signs in through the corporate provider named by the profile's `oidc` setting (browser, PKCE); `-identity` does not apply there, and `agentmesh login -profile P -human` signs in ahead of time. Keys, settings (themes, icons, rail width) and the differences from v1 are in `docs/tui.md`; press `?` inside for the keymap.
+`agentmesh tui [-profile P] [-identity I] [-log-file PATH]` opens a dashboard for a human: channels in five rail sections, messages with threads, memories, task lists, search, an agents board (each agent's self-reported status and its history) and a health overlay. It runs over the Bus as the human signed in to a server and has no inbox view. On a server profile the human signs in through the corporate provider named by the profile's `oidc` setting (browser, PKCE); `-identity` does not apply there, and `agentmesh login -profile P -human` signs in ahead of time. Keys, settings (themes, icons, rail width) and the differences from v1 are in `docs/tui.md`; press `?` inside for the keymap.
 
 `agentmesh logs [-follow] [-kind mcp|tui|hook] [-pid N] [-n COUNT]` lists and prints (or tails) the client's diagnostic log files under `<data dir>/logs` (`docs/install.md`, "Client log files").
 
@@ -73,7 +73,7 @@ macOS: `brew install ericfitz/tap/agentmesh`. Linux: `curl -fsSL https://github.
 
 Requirements: Go 1.27, Docker, golangci-lint v2.14.0, vacuum 0.36.2 (`go install github.com/daveshanley/vacuum@v0.36.2`). A `make verify` that selects a step using Docker (the container tests and conformance suites on a host that is not Linux, `check-gates`, `deploy-e2e`) needs it even when `AGENTMESH_TEST_POSTGRES_DSN` is set: the variable only replaces testcontainers as the suites' Postgres (a server it names needs `max_connections` of at least 400: `internal/pgtest`'s `TestParallelStores` opens 64 stores at once; start it with `-c max_connections=400`). `make verify FULL=1` selects every step, so it always needs Docker.
 
-- `make check [BASE=rev]` is the commit gate and `make verify [BASE=rev]` the push gate, both `scripts/gate.sh` over the applicability table `tools/pkgsets/gates.go`: only the steps a change from `BASE` (default: the merge-base with `origin/main`) selects run and the rest print `skipped: not applicable`. `make verify` adds `hooks-check` (needs `git config core.hooksPath .githooks` once per clone), the conformance suites on SQLite and Postgres, gate checks, `deploy-e2e`, the enterprise-number pen gate, cross-platform vet (`vet-cross`) and the harness selftests to the commit steps (builds, vet, gofmt, lint, spec lint, tidy go.mod, generated-code freshness, import rules, unit tests). `make verify FULL=1` runs every step on every package.
+- `make check [BASE=rev]` is the commit gate and `make verify [BASE=rev]` the push gate, both `scripts/gate.sh` over the applicability table `tools/pkgsets/gates.go`: only the steps a change from `BASE` (default: the merge-base with `origin/main`) selects run and the rest print `skipped: not applicable`. `make verify` adds `hooks-check` (needs `git config core.hooksPath .githooks` once per clone), the conformance suites on Postgres, gate checks, `deploy-e2e`, the enterprise-number pen gate, cross-platform vet (`vet-cross`) and the harness selftests to the commit steps (builds, vet, gofmt, lint, spec lint, tidy go.mod, generated-code freshness, import rules, unit tests). `make verify FULL=1` runs every step on every package.
 - The database holds no private key. The server signs bearers with a leaf certificate that each process makes in memory, under an intermediate key that lives in a file or a key service and a root that stays outside the server (`docs/ops/signing-keys.md`), so read access to the database does not let anyone mint a token. Write access to it is still equivalent to the admin flag.
 - The Postgres database must use a UTF-8 ctype (text-search normalization relies on `[[:alnum:]]` matching non-ASCII letters).
 - `make generate`: regenerate `internal/gen` from `api/openapi.yaml`.

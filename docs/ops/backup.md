@@ -8,17 +8,6 @@
 
 The intermediate key file is a secret as the database credential is: keep its copy as protected as the original (mode 0600). The database backup is still protected like the database itself (see `deploy.md`), because whoever can write it is an administrator.
 
-## SQLite
-
-Stop the server, or use SQLite's online backup. The file is in WAL mode, so copying the database file alone while the server runs is not a consistent backup (committed data can still be in the `-wal` file).
-
-```sh
-sqlite3 /var/lib/agentmesh/agentmesh.db ".backup /backups/agentmesh.db"
-chmod 600 /backups/agentmesh.db
-```
-
-`.backup` writes the copy with the process's umask (mode 0644 under a default umask), so set the mode yourself; a backup that others can read or write is refused, like a database that others can read or write, when `agentmesh server` or `agentmesh server admin` opens it. The copy opens as a database: `agentmesh server admin -sqlite /backups/agentmesh.db enrollment list` exited 0.
-
 ## Postgres
 
 ```sh
@@ -30,7 +19,7 @@ pg_dump --schema=public "$DSN" > agentmesh.sql
 ## Restore
 
 1. Stop every server that uses the database.
-2. Restore the database: for SQLite put the file at the configured path (mode 0600); for Postgres create an empty database with a UTF-8 ctype (see `deploy.md`) and load the dump.
+2. Restore the database: create an empty database with a UTF-8 ctype (see `deploy.md`) and load the dump.
 3. Restore the configuration file.
 4. Put the root certificate file and the intermediate key where the trust settings name them (they are not in the database).
 5. Start the servers.
@@ -52,7 +41,7 @@ Do not start a server, or run `ca install`, on the empty database before the res
 
 A restore puts back the CRLs and the trust number of the backup (Decision 27). The trust number is a time in Unix milliseconds, so the restored one is earlier than any number issued since the backup. A client that saw a later change differs from the server's number and receives the bundle: it refuses an older CRL once, with a line in its log (`<data dir>/logs/`), keeps the revocations it has already seen and records the server's number. The next change to the trust material raises the number above every value issued before the restore. The next leaf CRL a server builds has a higher number than any issued before, because CRL numbers are times too, so clients accept it. It lists what the restored CRL lists and what the building process has seen; a leaf revoked after the backup and seen by no running server process is missing from it, and only the clients that saw its revocation still refuse it. Therefore, after a restore:
 
-1. Install the latest root CRL again, from the root's directory: `agentmesh server admin ... ca install-crl root.crl`. The restored root CRL is the backup's, and an installed one must have a higher number than the stored one, which the latest has (the command says `unchanged` when it is already the stored one).
-2. If a forced renewal or `signing-key revoke` was run after the backup was taken, run one again: `agentmesh signing-keys rotate` (it needs an administrator signed in as a human: it opens the browser sign-in of the profile's `oidc` setting), or the host command `agentmesh server admin ... signing-key rotate` (or `signing-key revoke` for the one leaf that you know). It revokes whatever leaves are unexpired at that moment and gives clients a new CRL.
+1. Install the latest root CRL again, from the root's directory: `agentmesh-server admin ... ca install-crl root.crl`. The restored root CRL is the backup's, and an installed one must have a higher number than the stored one, which the latest has (the command says `unchanged` when it is already the stored one).
+2. If a forced renewal or `signing-key revoke` was run after the backup was taken, run one again: `agentmesh signing-keys rotate` (it needs an administrator signed in as a human: it opens the browser sign-in of the profile's `oidc` setting), or the host command `agentmesh-server admin ... signing-key rotate` (or `signing-key revoke` for the one leaf that you know). It revokes whatever leaves are unexpired at that moment and gives clients a new CRL.
 
 Restoring the same backup a second time is the same case again. A running server keeps in memory the highest CRL number it has verified for each CRL and writes its newer copy back when the stored one is older (`trust material rollback written back` in its log), and it does the same for a leaf CRL whose row has gone: a leaf CRL row that you delete from the database of a running installation is written back by the running server, at its next reload (at most about 30 seconds). Do not delete a CRL row expecting it to stay gone; a restart is the only thing that makes a server forget it, and a client never forgets.

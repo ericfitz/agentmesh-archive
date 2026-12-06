@@ -1,47 +1,57 @@
-# Deploying agentmesh server
+# Deploying agentmesh-server
 
-All settings are in `configuration.md`; admin commands are in `admin-bootstrap.md`.
+All settings are in `configuration.md`; admin commands are in `admin-bootstrap.md`. The server runs from its container image over Postgres; there is no server in the release archives and no other database engine (ADR 0030).
 
-## 1. One host over SQLite
+## 1. One host: a local deployment
 
-A server needs a certificate authority before it starts: a root certificate it trusts, an intermediate key with a certificate that the root signed, and a name for the installation (see "The certificates" below and `signing-keys.md`, "A first start", which gives the four commands). With those in place:
+`agentmesh-deploy` runs a deployment of the server in Docker on one host (ADR 0030 Decisions 7, 8, 11, 14 and 15; `agentmesh-deploy help` and `up -h` are its guide). It needs Docker and the server image.
 
 ```sh
-agentmesh server -listen 127.0.0.1:8420 -sqlite /var/lib/agentmesh/agentmesh.db \
-  -set root_certificate_file=/etc/agentmesh/root.pem \
-  -set intermediate_key_file=/etc/agentmesh/intermediate.key \
-  -set installation_name=example-prod
+make docker-image && make build-deploy
+./agentmesh-deploy up -image agentmesh-server:local
 ```
 
-There is no default port: `listen` is required, and the server exits 2 with `listen is required` without it. The same goes for the trust settings: without `root_certificate_file`, `installation_name` or one of `intermediate_key_file` and `intermediate_key_uri` the server exits 2 and names the missing setting. On a loopback address (or a `unix:<path>` socket, created mode 0600; on Windows it gets an owner-only ACL) registration defaults to `open` (Decision 20): an agent claims any free name with an unauthenticated `register`. Any other address defaults to `enrollment` (Decision 58, 72); `-registration open|enrollment` overrides either default.
+`up` creates the root (offline material in the deployment's state directory), signs the installation's intermediate certificate, starts the server and a sibling Postgres through `docker compose`, installs the intermediate certificate, and writes the `default` profile that the clients use (`http://localhost:8420`, the root pinned). It prints the URL and the root thumbprint. Its options are `-name N` (the deployment, default `default`), `-port N` (default 8420), `-listen ADDR` (one IP address, default `127.0.0.1`), `-image REF`, `-postgres DSN` (use an existing Postgres instead of the sibling; or the environment variable `AGENTMESH_DEPLOY_POSTGRES`, which keeps the password off the command line), `-human EMAIL` (also starts Dex for the browser sign-in and creates that human), `-dex-port N`, `-wait D` and `-set name=value` (any server setting, repeatable). `up` is sticky: a flag not given keeps the last `up`'s value, so a plain second `up` changes nothing.
+
+```sh
+./agentmesh-deploy status                 # the deployment, and whether it answers (exit 1 when it does not)
+./agentmesh-deploy logs -n 50 server      # server, postgres or dex; -follow streams
+./agentmesh-deploy admin admins list      # an agentmesh-server admin command in the server container
+./agentmesh-deploy down                   # stop; keeps the volumes and the trust material
+./agentmesh-deploy down -purge            # remove them too, after an exact "yes" on standard input
+```
+
+State is `<config dir>/deploy/<name>/` (`deployment.json` holds every option, secrets included, owner-only); an overlapping command waits on the deployment's lock. A missing root of a recorded deployment is refused, never regenerated, and `up` never rewrites a root pin: on a mismatch it names the `root_thumbprint` member to change.
+
+A `-listen` that is not loopback gets registration `enrollment` unless `-set registration=open` is given (Decision 15); on loopback registration defaults to `open` (Decision 20): an agent claims any free name with an unauthenticated `register`. The same default applies to a server started by hand: any other address defaults to `enrollment` (Decision 58, 72), and `-registration open|enrollment` overrides either.
 
 On start the server logs a record with the message `agentmesh server listening on ...` (attributes `address`, `engine`, `registration`, `issuer`, `leaf`, `leaf_not_after`) with the engine, registration mode, issuer and the thumbprint and expiry of the leaf certificate it just made. SIGINT or SIGTERM starts a shutdown: `GET /v1/health` answers 503 for `shutdown_delay_seconds` (default 5), then the listener closes and in-flight requests get up to `shutdown_timeout_seconds` (default 20); a clean shutdown exits 0, a second signal exits 1 at once (`configuration.md`, "Shutdown"). Log records are JSON lines on standard output (or in `log_file`); see "Logging" in `configuration.md`.
 
-The SQLite file is created with mode 0600. An existing file readable or writable by group or others is refused: `agentmesh-server` and `agentmesh-server admin` exit non-zero with an error that names the path and mode; fix it with `chmod 600`. The file runs in WAL mode, so `-wal` and `-shm` files sit next to it.
+A server started by hand (`agentmesh-server`, in a container of the image, section 2) has no default port: `listen` is required, and the server exits 2 with `listen is required` without it. The same goes for `postgres` (`postgres is required`) and the trust settings: without `root_certificate_file`, `installation_name` or one of `intermediate_key_file` and `intermediate_key_uri` it exits 2 and names the missing setting. A `listen` can also be a `unix:<path>` socket, created mode 0600.
 
 Set `issuer` on every server that is not local. When it is unset the issuer is `http://<bound address>`, so a server bound to `0.0.0.0` tells clients `http://0.0.0.0:<port>`, and the server prints a notice saying so. Behind a TLS proxy set it to the public `https` URL (no path, no trailing slash).
 
 ## 2. The Docker image
 
 ```sh
-make docker-image          # docker build -t agentmesh:local .
-docker build --build-arg VERSION=2.0.0 -t agentmesh:2.0.0 .
+make docker-image          # docker build -t agentmesh-server:local .
+docker build --build-arg VERSION=2.0.0 -t agentmesh-server:2.0.0 .
 ```
 
-`make docker-image` builds with `VERSION=dev`; give a release build its version with `--build-arg VERSION=...` and use the tag as the version (the value is what `agentmesh version` and `server_version` in `GET /v1/discover` report). The image is a static binary on a Chainguard `static` base (built with Chainguard `go`), entrypoint `/agentmesh server`, runs as `nonroot` (uid and gid 65532), declares `VOLUME /data` (owned by 65532) and has no shell.
+`make docker-image` builds with `VERSION=dev`; give a release build its version with `--build-arg VERSION=...` and use the tag as the version (the value is what `agentmesh-server version` and `server_version` in `GET /v1/discover` report). The image is a static binary on a Chainguard `static` base (built with Chainguard `go`), entrypoint `/agentmesh-server`, runs as `nonroot` (uid and gid 65532), holds an empty `/trust` owned by 65532 (so a new named volume there is writable) and has no shell. It declares no data volume: the data is in Postgres.
 
 ```sh
-docker run -d --name agentmesh --user "$(id -u):$(id -g)" -p 127.0.0.1:8420:8420 -v "$PWD/data:/data" -v "$PWD/ca:/ca:ro" \
+docker run -d --name agentmesh --user "$(id -u):$(id -g)" -p 127.0.0.1:8420:8420 -v "$PWD/ca:/ca:ro" \
   -e AGENTMESH_SERVER_LISTEN=0.0.0.0:8420 \
-  -e AGENTMESH_SERVER_SQLITE=/data/agentmesh.db \
+  -e AGENTMESH_SERVER_POSTGRES="$DSN" \
   -e AGENTMESH_SERVER_ISSUER=https://agentmesh.example.com \
   -e AGENTMESH_SERVER_ROOT_CERTIFICATE_FILE=/ca/root.pem \
   -e AGENTMESH_SERVER_INTERMEDIATE_KEY_FILE=/ca/intermediate.key \
   -e AGENTMESH_SERVER_INSTALLATION_NAME=example-prod \
-  agentmesh:local
+  agentmesh-server:local
 ```
 
-A container listens on `0.0.0.0`, which is not local, so registration defaults to `enrollment`; the `-registration` flag, passed as the container command, is the override (`agentmesh:local -registration open`). The intermediate key file is mode 0600 and the server refuses a key file other accounts can read, so the container's user must be the file's owner: this example runs the container as the user that made `ca/` (`--user`, as `deploy/docker-compose.yml` does with `AGENTMESH_UID` and `AGENTMESH_GID`), and then that user must be able to write `data/`. Without `--user` the container runs as uid 65532: give the key file to it (`chown 65532:65532 ca/intermediate.key`); a named volume takes the ownership of `/data`, and a bind-mounted data directory must be writable by uid 65532 (`chown 65532:65532 <dir>`). The CA files are only read, so they can be mounted read-only (`:ro`, as above). The container exits 2 with a message when no store, no `listen` or no trust setting is configured.
+A container listens on `0.0.0.0`, which is not local, so registration defaults to `enrollment`; the `-registration` flag, passed as the container command, is the override (`agentmesh-server:local -registration open`). The intermediate key file is mode 0600 and the server refuses a key file other accounts can read, so the container's user must be the file's owner: this example runs the container as the user that made `ca/` (`--user`, as `deploy/docker-compose.yml` does with `AGENTMESH_UID` and `AGENTMESH_GID`). Without `--user` the container runs as uid 65532: give the key file to it (`chown 65532:65532 ca/intermediate.key`). The CA files are only read, so they can be mounted read-only (`:ro`, as above). `$DSN` stands for the Postgres DSN, which holds a password: pass it from a secret store or an environment file rather than typing it. The container exits 2 with a message when no `postgres`, no `listen` or no trust setting is configured.
 
 `docker stop` waits 10 seconds by default before killing, and a drain at the defaults takes up to 5 s of delay plus up to 20 s of drain timeout (`configuration.md`, "Shutdown"); pass `--time 30` (compose: `stop_grace_period: 30s`), which is delay + timeout + 5, so the server is never killed mid-drain.
 
@@ -50,13 +60,13 @@ A container listens on `0.0.0.0`, which is not local, so registration defaults t
 The server signs its bearer tokens with a leaf certificate: an Ed25519 key that each server process makes in memory at start and renews at W/2 (`leaf_validity_hours`, default 168 hours). The leaf is signed by the installation's intermediate key, which the root certificate vouches for. The database holds only certificates and revocation lists, no private key, so a backup holds none either (`backup.md`). `signing-keys.md` explains the hierarchy, the commands and the failure states; what a deployment needs is:
 
 - **The root.** `ca init` makes a root, `root.pem` and `root.key`; the root's directory stays offline and only `root.pem` goes to the servers (`root_certificate_file`; every replica needs the same content). With your own CA, see "A root from an outside CA" in `signing-keys.md`.
-- **The intermediate key, once per installation, shared by every replica.** Either a PEM file (`intermediate_key_file`: PKCS#8, mode 0600 or owner-only), delivered to every replica as a mounted secret, or a key in a key service (`intermediate_key_uri`). `server admin ca csr` creates the file when it is missing and prints the signing request; `ca sign` (or your CA) issues the certificate; `server admin ca install` stores it in the database, where every replica finds it. Run the four commands from the first start once, before the first server starts (`signing-keys.md`, "A first start"; `deploy/docker-compose.yml` has the same steps for the compose stack).
+- **The intermediate key, once per installation, shared by every replica.** Either a PEM file (`intermediate_key_file`: PKCS#8, mode 0600 or owner-only), delivered to every replica as a mounted secret, or a key in a key service (`intermediate_key_uri`). `agentmesh-server admin ca csr` creates the file when it is missing and prints the signing request; `ca sign` (or your CA) issues the certificate; `agentmesh-server admin ca install` stores it in the database, where every replica finds it. Run the four commands from the first start once, before the first server starts (`signing-keys.md`, "A first start"; `deploy/docker-compose.yml` has the same steps for the compose stack).
 - **The name.** `installation_name` is the intermediate certificate's subject common name; every replica uses the same name, and each installation under one root needs a name of its own.
 - **Renewing the intermediate certificate before it expires.** The root tool's certificates last 365 days. Health is `degraded` once fewer than 30 days remain (`health.md`). Renew with `ca csr`, `ca sign` and `ca install` for the same key; no restart is needed.
 - An external key needs a binary built with the backend's tag: `-tags awskms` for AWS KMS, `-tags gcpkms` for Google Cloud KMS, `-tags azurekms` for Azure Key Vault, `-tags hashivault` for HashiCorp Vault transit or OpenBao (`signing-keys.md`); the Docker image of this repository is built with all four tags (`ARG BUILD_TAGS` in its `Dockerfile`, `awskms,gcpkms,azurekms,hashivault`), so every backend works there without a rebuild; the release archives (the brew, scoop and winget installs) carry none, so build from source with `-tags` for a binary that needs one.
-- The server refuses to start (exit 2, naming `agentmesh server admin ca csr` and `ca install`) when the database holds no intermediate certificate for the configured key that the pinned root signed and that carries this installation's name; when that certificate has expired or its key is revoked; and when the root has expired or is not yet valid. It exits 1 when a key service does not answer while the first leaf is signed.
+- The server refuses to start (exit 2, naming `agentmesh-server admin ca csr` and `ca install`) when the database holds no intermediate certificate for the configured key that the pinned root signed and that carries this installation's name; when that certificate has expired or its key is revoked; and when the root has expired or is not yet valid. It exits 1 when a key service does not answer while the first leaf is signed.
 - Every start issues a fresh leaf, and the previous process's leaf stays valid until it expires or is revoked. Replicas start independently and each has a leaf of its own; a bearer one replica mints is accepted by the others through the leaf's row and the shared intermediate. Each replica reloads the trust material at least every 30 seconds.
-- Forced renewal and revocation (`signing-keys.md`): `agentmesh signing-keys rotate` (an administrator signed in as a human, through the profile's `oidc` setting; an agent's bearer is refused) or `agentmesh server admin signing-key rotate` revokes every unexpired leaf, and `ca revoke` with `ca install-crl` revokes an intermediate.
+- Forced renewal and revocation (`signing-keys.md`): `agentmesh signing-keys rotate` (an administrator signed in as a human, through the profile's `oidc` setting; an agent's bearer is refused) or `agentmesh-server admin signing-key rotate` revokes every unexpired leaf, and `ca revoke` with `ca install-crl` revokes an intermediate.
 
 ## 3. Postgres and two replicas
 
@@ -91,7 +101,7 @@ Per replica:
   postgres://USER:PASSWORD@HOST:5432/agentmesh?options=-c%20tcp_keepalives_idle%3D60%20-c%20tcp_keepalives_interval%3D10%20-c%20tcp_keepalives_count%3D3
   ```
 
-  pgx passes `options` to the server at session start. Checked against the compose Postgres with `psql` on that DSN: `SHOW tcp_keepalives_idle`, `..._interval` and `..._count` printed `60`, `10` and `3`, against `0` on a default connection; the server accepted the same DSN (`server admin -postgres ... enrollment list` exited 0).
+  pgx passes `options` to the server at session start. Checked against the compose Postgres with `psql` on that DSN: `SHOW tcp_keepalives_idle`, `..._interval` and `..._count` printed `60`, `10` and `3`, against `0` on a default connection; the server accepted the same DSN (`agentmesh-server admin -postgres ... enrollment list` exited 0).
 
 ### Postgres requirements
 
@@ -107,9 +117,9 @@ SELECT datctype, pg_encoding_to_char(encoding), datlocprovider FROM pg_database 
 
 A watch (long-poll) holds a request open for up to `watch_max_seconds` (default 50). The proxy must pass it without buffering and its read timeout (nginx `proxy_read_timeout`) must exceed that value. Set `issuer` to the public URL.
 
-## 4. Two servers over one SQLite file
+## 4. One engine
 
-Do not. Two server processes over one SQLite file both start and serve, and a token minted by one verifies on the other, but wake-ups are in process: a long-poll on one server is not woken by a send handled by the other, and it ends at its timeout. Use Postgres for more than one server.
+Postgres is the only engine (ADR 0030 plan 3). Wake-ups between replicas go through Postgres `LISTEN`/`NOTIFY` (section 3), so any number of replicas over one database share them. For one host, `agentmesh-deploy up` gives a sibling Postgres.
 
 ## 5. Health
 
@@ -131,7 +141,7 @@ The image has no shell or `curl`, so probe from the host or the orchestrator, no
 
 The example below is a Deployment and a Service for several replicas over Postgres. It is a starting point: the names, the resource figures and the probe timings are values to adjust, not measurements.
 
-**Postgres only for more than one replica.** Set `replicas` above 1 only over Postgres. Over SQLite run exactly one replica (`replicas: 1`, strategy `Recreate`, the database file on a `ReadWriteOnce` volume at `/data`): two servers over one SQLite file do not share wake-ups (section 4), and a rolling update would run two at once.
+**Replicas.** Every replica shares the one Postgres and wake-ups cross replicas through `LISTEN`/`NOTIFY` (section 3), so `replicas` may be above 1. Run `agentmesh-server` with the same settings on each (section 3 lists what they share).
 
 **Shutdown.** The server drains itself on SIGTERM (`configuration.md`, "Shutdown"; ADR 0010 addendum): `GET /v1/health` answers 503 `shutting down` for `shutdown_delay_seconds` (default 5) while everything else keeps serving, then open watches end with 204 (clients re-arm and reach another replica), the listener closes and in-flight requests get `shutdown_timeout_seconds` (default 20). The image has no shell, so there is no `preStop` exec hook, and none is needed: the delay does the job of a `preStop` sleep. Three numbers must agree:
 
@@ -139,7 +149,7 @@ The example below is a Deployment and a Service for several replicas over Postgr
 - `shutdown_delay_seconds` is more than the readiness probe takes to fail (`periodSeconds` times `failureThreshold`, 2 s in the example) plus the time the endpoint change takes to reach the proxies or the ingress in front of the Service, so no new request is routed to the pod after the listener closes. Raise it, and the grace period with it, when a slow ingress needs longer.
 - Anything between the client and the pod (an ingress, a load balancer) must allow a read timeout above `watch_max_seconds` (section "Behind a reverse proxy").
 
-**Secrets.** The Postgres DSN holds a password, so it comes from a Secret as the environment variable `AGENTMESH_SERVER_POSTGRES` (there is no setting that reads the DSN from a file). The root certificate is public and can sit in a ConfigMap. The intermediate key must be a file with no mode bit outside 0600, which the server checks (`internal/fileacl`): a Secret volume is owned by root, a non-root container cannot read it at mode 0400, and the group-readable mode the kubelet's `fsGroup` handling adds is refused. The example copies the key to an in-memory `emptyDir` in an init container with mode 0600 and owner 65532 (the image itself has no shell, so the init container uses a different image, `busybox`; pin it by digest in your cluster). A key in a key service (`intermediate_key_uri`, `signing-keys.md`) needs no key file at all and is the better choice on a cluster that has workload identity. Run the CA bootstrap of section 2 (`ca csr`, `ca sign`, `ca install` against the same Postgres) once before the first replica starts, for example as a Job; replicas that start without the installed intermediate certificate exit 2.
+**Secrets.** The Postgres DSN holds a password, so it comes from a Secret as the environment variable `AGENTMESH_SERVER_POSTGRES` (there is no setting that reads the DSN from a file). The root certificate is public and can sit in a ConfigMap. The intermediate key must be a file with no mode bit outside 0600, which the server checks (`internal/fileacl`): a Secret volume is owned by root, a non-root container cannot read it at mode 0400, and the group-readable mode the kubelet's `fsGroup` handling adds is refused. The example copies the key to an in-memory `emptyDir` in an init container with mode 0600 and owner 65532 (the image itself has no shell, so the init container uses a different image, `busybox`; pin it by digest in your cluster). A key in a key service (`intermediate_key_uri`, `signing-keys.md`) needs no key file at all and is the better choice on a cluster that has workload identity. Run the CA bootstrap of section 2 (`agentmesh-server admin ca csr`, `ca sign`, `ca install` against the same Postgres) once before the first replica starts, for example as a Job; replicas that start without the installed intermediate certificate exit 2.
 
 ```yaml
 apiVersion: v1
@@ -157,7 +167,7 @@ kind: Deployment
 metadata:
   name: agentmesh
 spec:
-  replicas: 2                      # more than 1 only over Postgres
+  replicas: 2
   selector:
     matchLabels: {app: agentmesh}
   strategy:
@@ -188,8 +198,8 @@ spec:
             - {name: ca, mountPath: /ca}
       containers:
         - name: agentmesh
-          image: agentmesh:2.0.0            # your registry and tag
-          # The image's entrypoint is /agentmesh server; the settings are environment variables.
+          image: agentmesh-server:2.0.0     # your registry and tag
+          # The image's entrypoint is /agentmesh-server; the settings are environment variables.
           env:
             - {name: AGENTMESH_SERVER_LISTEN, value: "0.0.0.0:8420"}
             - {name: AGENTMESH_SERVER_ISSUER, value: "https://agentmesh.example.com"}   # identical on every replica
@@ -238,7 +248,7 @@ spec:
 What each part is for, and what it costs:
 
 - The probes send no `Authorization` header (a bearer on `/v1/health` is checked, and a stale one is a 401). Liveness on `/v1/discover` keeps answering 200 for the whole delay, so a draining pod is never restarted.
-- The read-only root filesystem works because a server over Postgres, with a TCP listener and logs on standard output, writes no file; the files it can write are the SQLite database, a unix socket's `.lock` file, `log_file` and the output of `ca csr`, so give any of those a writable volume. `make docker-smoke` starts a deployment with `agentmesh-deploy up`, runs a second replica of the image on its Postgres with `--read-only` and sends that replica SIGTERM.
+- The read-only root filesystem works because a server over Postgres, with a TCP listener and logs on standard output, writes no file; the files it can write are a unix socket's `.lock` file, `log_file` and the output of `ca csr`, so give any of those a writable volume. `make docker-smoke` starts a deployment with `agentmesh-deploy up`, runs a second replica of the image on its Postgres with `--read-only` and sends that replica SIGTERM.
 - A replica that is not ready receives no Service traffic but keeps running; its clients' next watch reaches another replica. A message sent through one replica wakes a watch on another through Postgres `LISTEN`/`NOTIFY` (section 3); a message is never lost to a drain, because the cursor and the acknowledged mark live in the database.
 - Maintenance and the Slack bridge stop at the start of the drain and release their locks, so another replica takes them over without waiting for the lease. A pod killed outright (OOM, node loss) cannot release them: see "Maintenance" and the keepalive note in section 3.
 - Rate limits are per pod (section 3). Give each replica the same `postgres_budget_mib`, `idle_window_hours` and `cleanup_free_percent`.

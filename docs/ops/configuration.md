@@ -1,6 +1,6 @@
 # Configuration reference
 
-`agentmesh server` and `agentmesh server admin` read one set of settings. The tables below are checked against `config.Settings()` and `config.Default()` by `go test ./internal/server/config/` (`docs_test.go`): a missing, duplicated or unknown row, a wrong environment name, type or default fails the test.
+`agentmesh-server` and `agentmesh-server admin` read one set of settings. The tables below are checked against `config.Settings()` and `config.Default()` by `go test ./internal/server/config/` (`docs_test.go`): a missing, duplicated or unknown row, a wrong environment name, type or default fails the test.
 
 ## Precedence
 
@@ -14,14 +14,14 @@ Later wins:
 Flags:
 
 - `-config FILE`: the JSON file. It is an error if it does not exist.
-- `-listen ADDR`: `host:port` or `unix:<path>` (server only; `server admin` rejects it).
+- `-listen ADDR`: `host:port` or `unix:<path>` (server only; `agentmesh-server admin` rejects it).
 - `-registration MODE`: `open` or `enrollment` (server only).
 - `-postgres DSN`: required.
 - `-set name=value`: any setting, repeatable. It wins over the dedicated flag for the same name.
 
 A configuration problem exits 2 with a message that names the offender; a store that will not open exits 1. An environment variable whose name is not a setting, a file member that is not a setting, a repeated member and a member whose case differs from the setting name (`Listen`) are all rejected, as is `null`.
 
-`server admin` uses the same sources and needs only the store (`postgres`); it ignores `listen` and `registration`. The `ca` and `signing-key` commands also need the trust settings below.
+`agentmesh-server admin` uses the same sources and needs only the store (`postgres`); it ignores `listen` and `registration`. The `ca` and `signing-key` commands also need the trust settings below.
 
 ### The JSON file
 
@@ -65,7 +65,7 @@ Columns: setting, environment variable, type, default, bounds (inclusive; from `
 | `token_lifetime_seconds` | `AGENTMESH_SERVER_TOKEN_LIFETIME_SECONDS` | int | `3600` | 1 to 86400, and at most half of `leaf_validity_hours` in seconds (`leaf_validity_hours * 1800`; 302400 at the default): the server refuses to start above it (exit 2). A bearer also never outlives the leaf that signed it. Lifetime of a bearer token the server issues. |
 | `jwks_refresh_seconds` | `AGENTMESH_SERVER_JWKS_REFRESH_SECONDS` | int | `300` | 10 to 86400. How long an external issuer's key set is cached. |
 | `root_certificate_file` | `AGENTMESH_SERVER_ROOT_CERTIFICATE_FILE` | string | `(unset)` | Required at start (server mode). Path of the root certificate the server pins (PEM, one CA certificate). An expired root stops the start (exit 2). Every replica needs the same content, not the same path. See `signing-keys.md`. |
-| `intermediate_key_file` | `AGENTMESH_SERVER_INTERMEDIATE_KEY_FILE` | string | `(unset)` | Path of the intermediate key (PKCS#8 PEM, mode 0600 or owner-only; `server admin ca csr` creates it when it is missing). Exactly one of this and `intermediate_key_uri` is required at start. Deliver the same file to every replica, for example as a mounted secret. |
+| `intermediate_key_file` | `AGENTMESH_SERVER_INTERMEDIATE_KEY_FILE` | string | `(unset)` | Path of the intermediate key (PKCS#8 PEM, mode 0600 or owner-only; `agentmesh-server admin ca csr` creates it when it is missing). Exactly one of this and `intermediate_key_uri` is required at start. Deliver the same file to every replica, for example as a mounted secret. |
 | `intermediate_key_uri` | `AGENTMESH_SERVER_INTERMEDIATE_KEY_URI` | string | `(unset)` | Key URI of an external intermediate signing key; the scheme is one of `awskms`, `gcpkms`, `azurekms` or `hashivault`. Error messages name the key, never the URI. Exclusive with `intermediate_key_file`. The backends are build-tagged (`signing-keys.md`). |
 | `leaf_validity_hours` | `AGENTMESH_SERVER_LEAF_VALIDITY_HOURS` | int | `168` | 2 to 720. W, the validity of a server leaf certificate: each process makes a leaf at start and a new one at W/2. `token_lifetime_seconds` and every issuer's human token lifetime (900 when unset) must not exceed half of it in seconds (`leaf_validity_hours * 1800`); the server refuses to start otherwise (exit 2). |
 | `installation_name` | `AGENTMESH_SERVER_INSTALLATION_NAME` | string | `(unset)` | Required at start (server mode). Name of this installation in its certificates: 1 to 64 characters of `a` to `z`, `0` to `9`, `.` and `-`, starting with a letter or digit. It is the subject common name of the intermediate certificate, and each installation under one root needs a name of its own (`signing-keys.md`). Every replica needs the same name. |
@@ -128,7 +128,7 @@ A Kubernetes pod needs `terminationGracePeriodSeconds` of at least `shutdown_del
 
 ### Logging
 
-The server writes its log records as JSON lines (`time` as UTC RFC 3339 with milliseconds, `level`, `msg` and the attributes) to standard output at `log_level`. The two start-up lines are log records too (issue #76): `agentmesh server listening on ...` (level `info`, attributes `address`, `engine`, `registration`, `issuer`, `leaf`, `leaf_not_after`) and, on a non-local listener with no `issuer`, the `issuer is unset` notice (level `warn`, attribute `issuer`). They are written at any `log_level`, and with `log_file` set they go to the file, not to standard output. Every line of standard output is therefore JSON. Usage text and start-up errors go to standard error, and the exit codes are unchanged (2 for a configuration error, 1 for a runtime error). The host commands (`server admin ...`) keep their store warnings, as text, on standard error, because standard output carries their result.
+The server writes its log records as JSON lines (`time` as UTC RFC 3339 with milliseconds, `level`, `msg` and the attributes) to standard output at `log_level`. The two start-up lines are log records too (issue #76): `agentmesh server listening on ...` (level `info`, attributes `address`, `engine`, `registration`, `issuer`, `leaf`, `leaf_not_after`) and, on a non-local listener with no `issuer`, the `issuer is unset` notice (level `warn`, attribute `issuer`). They are written at any `log_level`, and with `log_file` set they go to the file, not to standard output. Every line of standard output is therefore JSON. Usage text and start-up errors go to standard error, and the exit codes are unchanged (2 for a configuration error, 1 for a runtime error). The host commands (`agentmesh-server admin ...`) keep their store warnings, as text, on standard error, because standard output carries their result.
 
 The client's diagnostic log (`agentmesh mcp`, `agentmesh tui`, `agentmesh-mcponly serve`; ADR 0022) is separate from the server's. Its `AGENTMESH_LOG_FILE` (or `-log-file`) is inherited by every session's `mcp` process, so an explicit file is shared by every process started with that variable. On Windows, once the file reaches 5 MiB, the rotation fails while another process holds it and the writes then fail; on Unix the records interleave but the rotation can still lose records. Per-process paths are recommended (the default `<data dir>/logs/<kind>-<pid>.log`, or a path that carries the process id); the client does not refuse a shared target. An existing explicit file keeps its mode, as the server's `log_file` does.
 
@@ -211,7 +211,7 @@ The first successful exchange binds the person's identity to the token's subject
 
 ## The trust settings
 
-`root_certificate_file`, `installation_name` and exactly one of `intermediate_key_file` and `intermediate_key_uri` are required to start a server, and `leaf_validity_hours` is optional; `server admin ca ...` and `server admin signing-key ...` need the first three too. The setting for the signing key's own provider, the rotation interval and the rotation cooldown that earlier builds had are gone: a file member or an environment variable with one of those names is rejected like any other unknown name. `signing-keys.md` is the guide to the hierarchy, and `deploy.md` shows the first start.
+`root_certificate_file`, `installation_name` and exactly one of `intermediate_key_file` and `intermediate_key_uri` are required to start a server, and `leaf_validity_hours` is optional; `agentmesh-server admin ca ...` and `agentmesh-server admin signing-key ...` need the first three too. The setting for the signing key's own provider, the rotation interval and the rotation cooldown that earlier builds had are gone: a file member or an environment variable with one of those names is rejected like any other unknown name. `signing-keys.md` is the guide to the hierarchy, and `deploy.md` shows the first start.
 
 ## What replicas must share
 

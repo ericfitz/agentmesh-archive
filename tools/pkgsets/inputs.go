@@ -121,9 +121,9 @@ type inputHit struct{ Dir, File, Why string }
 // scanTestInputs walks root and reports every `_test.go` file (one hit each, sorted by directory and file) that has a
 // string literal equal to `..` or starting with `../`, a call of filepath.WalkDir, filepath.Walk, filepath.Glob,
 // fs.WalkDir, fs.Glob, os.DirFS or runtime.Caller, or a call of exec.Command or exec.CommandContext whose program is
-// "go" or not a string literal, or a call of e2ekit.BuildBinaries, e2ekit.LoadSpec or arazzotest.Load. Packages are found through the file's import specs, so an alias counts and a local
-// variable of the same name does not. Comments are ignored. It skips hidden and underscore directories and testdata
-// below root.
+// "go" or not a string literal, or a call of e2ekit.BuildBinaries, e2ekit.LoadSpec or arazzotest.Load. Packages are
+// found through the file's import specs, so an alias counts and a local variable of the same name does not. Comments
+// are ignored. It skips hidden and underscore directories and testdata below root.
 func scanTestInputs(root string) ([]inputHit, error) {
 	var hits []inputHit
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {

@@ -56,7 +56,7 @@ The administrator flag is the one that gates `GET /v1/admin/status` (see `admin-
 | `protocol_version` | string | probe | the wire protocol version (`info.version` of `api/openapi.yaml`; the same value as `protocol_version` in `/v1/discover`), independent of `version`: the major is the `/v1` path, the minor is bumped on every addition, the patch on a documentation-only change |
 | `now` | integer, Unix ms | probe | the server's clock |
 | `started_at` | integer, Unix ms | identity | when this process created its core |
-| `store.engine` | `sqlite`, `postgres` | identity | the store engine |
+| `store.engine` | `postgres` | identity | the store engine |
 | `store.schema_version` | integer | identity | the schema version the database holds |
 | `embeddings.state` | `off`, `ok`, `failing` | identity | `off` with no embedder; `failing` while the `embedding` notice is set |
 | `embeddings.backlog` | integer | identity | memories waiting for an embedding, capped at 1000 (`rules.SearchPageMax`), so 1000 means at least 1000 |
@@ -64,7 +64,7 @@ The administrator flag is the one that gates `GET /v1/admin/status` (see `admin-
 | `embeddings.model` | string | admin | the embedding model (absent when `off`) |
 | `embeddings.last_error`, `last_error_at` | string, integer | admin | the `embedding` notice's text and time (absent when unset) |
 | `embeddings.rejected_last` | string | admin | the latest rejection reason (absent when none) |
-| `storage` | object | admin | as in `GET /v1/admin/usage`: `bytes` (the enforced measure: used file bytes on SQLite, the logical sum of the rows' `size_bytes` on Postgres), `budget_bytes` (the budget of the store's engine), `evictable` (a budget is enforced: always `true`), `disk_bytes` (the physical size), `disk_ratio` (`disk_bytes / bytes`, 0 when `bytes` is 0), `tier` and, when set, the capacity `notice`. `tier` is `normal` at or below the sweep target (the budget less `cleanup_free_percent`), `approaching` above the target and at or below the budget, and above the budget `soft` while an orphaned bridge message, a tombstone past its floor or an expired enrollment token is still eligible for eviction, `hard` when only an idle task channel, an idle memory or an ordinary message is, and `exhausted` when nothing is |
+| `storage` | object | admin | as in `GET /v1/admin/usage`: `bytes` (the enforced measure: the logical sum of the rows' `size_bytes`), `budget_bytes` (the budget, `postgres_budget_mib`), `evictable` (a budget is enforced: always `true`), `disk_bytes` (the physical size), `disk_ratio` (`disk_bytes / bytes`, 0 when `bytes` is 0), `tier` and, when set, the capacity `notice`. `tier` is `normal` at or below the sweep target (the budget less `cleanup_free_percent`), `approaching` above the target and at or below the budget, and above the budget `soft` while an orphaned bridge message, a tombstone past its floor or an expired enrollment token is still eligible for eviction, `hard` when only an idle task channel, an idle memory or an ordinary message is, and `exhausted` when nothing is |
 | `notices` | array | admin | the `capacity`, `embedding` and `inspection` operator notices; `[]` when none |
 | `maintenance.interval_seconds` | integer | admin | the maintenance tick period |
 | `maintenance.owner` | string | admin | this process's lock owner |
@@ -83,23 +83,23 @@ The administrator flag is the one that gates `GET /v1/admin/status` (see `admin-
 
 ## Examples
 
-Output from a scratch server on loopback (`agentmesh server -listen 127.0.0.1:8431 -sqlite FILE`, with the three trust settings of `signing-keys.md`, "A first start").
+Output from a scratch local deployment (`agentmesh-deploy up -name scratch -port 18420`, which makes the three trust settings of `signing-keys.md`, "A first start", itself), version `dev`.
 
 Anonymous (the probe tier):
 
 ```
-$ curl -sS -i http://127.0.0.1:8431/v1/health
+$ curl -sS -i http://127.0.0.1:18420/v1/health
 HTTP/1.1 200 OK
 Content-Type: application/json
 ...
 
-{"now":1792911374927,"protocol_version":"1.0.0","status":"ok","tier":"probe","version":"2.0.0-dev"}
+{"now":1796515215746,"protocol_version":"1.0.0","status":"ok","tier":"probe","version":"dev"}
 ```
 
 A rejected bearer:
 
 ```
-$ curl -sS -i -H 'Authorization: Bearer bad' http://127.0.0.1:8431/v1/health
+$ curl -sS -i -H 'Authorization: Bearer bad' http://127.0.0.1:18420/v1/health
 HTTP/1.1 401 Unauthorized
 Content-Type: application/problem+json
 ...
@@ -107,19 +107,19 @@ Content-Type: application/problem+json
 {"code":"unauthenticated","detail":"invalid credential: invalid bearer token: malformed","instance":"/v1/health","retryable":false,"status":401,"title":"Unauthorized","type":"urn:agentmesh:problem:unauthenticated"}
 ```
 
-With a bearer: `agentmesh login -profile P -identity I` on a server profile caches one in `<data dir>/tokens/P/I.json` (member `access_token`; mode 0600; it expires after `token_lifetime_seconds`, an hour by default):
+With a bearer: `agentmesh login -profile P -identity I` on a server profile caches one in `<data dir>/tokens/P/I.json` (member `access_token`; mode 0600; it expires after `token_lifetime_seconds`, an hour by default). The identity here is an administrator (`agentmesh-deploy admin admins add -identity I`), so the document is the administrator tier:
 
 ```
 $ BEARER=$(jq -r .access_token "$AGENTMESH_DATA_DIR/tokens/P/I.json")
-$ curl -sS -H "Authorization: Bearer $BEARER" http://127.0.0.1:8431/v1/health
-{"embeddings":{"backlog":0,"rejected":0,"state":"off"},"maintenance":{"interval_seconds":60,"jobs":[],"lock":"unknown","owner":"a31950eb95b5c835988bcf17"},"notices":[],"now":1793207928667,"protocol_version":"1.0.0","started_at":1793207928294,"status":"ok","storage":{"budget_bytes":2147483648,"bytes":352256,"disk_bytes":352256,"disk_ratio":1,"evictable":true,"tier":"normal"},"store":{"engine":"sqlite","schema_version":1},"tier":"admin","version":"2.0.0-dev"}
+$ curl -sS -H "Authorization: Bearer $BEARER" http://127.0.0.1:18420/v1/health
+{"embeddings":{"backlog":0,"rejected":0,"state":"off"},"maintenance":{"interval_seconds":60,"jobs":[{"changed":0,"name":"lapsed sessions","skipped":false}, ...15 jobs...],"last_tick_at":1796515204868,"lock":"held","owner":"504107a946545aeb2a8786a1"},"notices":[],"now":1796515215773,"protocol_version":"1.0.0","signing":{...},"started_at":1796515084853,"status":"ok","storage":{"budget_bytes":2147483648,"bytes":478,"disk_bytes":1040384,"disk_ratio":2176.5355648535565,"evictable":true,"tier":"normal"},"store":{"engine":"postgres","schema_version":1},"tier":"admin","version":"dev"}
 ```
 
-The `signing` member (administrator tier, server mode), read from a server that has just started, with `last_failure_at` 0 because no renewal has failed:
+The `signing` member (administrator tier, server mode), read from the same server, with `last_failure_at` 0 because no renewal has failed:
 
 ```
-$ curl -sS -H "Authorization: Bearer $BEARER" http://127.0.0.1:8461/v1/health | jq -c .signing
-{"installation":"example-prod","intermediate":{"days_left":364,"not_after":1826342663000,"not_before":1794806663000,"thumbprint":"6PxZftaT82DOzCV0LwDXP7Da33SNceu3T7qsh1jNPvQ"},"last_failure_at":0,"leaf":{"days_left":6,"not_after":1795411528000,"not_before":1794806668000,"thumbprint":"sDzE-2EaKNvhn5IGj29i2ywog0uUR9Qyj0m8S8CSFXI"},"leaf_crl_number":0,"next_renewal_at":1795109128534,"root_crl_number":0,"trust_number":1794806663307}
+$ curl -sS -H "Authorization: Bearer $BEARER" http://127.0.0.1:18420/v1/health | jq -c .signing
+{"installation":"deploy-scratch","intermediate":{"days_left":364,"not_after":1828051081000,"not_before":1796515081000,"thumbprint":"8Kq2XuRHEn6BPFOYr_BguQaIVqj-geVEsDP5oZdItYM"},"last_failure_at":0,"leaf":{"days_left":6,"not_after":1797119884000,"not_before":1796515081000,"thumbprint":"GZIXvhMWehLpFOr-KXgIT3dzp1gUhfY7mYOR1_O3iH8"},"leaf_crl_number":0,"next_renewal_at":1796817484851,"root_crl_number":0,"trust_number":1796515084643}
 ```
 
 `next_renewal_at` is W/2 after the leaf was issued. The leaf also signs every human message (ADR 0019), so while the server has no usable leaf a write by a human, and an inbound Slack post, answers `unavailable`: retryable while a renewal is pending, not retryable when `stopped` is set. Agents' messages are not signed and are unaffected. After a failed renewal the status is `degraded`, `last_failure` carries the message and `last_failure_at` its time; when the intermediate has expired, the root has expired or is not yet valid, or the intermediate's key is revoked, `stopped` names why the server no longer signs; with the leaf expired and no renewal the token endpoint answers 503, and the status is `degraded` (`signing-keys.md`).

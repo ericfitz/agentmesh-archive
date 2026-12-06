@@ -22,16 +22,16 @@ No certificate carries a DNS name, an IP address or a TLS key usage: the hierarc
 
 ## A first start
 
-A server in server mode needs a root certificate it trusts, an intermediate key and a certificate for that key, and a name. The root's directory belongs on an offline machine; this example puts everything in one directory. The four commands, run once (`-sqlite` and the three `-set` flags are the same for all of them: they are the settings of `configuration.md`, and may come from a file or `AGENTMESH_SERVER_*` variables instead):
+A server in server mode needs a root certificate it trusts, an intermediate key and a certificate for that key, and a name. The root's directory belongs on an offline machine; this example puts everything in one directory. For a local deployment `agentmesh-deploy up` does all four steps itself (it makes the root, signs the intermediate and installs it); the commands below are the steps for a production deployment. `agentmesh-server` is built into the container image (ADR 0030 Decision 6), so each `agentmesh-server admin` line runs the image's entrypoint in a container that has the Postgres DSN (`$DSN`, a placeholder) and the files mounted; `deploy/docker-compose.yml` shows the exact `docker compose run` form. The four commands, run once (`-postgres` and the three `-set` flags are the same for all of them: they are the settings of `configuration.md`, and may come from a file or `AGENTMESH_SERVER_*` variables instead):
 
 ```
 $ agentmesh-deploy ca init -dir root
 root root/root.pem
 thumbprint 8OuA_wmPO1rdxjPlrhVUY2bZuqpC4Ajc1kPGcNfA7Xk
-$ agentmesh server admin -sqlite am.db -set root_certificate_file=root/root.pem -set intermediate_key_file=intermediate.key -set installation_name=example-prod ca csr -out intermediate.csr
+$ agentmesh-server admin -postgres "$DSN" -set root_certificate_file=root/root.pem -set intermediate_key_file=intermediate.key -set installation_name=example-prod ca csr -out intermediate.csr
 $ agentmesh-deploy ca sign -dir root intermediate.csr > intermediate.pem
 installation example-prod
-$ agentmesh server admin -sqlite am.db -set root_certificate_file=root/root.pem -set intermediate_key_file=intermediate.key -set installation_name=example-prod ca install intermediate.pem
+$ agentmesh-server admin -postgres "$DSN" -set root_certificate_file=root/root.pem -set intermediate_key_file=intermediate.key -set installation_name=example-prod ca install intermediate.pem
 installed mnT2J9hcnQLZuuZlAXBzf7hLxuYQdMTgKxyAsM5IYAY installation example-prod until 2027-11-16T05:20:13Z
 ```
 
@@ -39,7 +39,7 @@ installed mnT2J9hcnQLZuuZlAXBzf7hLxuYQdMTgKxyAsM5IYAY installation example-prod 
 - `ca sign` and `ca revoke` read `root.key` only when no other account can read or write it: mode 0600 or narrower on Unix, and on Windows an access list that names only the current user, SYSTEM and Administrators. An exposed key is refused (exit 1) with the fix named (`chmod 600 PATH`, or the `icacls` command for PowerShell and cmd.exe on Windows). On Windows the mode means nothing, so the directory's volume decides the rest: keep the root directory on a volume only the operator can read (not a shared or network drive, and not a folder a synchronization service uploads), because the file's access list does not protect a copy made elsewhere.
 - `ca csr` creates `intermediate.key` (PKCS#8 PEM, mode 0600, written whole and never over an existing file) when it does not exist, then writes the request with `installation_name` as its subject common name. When the key file exists it prints a request for that key: that is how a certificate is renewed. It writes nothing to the database. With a key service the key must already exist there (see the backends below).
 - `ca sign` checks the request's own signature, issues the intermediate certificate (default 365 days; `-days N`), records it in `state.json`, prints the certificate as PEM on standard output and the name on standard error. When standard output cannot be written (a closed pipe, a full disk) the command exits 1 with the cause and the thumbprint on standard error: the certificate stays recorded in `state.json` and stays valid. Running the same command again prints a new certificate for the same key (it does not reprint the recorded one); revoke the recorded one with `ca revoke` if it must not be used.
-- `ca install` checks the certificate and stores it. It must chain to the pinned root and be inside its validity period; be a CA with path length 0 and the certificate signing and CRL signing usages; carry a subject key identifier, the agentmesh extended key usage and `installation_name` as its subject common name; be for the configured key; carry the subject key identifier the stored certificates of that key carry; and not be revoked by the stored root CRL. A failing check names itself and exits 2, for example `agentmesh server admin ca: signingkeys: check failed: extended key usage: the intermediate certificate lacks the agentmesh extended key usage`. Run again with the same certificate it prints `unchanged <thumbprint>` and exits 0.
+- `ca install` checks the certificate and stores it. It must chain to the pinned root and be inside its validity period; be a CA with path length 0 and the certificate signing and CRL signing usages; carry a subject key identifier, the agentmesh extended key usage and `installation_name` as its subject common name; be for the configured key; carry the subject key identifier the stored certificates of that key carry; and not be revoked by the stored root CRL. A failing check names itself and exits 2, for example `agentmesh-server admin ca: signingkeys: check failed: extended key usage: the intermediate certificate lacks the agentmesh extended key usage`. Run again with the same certificate it prints `unchanged <thumbprint>` and exits 0.
 
 A process killed by SIGKILL (or a power loss) between the temporary file's creation and its hard link leaves a hidden file in the key's directory: `.root.key-<digits>` next to where `root.key` would be (`ca init`), or `.keyfile-<digits>` (`ca csr`). It may hold a key that was never put in place (it is created empty, and the key bytes are written afterward) and is restricted to its owner like the key itself. Nothing reads it and `ca init` and `ca csr` do not remove it; a rerun creates a new key and a new temporary file. Delete it by hand (`ls -a DIR`, then `rm DIR/.root.key-<digits>`), or leave it: it grants nothing, but it is key material that a backup of the directory would copy.
 
@@ -48,11 +48,16 @@ The root directory and `intermediate.key` need a file system with hard links and
 Then start the server with the same settings:
 
 ```
-$ agentmesh server -listen 127.0.0.1:8451 -sqlite am.db -set root_certificate_file=root/root.pem -set intermediate_key_file=intermediate.key -set installation_name=example-prod
-agentmesh server listening on 127.0.0.1:8451 (sqlite, registration open, issuer http://127.0.0.1:8451, leaf gV3TYWeKtDndfq2snaj89AKT9YPZOmgW_sSNbMzA3Ns until 2026-11-23T05:20:13Z)
+$ agentmesh-server -listen 0.0.0.0:8420 -postgres "$DSN" -set root_certificate_file=root/root.pem -set intermediate_key_file=intermediate.key -set installation_name=example-prod
 ```
 
-Every start makes a fresh leaf; the line is a JSON log record (shown here as its message) that names its thumbprint and expiry. The previous process's leaf stays valid until it expires or is revoked.
+The server's first log record is this one (from a local deployment on port 18420; it is a JSON record, shown here as its message):
+
+```
+agentmesh server listening on [::]:18420 (postgres, registration open, issuer http://localhost:18420, leaf GZIXvhMWehLpFOr-KXgIT3dzp1gUhfY7mYOR1_O3iH8 until 2026-12-12T23:58:04Z)
+```
+
+Every start makes a fresh leaf, and the record names its thumbprint and expiry. The previous process's leaf stays valid until it expires or is revoked.
 
 ### Start-up failures
 
@@ -73,10 +78,10 @@ A stored certificate or CRL that fails verification is ignored and logged with i
 
 ### `ca status`
 
-`agentmesh server admin ... ca status` prints, one item per line: the pinned root's thumbprint and expiry (`root`), the installation name, each stored intermediate (`intermediate <thumbprint> <not before> <not after> key=configured|other revoked=yes|no`), then `ignored intermediate <thumbprint>: <reason>` for each stored intermediate row that does not verify, in the same stream among the status lines (standard output, exit 0), then `root-crl <number>` or `root-crl none`, one `leaf-crl <key id> <number>` per leaf CRL, `trust-number <n>`, and one `leaf <thumbprint> serial <hex> until <time>` per unexpired leaf (a revoked leaf included: `signing-key list` shows the state). It makes no call to a key service. For example, after changing `installation_name` to another name, the certificate above no longer verifies:
+`agentmesh-server admin ... ca status` prints, one item per line: the pinned root's thumbprint and expiry (`root`), the installation name, each stored intermediate (`intermediate <thumbprint> <not before> <not after> key=configured|other revoked=yes|no`), then `ignored intermediate <thumbprint>: <reason>` for each stored intermediate row that does not verify, in the same stream among the status lines (standard output, exit 0), then `root-crl <number>` or `root-crl none`, one `leaf-crl <key id> <number>` per leaf CRL, `trust-number <n>`, and one `leaf <thumbprint> serial <hex> until <time>` per unexpired leaf (a revoked leaf included: `signing-key list` shows the state). It makes no call to a key service. For example, after changing `installation_name` to another name, the certificate above no longer verifies:
 
 ```
-$ agentmesh server admin -sqlite am.db -set root_certificate_file=outside-root.pem -set intermediate_key_file=intermediate.key -set installation_name=example-other ca status
+$ agentmesh-server admin -postgres "$DSN" -set root_certificate_file=outside-root.pem -set intermediate_key_file=intermediate.key -set installation_name=example-other ca status
 root tJ0rOgluRTK5IdmIFB25WtptAf5eOjaIXvnxKYBNOVA until 2036-11-13T05:23:47Z
 installation example-other
 ignored intermediate PYJtuiFOYG2UkjYfKhDlUhg7r3e-RtOPRWgkSXw7LO0: installation name: the intermediate certificate names installation "example-prod", expected "example-other"
@@ -103,7 +108,7 @@ $ openssl ecparam -name prime256v1 -genkey -noout -out outside-root.key
 $ openssl req -x509 -new -key outside-root.key -days 3650 -subj "/CN=Example Outside Root" \
     -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign" \
     -addext "subjectKeyIdentifier=hash" -out outside-root.pem
-$ agentmesh server admin -sqlite am.db -set root_certificate_file=outside-root.pem -set intermediate_key_file=intermediate.key -set installation_name=example-prod ca csr -out intermediate.csr
+$ agentmesh-server admin -postgres "$DSN" -set root_certificate_file=outside-root.pem -set intermediate_key_file=intermediate.key -set installation_name=example-prod ca csr -out intermediate.csr
 $ cat > intermediate.ext <<'EXT'
 basicConstraints = critical,CA:TRUE,pathlen:0
 keyUsage = critical,keyCertSign,cRLSign
@@ -126,15 +131,15 @@ X509v3 Authority Key Identifier:
     1D:05:69:D6:F3:ED:8D:9A:62:A6:DC:70:AB:D8:1A:4E:76:A1:25:CB
 X509v3 Extended Key Usage: 
     1.3.6.1.4.1.67669.1.1
-$ agentmesh server admin -sqlite am.db -set root_certificate_file=outside-root.pem -set intermediate_key_file=intermediate.key -set installation_name=example-prod ca install intermediate.pem
+$ agentmesh-server admin -postgres "$DSN" -set root_certificate_file=outside-root.pem -set intermediate_key_file=intermediate.key -set installation_name=example-prod ca install intermediate.pem
 installed PYJtuiFOYG2UkjYfKhDlUhg7r3e-RtOPRWgkSXw7LO0 installation example-prod until 2027-11-16T05:23:47Z
 ```
 
 `ca install` is the check: it passed. The same request signed without the `extendedKeyUsage` line is refused:
 
 ```
-$ agentmesh server admin -sqlite am.db -set root_certificate_file=outside-root.pem -set intermediate_key_file=intermediate.key -set installation_name=example-prod ca install bad.pem
-agentmesh server admin ca: signingkeys: check failed: extended key usage: the intermediate certificate lacks the agentmesh extended key usage
+$ agentmesh-server admin -postgres "$DSN" -set root_certificate_file=outside-root.pem -set intermediate_key_file=intermediate.key -set installation_name=example-prod ca install bad.pem
+agentmesh-server admin ca: signingkeys: check failed: extended key usage: the intermediate certificate lacks the agentmesh extended key usage
 ```
 
 Keep the names apart: agentmesh cannot see the other installations under an outside root. A second installation takes a name of its own, and a key change in one installation keeps its name. To revoke an intermediate, the CA revokes every certificate it issued for the key and publishes a root CRL; then `ca install-crl` (below).
@@ -242,10 +247,10 @@ Build: `go build -tags azurekms .` (the default binary and the release archives 
 A certificate renewal is `ca csr`, `ca sign` and `ca install` again with the same key:
 
 ```
-$ agentmesh server admin ... ca csr -out renew.csr
+$ agentmesh-server admin ... ca csr -out renew.csr
 $ agentmesh-deploy ca sign -dir root renew.csr > renew.pem
 installation example-prod
-$ agentmesh server admin ... ca install renew.pem
+$ agentmesh-server admin ... ca install renew.pem
 installed Xppcmkidlsm3MI4_qE-6SNKwYhTjTJenIrmS-TP7rN8 installation example-prod until 2027-12-21T05:28:22Z
 ```
 
@@ -267,14 +272,14 @@ installation example-prod
 A forced renewal issues a new leaf and puts every other unexpired leaf of the installation's intermediate key on the leaf CRL. It always revokes and is never refused for being too soon.
 
 - API: an administrator signed in as a human (an administrator agent's bearer is refused with 403 `forbidden`, "a human sign-in is required"; ADR 0019 Decision 28) runs `agentmesh signing-keys rotate [-key K]` (it signs in as a human, through the profile's `oidc`, and refuses `-identity`; `POST /v1/admin/signing-keys/rotate`, which honors `Idempotency-Key`: a retry with the same key returns the first answer, counts included, and changes nothing). The answer is `current` (the new leaf), `revoked` (one entry per leaf revoked: `thumbprint` and `human_messages`) and `trust_number`. `agentmesh signing-keys list` (`GET /v1/admin/signing-keys`) shows the unexpired leaves, this process's current leaf first, each with `state` `current`, `previous`, `other` or `revoked`. A key's `not_before` and `not_after` are its chain's validity period (the leaf's, cut to the intermediate's and the root's), which equals the certificate's own unless an issuer's period is narrower. A forced renewal that finds the `trust` lock held by another process answers a retryable `unavailable`.
-- Host: `agentmesh server admin ... signing-key rotate` does the lock, the reload and the CRL without issuing a leaf: it revokes every unexpired leaf under the configured key, and the running processes issue new ones. `signing-key list` prints one line per unexpired leaf. Both are run with the three trust settings:
+- Host: `agentmesh-server admin ... signing-key rotate` does the lock, the reload and the CRL without issuing a leaf: it revokes every unexpired leaf under the configured key, and the running processes issue new ones. `signing-key list` prints one line per unexpired leaf. Both are run with the three trust settings:
 
 ```
-$ agentmesh server admin ... signing-key list
+$ agentmesh-server admin ... signing-key list
 leaf gV3TYWeKtDndfq2snaj89AKT9YPZOmgW_sSNbMzA3Ns serial 1c42295346962a65d1919c10b52132d8 2026-11-16T05:20:13Z 2026-11-23T05:20:13Z other
 leaf 497oiIxPd-gADpsXyJeC27TNS4HWwIUudxVU7YpHlrE serial 49a46eb0b9f3789a1999813a4359672a 2026-11-16T05:21:49Z 2026-11-23T05:22:49Z other
 trust-number 1794806413729
-$ agentmesh server admin ... signing-key rotate
+$ agentmesh-server admin ... signing-key rotate
 revoked gV3TYWeKtDndfq2snaj89AKT9YPZOmgW_sSNbMzA3Ns human-messages 0
 revoked 497oiIxPd-gADpsXyJeC27TNS4HWwIUudxVU7YpHlrE human-messages 0
 trust-number 1794806572985
@@ -286,17 +291,17 @@ A leaf another process issues while a rotation or revocation runs is not revoked
 
 ## Revoking one leaf
 
-`agentmesh server admin ... signing-key revoke -cert FILE | -serial S` puts one leaf on the leaf CRL of the configured intermediate key, with the same lock, reload and transaction as the host rotate, and issues no leaf. Exactly one flag: with `-cert` the file is one PEM certificate that must be signed by the configured key (exit 2 otherwise); with `-serial` the number (hexadecimal, as `signing-key list` prints it, no sign, `0x` prefix or separators) is listed as given, because without the certificate nothing about it can be checked. A wrong serial number revokes nothing or, at worst, one live leaf, whose process then issues a new one. It prints one `revoked` entry with the human message count of the leaf's row (0 when it has none), and `unchanged <serial>` with exit 0 when the number is already listed:
+`agentmesh-server admin ... signing-key revoke -cert FILE | -serial S` puts one leaf on the leaf CRL of the configured intermediate key, with the same lock, reload and transaction as the host rotate, and issues no leaf. Exactly one flag: with `-cert` the file is one PEM certificate that must be signed by the configured key (exit 2 otherwise); with `-serial` the number (hexadecimal, as `signing-key list` prints it, no sign, `0x` prefix or separators) is listed as given, because without the certificate nothing about it can be checked. A wrong serial number revokes nothing or, at worst, one live leaf, whose process then issues a new one. It prints one `revoked` entry with the human message count of the leaf's row (0 when it has none), and `unchanged <serial>` with exit 0 when the number is already listed:
 
 ```
-$ agentmesh server admin ... signing-key revoke -serial 0abc
+$ agentmesh-server admin ... signing-key revoke -serial 0abc
 revoked abc human-messages 0
 trust-number 1794806573103
-$ agentmesh server admin ... signing-key revoke -serial 0abc
+$ agentmesh-server admin ... signing-key revoke -serial 0abc
 unchanged abc
 trust-number 1794806573103
-$ agentmesh server admin ... signing-key revoke
-signing-key revoke: exactly one of -cert or -serial is required; usage: agentmesh server admin signing-key list | rotate | revoke -cert FILE | -serial S
+$ agentmesh-server admin ... signing-key revoke
+signing-key revoke: exactly one of -cert or -serial is required; usage: agentmesh-server admin signing-key list | rotate | revoke -cert FILE | -serial S
 ```
 
 (the last command exits 2.) A revoked entry stays on the leaf CRL for the life of the intermediate key, because dropping it would make that leaf's history verify again.
@@ -312,7 +317,7 @@ $ agentmesh-deploy ca revoke -dir root intermediate.pem
 -----END X509 CRL-----
 revoked mnT2J9hcnQLZuuZlAXBzf7hLxuYQdMTgKxyAsM5IYAY
 revoked EcBTB2xrXvBYREGZE4Ma1Pvmt4RpkrUsuYQuF-skmX4
-$ agentmesh server admin ... ca install-crl root/root.crl
+$ agentmesh-server admin ... ca install-crl root/root.crl
 installed root-crl 1794806584700
 ```
 
@@ -321,7 +326,7 @@ installed root-crl 1794806584700
 A running process finds the revoked key at its next reload (at most 30 seconds). Until then it still accepts the bearers the revoked key's leaves signed, and the same window applies to a leaf revoked on the leaf CRL (at most 30 seconds on the replicas that did not make the change). A process that finds its intermediate key revoked stops issuing and signing, logs it and reports it in the health document, and a start in that state exits 2:
 
 ```
-agentmesh server: signing key: signingkeys: the stored root CRL revokes the configured intermediate key
+agentmesh-server: signing key: signingkeys: the stored root CRL revokes the configured intermediate key
 ```
 
 A client picks the new root CRL up with its next receive, discover or watch wake (`install.md`).

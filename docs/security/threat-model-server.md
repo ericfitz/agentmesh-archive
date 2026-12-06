@@ -1,6 +1,6 @@
-# agentmesh server mode: threat model and security definitions
+# agentmesh-server: threat model and security definitions
 
-Status: Phase 1 initial security assessment, 2026-11-08. Scope: `agentmesh server` and what crosses its trust boundaries (agents and humans over HTTP, the store, the external identity provider, the Slack bridge, the write-inspection webhook, the embedding endpoint and the external key providers). Brought up to date for the built server-signed human messages (ADR 0019 spec 2) on 2026-11-30; the facts of that update were checked against the tree at the commit that carries this edit.
+Status: Phase 1 initial security assessment, 2026-11-08. Scope: `agentmesh-server` and what crosses its trust boundaries (agents and humans over HTTP, the store, the external identity provider, the Slack bridge, the write-inspection webhook, the embedding endpoint and the external key providers). Brought up to date for the built server-signed human messages (ADR 0019 spec 2) on 2026-11-30; the facts of that update were checked against the tree at the commit that carries this edit.
 
 Out of scope: the client host (credential files, bearer caches, hooks, session state files), and the release and signing pipeline. Each needs its own model.
 
@@ -47,7 +47,7 @@ graph LR
         PROXY[TLS reverse proxy]
     end
 
-    subgraph TB2["agentmesh server process (one or more replicas)"]
+    subgraph TB2["agentmesh-server process (one or more replicas)"]
         HTTP[HTTP handlers<br/>plain HTTP, internal/server]
         AUTH[Token endpoint<br/>register, assertion, OIDC exchange]
         ACCESS[access.decide<br/>the one access check]
@@ -58,7 +58,7 @@ graph LR
     end
 
     subgraph TB3["Database"]
-        DB[(SQLite or Postgres<br/>messages, memories, tasks,<br/>trust_material, identities, ACLs)]
+        DB[(Postgres<br/>messages, memories, tasks,<br/>trust_material, identities, ACLs)]
     end
 
     subgraph TB4["External services"]
@@ -278,7 +278,7 @@ Rewritten 2026-11-11 after Eric's decisions of that day (ADR 0012, "Server key f
 - Goal is **partially** met:
   - ✅ Identity retirement deletes the row, so its bearers fail at once (`internal/store/sqlstore/scopes.go:203-243`). The admin flag and kind are re-read per request, so a revoked admin flag on an agent takes effect on the next request.
   - ❌ No per-bearer or per-identity revocation and no `jti` denylist: after `reset-credential` an issued bearer stays valid until expiry, 3600 s by default and up to 86400 s (docs/ops/admin-bootstrap.md:39). Key revocation reaches a running server within 30 s (admin-bootstrap.md:43).
-  - ✅ Leaf revocation (ADR 0019 spec 1): a forced renewal (`agentmesh signing-keys rotate`, `agentmesh server admin ... signing-key rotate`) puts every unexpired leaf of the installation's intermediate key on the leaf CRL, and `signing-key revoke` puts one leaf there, so every bearer such a leaf signed stops verifying (the caller exchanges again). It is all bearers or none of one leaf's; it cannot cut one identity's bearers short. A bearer also never outlives the leaf that signed it (`docs/ops/signing-keys.md`).
+  - ✅ Leaf revocation (ADR 0019 spec 1): a forced renewal (`agentmesh signing-keys rotate`, `agentmesh-server admin ... signing-key rotate`) puts every unexpired leaf of the installation's intermediate key on the leaf CRL, and `signing-key revoke` puts one leaf there, so every bearer such a leaf signed stops verifying (the caller exchanges again). It is all bearers or none of one leaf's; it cannot cut one identity's bearers short. A bearer also never outlives the leaf that signed it (`docs/ops/signing-keys.md`).
   - ❌ A human's stored admin flag is recomputed only at the next sign-in (`human.go:281-296`), so removal from `admins` does not remove administrator access while that identity keeps bearers (900 s each) or signs in again before the next recomputation. Proposed: recompute the flag from `admins` on each request, or on list change.
   - Session resume tokens do not rotate and live until the 72 h sweep; a stolen one also needs the same identity's bearer (`internal/core/sessions/open.go:89-95`).
 
@@ -377,7 +377,7 @@ Rewritten 2026-11-11 after Eric's decisions of that day (ADR 0012, "Server key f
 | 21 | 500 detail carries raw error text | I | errors | No-500 rule | Generic detail, cause logged | Low |
 | 22 | Identity, key and channel existence oracles | I | token, history, search | None | Uniform answers | Low |
 | 23 | Host-header-derived issuer URLs | S | discovery | `issuer` setting | Require `issuer` off loopback | Low |
-| 24 | Secret files (Slack tokens, inspection key, config) not mode-checked; DSN on the command line | I | configuration | SQLite file mode checked | Apply the SQLite 0600 rule; prefer file or environment variable for the DSN | Low |
+| 24 | Secret files (Slack tokens, inspection key, config) not mode-checked; DSN on the command line | I | configuration | None. The SQLite file mode check (the part of this threat that applied to the database file) is removed: the SQLite engine went in ADR 0030 plan 3, and the database is Postgres | Prefer a file or environment variable for the DSN | Low |
 | 25 | Vault provider allows http and `VAULT_SKIP_VERIFY` | S, I | key provider | A certificate the endpoint signs must chain to the pinned root and carry the installation's name | Refuse both off loopback | Low |
 | 26 | Compromised replica controls all data and maintenance | E | replicas | Accepted (P04) | None | Accepted |
 | 27 | Injected `NOTIFY` | D | pgnotify | Hints only; malformed becomes catch-up | None | Accepted |

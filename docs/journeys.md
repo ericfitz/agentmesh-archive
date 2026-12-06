@@ -372,7 +372,7 @@ Journeys whose actor is a person signed in through a corporate provider (the TUI
 
 Actor: human. Drafted by Claude, approved by Eric 2026-11-19. An operator admits the person on the host; the person signs in at the corporate provider and the client exchanges the provider's access token for a short-lived human bearer. The first sign-in creates the human's identity. A human never registers a key.
 
-1. Precondition (host, no HTTP operation): an `issuers` entry is configured and a `users` entry matches the person (`server admin users add -issuer corp -email V`, `-group V` or `-subject V`, or `create-human EMAIL`). A person who matches no `users` entry is refused at the exchange and no identity is created (docs/ops/admin-bootstrap.md:98).
+1. Precondition (host, no HTTP operation): an `issuers` entry is configured and a `users` entry matches the person (`agentmesh-server admin users add -issuer corp -email V`, `-group V` or `-subject V`, or `create-human EMAIL`). A person who matches no `users` entry is refused at the exchange and no identity is created (docs/ops/admin-bootstrap.md:98).
 2. The person signs in at the provider (authorization code flow with PKCE, outside this API; `agentmesh tui` and `agentmesh login -human` run it).
 3. token (POST /v1/auth/token): form-encoded grant_type urn:ietf:params:oauth:grant-type:token-exchange, subject_token the provider's access token, subject_token_type urn:ietf:params:oauth:token-type:access_token (an ID token type is refused), audience optional (the server's issuer URL); 200 human bearer, lifetime the issuer's human lifetime (default 900 seconds). A second exchange answers a bearer for the same identity.
 4. register under the human's name: 403 (a human identity cannot register).
@@ -405,7 +405,7 @@ Journeys whose actor administers the server (the administrator flag) or a channe
 
 Actor: administrator. Host: operator runs enrollment create and admins add (no HTTP operation). API: the administrator registers with the token, exchanges it, creates a scope, a scoped agent identity (returns a one-time enrollment token), a human identity by email, lists signing keys and reads admin status.
 
-1. Host commands with NO HTTP operation, not a gap in the API: `agentmesh server admin ... enrollment create -identity NAME` and `admins add -identity NAME` (admin-bootstrap.md:45-63). Arazzo should take the token and the administrator identity as workflow inputs.
+1. Host commands with NO HTTP operation, not a gap in the API: `agentmesh-server admin ... enrollment create -identity NAME` and `admins add -identity NAME` (admin-bootstrap.md:45-63). Arazzo should take the token and the administrator identity as workflow inputs.
 2. register (with the enrollment token); token; createScope; createAgentIdentity (with scope; returns a one-time enrollment_token); createIdentityByEmail; listSigningKeys; adminStatus.
 
 ### J8 Channel access management (rank 9, medium; depends on J1)

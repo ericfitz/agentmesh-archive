@@ -1,33 +1,35 @@
 # Admin commands and the first administrator
 
-`agentmesh server admin` works against the store directly, with no listener and no credential (Decision 73). Whoever can run it and read the database can do everything below, so it is a server-host command. It takes the same `-config`, `-sqlite`, `-postgres` and `-set` flags and the same `AGENTMESH_SERVER_*` environment as `agentmesh server` (see `configuration.md`), and rejects `-listen` and `-registration`. Exit codes: 0 success, 1 runtime or service error, 2 flag, configuration or usage error.
+`agentmesh-server admin` works against the store directly, with no listener and no credential (Decision 73). Whoever can run it and read the database can do everything below, so it is a server-host command. It takes `-config`, `-postgres` and `-set` and the same `AGENTMESH_SERVER_*` environment as `agentmesh-server` (see `configuration.md`), and rejects `-listen` and `-registration` (an unknown flag, exit 2). Exit codes: 0 success, 1 runtime or service error, 2 flag, configuration or usage error.
 
-The outputs below are from one scratch SQLite file:
+The server binary is built into the container image (ADR 0030 Decision 6), so these commands run in a container of that image. For a local deployment, `agentmesh-deploy admin [-name N] ARGS...` runs one in the deployment's server container (put `--` before any flag meant for `agentmesh-server`, as in `agentmesh-deploy admin -- -set name=value admins list`); the container already holds the deployment's Postgres DSN and trust settings. For a production deployment, run the image's own entrypoint in the container (`docker exec <container> /agentmesh-server admin ...`), or start a one-off container of the image with the same environment (`AGENTMESH_SERVER_POSTGRES`, the trust settings). Below, `agentmesh-server admin ...` stands for either form.
+
+The outputs below are from a scratch local deployment (`agentmesh-deploy up`, then `agentmesh-deploy admin ...`; tokens are shortened):
 
 ```
-$ agentmesh server admin -sqlite t.db create-identity alice
+$ agentmesh-deploy admin create-identity alice
 alice created
-$ agentmesh server admin -sqlite t.db create-identity alice
+$ agentmesh-deploy admin create-identity alice
 alice already exists
-$ agentmesh server admin -sqlite t.db admins add -identity alice
+$ agentmesh-deploy admin admins add -identity alice
 added
-$ agentmesh server admin -sqlite t.db admins list
+$ agentmesh-deploy admin admins list
 {identity: alice}
-$ agentmesh server admin -sqlite t.db admins remove -identity alice
+$ agentmesh-deploy admin admins remove -identity alice
 removed
-$ agentmesh server admin -sqlite t.db enrollment create -identity bob
+$ agentmesh-deploy admin enrollment create -identity bob
 token: abe_<token>
-id: 4ac4e3ca7b8aac8c identity: bob expires: 2026-10-22T20:50:28Z uses: 1
-$ agentmesh server admin -sqlite t.db enrollment create -expires 1h -uses 2
+id: 85100cab3b956f4d identity: bob expires: 2026-12-06T23:58:19Z uses: 1
+$ agentmesh-deploy admin enrollment create -expires 1h -uses 2
 token: abe_<token>
-id: 8004dc4bec2d0520 identity: any expires: 2026-10-21T21:50:28Z uses: 2
-$ agentmesh server admin -sqlite t.db enrollment list
-4ac4e3ca7b8aac8c bob 2026-10-22T20:50:28Z 1
-8004dc4bec2d0520 any 2026-10-21T21:50:28Z 2
-$ agentmesh server admin -sqlite t.db reset-credential alice
+id: 5ba19be55614b18f identity: any expires: 2026-12-06T00:58:19Z uses: 2
+$ agentmesh-deploy admin enrollment list
+85100cab3b956f4d bob 2026-12-06T23:58:19Z 1
+5ba19be55614b18f any 2026-12-06T00:58:19Z 2
+$ agentmesh-deploy admin reset-credential alice
 alice: 0 credential(s) removed; the name may be registered again
-$ agentmesh server admin -sqlite t.db admins add -identity ghost
-agentmesh server admin admins: {"code":"not_registered","message":"identity \"ghost\" is not registered; register it first","retryable":false}
+$ agentmesh-deploy admin admins add -identity ghost
+agentmesh-server admin admins: {"code":"not_registered","message":"identity \"ghost\" is not registered; register it first","retryable":false}
 ```
 
 (the last line exits 1.) The `enrollment list` columns are id, bound identity (`any` when unbound), expiry and uses left; an expired token has `expired` appended.
@@ -48,20 +50,20 @@ agentmesh server admin admins: {"code":"not_registered","message":"identity \"gh
 A server on a non-loopback address, or in a container, defaults to `enrollment` registration (Decision 72): nothing registers without a token.
 
 1. Start the server.
-2. On the server host: `agentmesh server admin ... enrollment create -identity NAME` and hand the token to the agent.
+2. On the server host: `agentmesh-server admin ... enrollment create -identity NAME` and hand the token to the agent.
 3. The agent registers its public key with the token (`POST /v1/auth/register`, body members `identity`, `public_key_jwk` and `enrollment_token`).
-4. On the server host: `agentmesh server admin ... admins add -identity NAME`.
+4. On the server host: `agentmesh-server admin ... admins add -identity NAME`.
 
 Alternatively run `create-identity NAME` and `admins add -identity NAME` first, then create a token bound to `NAME`; the agent claims the keyless administrator row with it.
 
-In a container the same commands run against the same store:
+For a local deployment the same commands are `agentmesh-deploy admin ...`. In a container of a production deployment they run against the same store:
 
 ```sh
-docker exec <container> /agentmesh server admin -sqlite /data/agentmesh.db enrollment create -identity NAME
-docker compose -f deploy/docker-compose.yml exec agentmesh-a /agentmesh server admin enrollment create -identity NAME
+docker exec <container> /agentmesh-server admin enrollment create -identity NAME
+docker compose -f deploy/docker-compose.yml exec agentmesh-a /agentmesh-server admin enrollment create -identity NAME
 ```
 
-The second form needs no store flag: `AGENTMESH_SERVER_POSTGRES` is in the container's environment and `server admin` reads it. Both forms were run against the example image and compose file.
+Neither form needs a store flag: `AGENTMESH_SERVER_POSTGRES` is in the container's environment and `agentmesh-server admin` reads it. Both forms were run against the image (`docker exec agentmesh-deploy-<name>-server-1 /agentmesh-server admin enrollment list` listed the tokens above).
 
 ## Scopes and scoped agents
 
@@ -70,7 +72,7 @@ A scope groups the channels and agent identities of one job so they are retired 
 Administrators and humans are never scoped (Eric, 2026-10-25; ADR 0011): `admins add` (and `MakeAdmin`) on a scoped identity clears its scope and the identity keeps its ACL rows and sessions, so its former scope's channels are then reached as an unscoped principal. Creating a scoped identity for an administrator fails `validation` with `an administrator cannot be scoped`, and for a human with `a human identity cannot be scoped`. Channel names are scope-prefixed (accesscheck spec 4.2): a scoped agent creates or renames a channel only to `<scope>-<name>`, nobody else may take a `<scope>-` name without naming that scope (an administrator may still give a channel of the scope an unprefixed name), and `scopes create` is `conflict` while a channel of another or no scope already starts with `<name>-`; channels created before this rule that violate it are not converted, so delete and recreate them. Scoped agents see only objects of their own scope (anything else is `not_found`), plus every human and administrator.
 
 1. Create the scope first, as an administrator (`agentmesh scopes create [-key K] NAME`; a scope name follows the channel name rule).
-2. On the server host: `agentmesh server admin ... create-identity NAME -scope S`. It prints `NAME created in scope S`, then `token: abe_...` and `expires: <RFC 3339>`. The row has no key and no `general` subscription; the token is bound to `NAME`, usable once, and valid for 24 hours. The token is shown once and never stored in clear.
+2. On the server host: `agentmesh-server admin ... create-identity NAME -scope S`. It prints `NAME created in scope S`, then `token: abe_...` and `expires: <RFC 3339>`. The row has no key and no `general` subscription; the token is bound to `NAME`, usable once, and valid for 24 hours. The token is shown once and never stored in clear.
 3. Hand the token to the agent. It registers its own public key with it (`POST /v1/auth/register`, body members `identity`, `public_key_jwk` and `enrollment_token`), so the private key never leaves the agent's host.
 
 A scoped name can never be claimed without its bound token, in `open` and in `enrollment` registration alike: a register with no token, an unbound token or a token bound to another name is `forbidden` and consumes nothing. Self registration never creates a scoped identity. Running the command again for an agent that has no key yet prints a fresh token and revokes the earlier unused one, so a retry after a lost response leaves one live token; for an agent that already has a key it answers `conflict`. The scope must be open: a done or retired scope refuses new identities and channels (`conflict`, or `not_found` when retired).
@@ -84,8 +86,8 @@ An administrator who wants only pre-created names to register mints only bound t
 The commands below are the administrator's client commands (`-profile` and `-identity` select the administrator; each prints one JSON document). They assume a server with the Slack bridge configured (see [slack-bridge.md](slack-bridge.md) for the Slack app and the token files); without one every `bridges` action answers `unavailable`, not retryable ("the Slack bridge is not configured"). The example is a job called `pai1`.
 
 1. Create the scope: `agentmesh scopes create pai1`.
-2. Create the agents: `agentmesh identities create -scope pai1 pai1-worker`. It prints `identity`, `scope`, `created`, `enrollment_token` and `expires_at`; hand the token to the agent, which registers with it. (On the server host `server admin ... create-identity pai1-worker -scope pai1` does the same.)
-3. Create the people by email: `agentmesh server admin ... create-human eric@corp.example`, or let them sign in; the channel's ACL names them.
+2. Create the agents: `agentmesh identities create -scope pai1 pai1-worker`. It prints `identity`, `scope`, `created`, `enrollment_token` and `expires_at`; hand the token to the agent, which registers with it. (On the server host `agentmesh-server admin ... create-identity pai1-worker -scope pai1` does the same.)
+3. Create the people by email: `agentmesh-server admin ... create-human eric@corp.example`, or let them sign in; the channel's ACL names them.
 4. Create the channel in the scope with a named-only ACL (no `everyone`), so only the listed identities, administrators and the bridge reach it: `agentmesh channels create -scope pai1 -acl '[{"identity":"pai1-worker","permissions":["read","write"]},{"identity":"eric@corp.example","permissions":["read","write"]}]' pai1-chat`.
 5. Bridge it: `agentmesh bridges create [-slack-name N] pai1-chat`. The answer is the bridge plus `not_invited`, each human Slack could not invite and why. `bridges list`, `bridges get CHANNEL` and `bridges remove CHANNEL` (archives the Slack channel and deletes the bridge; it prints `{"channel": C, "removed": true}`) manage it later.
 6. When the job ends: `agentmesh scopes done -retire with_bridge pai1`, or `-retire normal`. `with_bridge` retires the scope once its Slack channel is archived (after `slack_archive_after_done_hours`, or sooner by another bridge rule) and is `conflict` for a scope with no live bridge; `normal` retires it when its last channel is removed by the normal rules. `-retire` is required and takes exactly `with_bridge` or `normal`; anything else exits 2. `scopes list` shows each scope's state and times; `scopes get NAME` also lists its channels and identities.
@@ -95,9 +97,9 @@ The commands below are the administrator's client commands (`-profile` and `-ide
 A human signs in by exchanging a corporate access token at the token endpoint (see `configuration.md`, `issuers`). The walk-through, all on the server host:
 
 1. Configure the provider as an `issuers` entry (name `corp` below).
-2. Admit people: `agentmesh server admin ... users add -issuer corp -group pai-users` (or `-email V`, `-subject V`). A person who matches no `users` entry is refused at the exchange and no identity is created.
-3. Name the administrators: `agentmesh server admin ... admins add -issuer corp -group pai-admins`. The administrator flag is re-evaluated at every sign-in from the token's claims, so removing someone from the group clears the flag at their next sign-in (a bearer already issued keeps working until it expires, but the flag it is checked against is the stored one).
-4. Optionally pre-create a person: `agentmesh server admin ... create-human eric@corp.example`. Their first sign-in binds the existing identity to the provider subject.
+2. Admit people: `agentmesh-server admin ... users add -issuer corp -group pai-users` (or `-email V`, `-subject V`). A person who matches no `users` entry is refused at the exchange and no identity is created.
+3. Name the administrators: `agentmesh-server admin ... admins add -issuer corp -group pai-admins`. The administrator flag is re-evaluated at every sign-in from the token's claims, so removing someone from the group clears the flag at their next sign-in (a bearer already issued keeps working until it expires, but the flag it is checked against is the stored one).
+4. Optionally pre-create a person: `agentmesh-server admin ... create-human eric@corp.example`. Their first sign-in binds the existing identity to the provider subject.
 
 The first sign-in of an admitted person creates the identity in every registration mode (Decision 10). In `open` registration an agent may register an email-shaped name first; that human's first sign-in then answers a conflict, because the name belongs to an agent. Pre-create humans with `create-human`, or run `enrollment`, to avoid the race. A human cannot register a key. Identity-kind `users` entries (and so a pre-created human) carry no issuer: with two issuers configured, a pre-created human binds to whichever issuer first presents that email.
 

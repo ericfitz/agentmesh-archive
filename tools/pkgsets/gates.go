@@ -106,7 +106,7 @@ var gates = []gate{
 	{Name: "gen-spec-hand-edited", Tier: "block", Paths: []string{"internal/gen/spec/spec.go", "scripts/check-gates.sh", "Makefile", "api/openapi.yaml", "api/oapi-codegen.yaml", "api/oapi-codegen-spec.yaml"}},
 	{Name: "ci-gate-negative-fires", Tier: "block", Paths: []string{"scripts/ci-gate-negative.sh", "internal/dbtest/**", "Makefile", "scripts/gate.sh", "tools/pkgsets/**"}},
 	{Name: "ci-sim-fails-and-cleans-up", Tier: "block", Paths: []string{"scripts/ci-sim.sh", "Makefile", "scripts/gate.sh", "tools/pkgsets/**"}},
-	{Name: "search-postgres-phrase", Tier: "block", Paths: []string{"internal/store/postgres/postgres.go", confStore}},
+	{Name: "search-postgres-phrase", Tier: "block", Paths: []string{"internal/store/postgres/text.go", confStore}},
 	{Name: "acl-check-removed", Tier: "block", Paths: []string{"internal/core/delivery/receive.go", confBus}},
 	{Name: "pending-batch-wakes", Tier: "block", Paths: []string{"internal/core/delivery/peek.go", confBus}},
 	{Name: "inproc-crosses-the-wire", Tier: "block", Paths: []string{"internal/bus/remote/messages.go", confBus}},

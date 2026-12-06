@@ -735,7 +735,7 @@ search_mutation_block() {
 # plainto_tsquery ANDs word terms anywhere within a column, so "rate limit" and
 # commit:e159e8c match rows the phrase query rejects.
 block_search_postgres_phrase() {
-	search_mutation_block search-postgres-phrase internal/store/postgres/postgres.go \
+	search_mutation_block search-postgres-phrase internal/store/postgres/text.go \
 		's/phraseto_tsquery/plainto_tsquery/g' plainto_tsquery postgres
 }
 

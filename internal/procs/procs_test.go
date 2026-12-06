@@ -5,6 +5,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSystemSelf(t *testing.T) {
@@ -53,12 +54,27 @@ func TestSystemGone(t *testing.T) {
 	if Alive(System, Ref{pid, start}) {
 		t.Fatal("killed and reaped process must not be alive")
 	}
-	if _, err := System.Parent(pid); err != ErrGone {
-		t.Fatalf("Parent of gone pid = %v, want ErrGone", err)
+	// Windows keeps an exited process in the Toolhelp snapshot while any
+	// other process (an antivirus scanner, say) still holds a handle to it,
+	// and may hand the pid to a new process soon after: wait a bounded time
+	// for the pid to leave the table, and accept a reuse by a process with
+	// another start time (issue #107).
+	var parentErr, startErr error
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		_, parentErr = System.Parent(pid)
+		var st int64
+		st, startErr = System.StartTime(pid)
+		if parentErr == ErrGone && startErr == ErrGone {
+			return
+		}
+		if startErr == nil && st != 0 && st != start {
+			return // reused by a newer process
+		}
+		if time.Now().After(deadline) {
+			break
+		}
 	}
-	if _, err := System.StartTime(pid); err != ErrGone {
-		t.Fatalf("StartTime of gone pid = %v, want ErrGone", err)
-	}
+	t.Fatalf("gone pid after 5 s: Parent err = %v, StartTime err = %v; want ErrGone", parentErr, startErr)
 }
 
 type aliveTable map[int]error

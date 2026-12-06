@@ -244,10 +244,9 @@ func TestIdentityPublicKeys(t *testing.T) {
 	})
 }
 
-// byteOrderNames mix case, punctuation and a non-ASCII letter, so SQLite's
-// BINARY collation and Postgres's database collation (en_US.utf8) disagree
-// about their order; every list "by name" or "by kid" is in byte order on both
-// engines (Decision 54).
+// byteOrderNames mix case, punctuation and a non-ASCII letter, so byte order
+// and Postgres's database collation (en_US.utf8) disagree about their order;
+// every list "by name" or "by kid" is in byte order (Decision 54).
 var (
 	byteOrderNames = []string{"kim", "Pat", "\u00c9mile", "zed", "alpha-2", "alpha_1"}
 	byteOrderWant  = []string{"Pat", "alpha-2", "alpha_1", "kim", "zed", "\u00c9mile"}
@@ -371,8 +370,8 @@ func TestIdentityRejectsWritesInRead(t *testing.T) {
 
 // A name that is not valid UTF-8 or holds a NUL cannot be stored
 // (CreateIdentity refuses it), so lookups by such a name answer as for any
-// unknown identity on both engines; Postgres used to fail each with a raw
-// SQLSTATE 22021 while SQLite answered not found. Each call runs in its own
+// unknown identity; Postgres would otherwise fail each with a raw SQLSTATE
+// 22021. Each call runs in its own
 // transaction because an error ends the transaction.
 func TestIdentityLookupsOfNonUTF8Name(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {

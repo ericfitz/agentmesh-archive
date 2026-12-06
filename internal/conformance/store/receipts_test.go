@@ -143,8 +143,8 @@ func TestReceiptRejectsInvalid(t *testing.T) {
 }
 
 // DeleteExpiredReceipts deletes in chunks: one statement for the whole limit
-// binds 2 variables per key and nests one OR per key, which exceeds SQLite's
-// 32766 variables and its expression depth of 1000.
+// binds 2 variables per key and nests one OR per key, so the limit must not be
+// one statement however large it is.
 func TestReceiptDeleteExpiredBeyondBindLimit(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
 		s, _, _ := openStore(t, e, postgres.Options{})
@@ -166,8 +166,7 @@ func TestReceiptDeleteExpiredBeyondBindLimit(t *testing.T) {
 			})
 			return got
 		}
-		// 1000 is the maintenance sweep's chunk (v1 cleanupChunk): a single OR
-		// of 1000 key pairs exceeds SQLite's expression depth of 1000.
+		// 1000 is the maintenance sweep's chunk (v1 cleanupChunk).
 		if got := del(1000); got != 1000 {
 			t.Errorf("DeleteExpiredReceipts(1000) = %d, want 1000", got)
 		}
@@ -246,9 +245,8 @@ func TestReceiptDeleteExpiredRejectsBadLimit(t *testing.T) {
 }
 
 // Receipt with an identity or key that is not valid UTF-8 or holds a NUL
-// finds nothing on both engines (PutReceipt refuses such strings, so none is
-// stored); Postgres used to fail with a raw SQLSTATE 22021 while SQLite
-// answered not found.
+// finds nothing (PutReceipt refuses such strings, so none is stored); Postgres
+// would otherwise fail with a raw SQLSTATE 22021.
 func TestReceiptLookupOfNonUTF8(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
 		s, _, _ := openStore(t, e, postgres.Options{})

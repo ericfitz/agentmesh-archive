@@ -21,8 +21,9 @@ func buildUsageQuery() string {
 		"(SELECT coalesce(sum(pg_total_relation_size(c.oid)), 0)::bigint FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = current_schema() AND c.relkind = 'r') AS disk"
 }
 
-// Usage: see store.Space. It reports the logical bytes (the enforced measure: deleting a row lowers
-// it by exactly its size_bytes, vacuum or not) and the disk bytes.
+// Usage: see store.Space. It reports the logical bytes (the enforced measure:
+// deleting a row lowers it by exactly its size_bytes, vacuum or not) and the
+// disk bytes.
 func (s *Store) Usage(ctx context.Context) (store.Usage, error) {
 	var row struct{ Logical, Disk int64 }
 	if err := s.db.GetContext(ctx, &row, usageQuery); err != nil {

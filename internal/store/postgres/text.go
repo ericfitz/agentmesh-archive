@@ -17,7 +17,7 @@ import (
 // naming another row answers as for an unknown row, ErrNotFound on a write
 // that needs the row, none or a no-op on a lookup or delete (badText).
 // textArgs is the backstop under every query helper, so a string a method
-// does not check still fails the same way on both engines.
+// does not check still fails the same way.
 
 // checkText runs names.TextRule over pairs of (field name, value) and maps
 // the first failure to ErrInvalid naming subject and field.

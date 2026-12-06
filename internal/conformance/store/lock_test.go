@@ -129,13 +129,9 @@ func TestLockSameHandleTwoOwners(t *testing.T) {
 		mustTryLock(t, s, "maintenance", "a", 100, 1000, true)
 		mustTryLock(t, s, "maintenance", "b", 110, 1000, false)
 		db := rawDB(t, e, rawDSN)
-		if e.Name == "postgres" {
-			n := scalar[int](t, db, "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND granted AND classid = hashtext(current_schema())::oid AND objid = hashtext('maintenance')::oid")
-			if n != 1 {
-				t.Fatalf("granted advisory locks = %d, want 1", n)
-			}
-		} else if o := scalar[string](t, db, "SELECT owner FROM leases WHERE name = 'maintenance'"); o != "a" {
-			t.Fatalf("lease owner = %q, want a", o)
+		n := scalar[int](t, db, "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND granted AND classid = hashtext(current_schema())::oid AND objid = hashtext('maintenance')::oid")
+		if n != 1 {
+			t.Fatalf("granted advisory locks = %d, want 1", n)
 		}
 		mustUnlock(t, s, "maintenance", "a")
 		mustTryLock(t, s, "maintenance", "b", 120, 1000, true)

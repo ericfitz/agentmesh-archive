@@ -248,9 +248,8 @@ func TestChannelCreateInsideReadIsReadOnly(t *testing.T) {
 	})
 }
 
-// ListChannels and ListChannelsByKind are in byte order of the name on both
-// engines (the names are the ones that make SQLite's BINARY collation and
-// Postgres's database collation disagree).
+// ListChannels and ListChannelsByKind are in byte order of the name (the names
+// are ones that byte order and Postgres's database collation sort differently).
 func TestChannelListIsByteOrder(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
 		s, _, _ := openStore(t, e, postgres.Options{})

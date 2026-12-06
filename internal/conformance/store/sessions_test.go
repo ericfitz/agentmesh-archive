@@ -285,9 +285,8 @@ func TestSessionCursorsDeletedWithChannel(t *testing.T) {
 	})
 }
 
-// ListSessions breaks an opened_at tie by id in byte order on both engines
-// (the ids are the names that make SQLite's BINARY collation and Postgres's
-// database collation disagree).
+// ListSessions breaks an opened_at tie by id in byte order (the ids are ones
+// that byte order and Postgres's database collation sort differently).
 func TestSessionListIsByteOrder(t *testing.T) {
 	dbtest.ForEachEngine(t, func(t *testing.T, e dbtest.Engine) {
 		s, _, _ := openStore(t, e, postgres.Options{})
